@@ -46,6 +46,11 @@ components:
       properties: {name: {type: string}}
       unevaluatedProperties: {type: integer}
     Nutrient:
+      description: |-
+        Spec prose is copied into doc comments as written:
+        - a list item that wraps
+        onto a line without indentation
+          - and an over-indented item
       type: object
       required: [amount]
       properties: {amount: {type: number, minimum: 0}}

@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::ir::*;
 use crate::lower::{Dir, Lowerer};
-use crate::naming::{pascal, snake, status_variant, type_name, unique};
+use crate::naming::{pascal, snake, status_variant, unique};
 use crate::spec::{escape, get_ref, ref_pointer, str_field, strip_null};
 
 const METHODS: &[&str] = &[
@@ -20,6 +20,7 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
     let Some(paths) = doc.get("paths").and_then(Value::as_object) else {
         return operations;
     };
+    let interfaces = interfaces_by_group(doc, paths);
     for (path, item) in paths {
         let item_ptr = format!("/paths/{}", escape(path));
         let item = deref(doc, item);
@@ -41,16 +42,19 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
                 .and_then(|t| t.get(0))
                 .and_then(Value::as_str);
             let (interface, short) = split_interface(&op_id);
-            let group = format!(
-                "{}Api",
-                tag.or(interface)
-                    .map(type_name)
-                    .unwrap_or_else(|| "Default".into())
-            );
+            let group = group_name(tag, interface);
 
-            // TypeSpec names operations `Interface_operation`; the interface is already the
-            // trait (or the tag), so the method is just `operation`.
-            let mut method_name = short.to_string();
+            // TypeSpec names operations `Interface_operation`. When the trait holds only that
+            // interface, or the interface *is* the trait (`Workouts` in `WorkoutsApi`), the
+            // method is just `operation`. When a tag mixes interfaces, the others keep their
+            // interface as a prefix: `AccountApi::devices_register`, not an ambiguous `register`.
+            let mixed = interfaces.get(&group).is_some_and(|set| set.len() > 1);
+            let mut method_name = match interface {
+                Some(interface) if mixed && format!("{}Api", pascal(interface)) != group => {
+                    format!("{interface}_{short}")
+                }
+                _ => short.to_string(),
+            };
             if interface.is_none()
                 && let Some(tag) = tag
             {
@@ -100,6 +104,47 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
         }
     }
     operations
+}
+
+fn group_name(tag: Option<&str>, interface: Option<&str>) -> String {
+    // `pascal`, not `type_name`: with the `Api` suffix a tag like `Sync` can't clash with the
+    // prelude, so it must not become `SyncModelApi`.
+    format!(
+        "{}Api",
+        tag.or(interface)
+            .map(pascal)
+            .unwrap_or_else(|| "Default".into())
+    )
+}
+
+/// Which TypeSpec interfaces end up in each trait.
+fn interfaces_by_group(
+    doc: &Value,
+    paths: &serde_json::Map<String, Value>,
+) -> std::collections::HashMap<String, HashSet<String>> {
+    let mut out: std::collections::HashMap<String, HashSet<String>> = Default::default();
+    for item in paths.values() {
+        let item = deref(doc, item);
+        for method in METHODS {
+            let Some(op) = item.get(*method) else {
+                continue;
+            };
+            let Some(op_id) = str_field(op, "operationId") else {
+                continue;
+            };
+            let tag = op
+                .get("tags")
+                .and_then(|t| t.get(0))
+                .and_then(Value::as_str);
+            let (interface, _) = split_interface(op_id);
+            if let Some(interface) = interface {
+                out.entry(group_name(tag, Some(interface)))
+                    .or_default()
+                    .insert(interface.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// Splits a TypeSpec-style operation id, `Interface_operation` (a PascalCase interface, then

@@ -62,9 +62,10 @@ fn find_schemas(value: &mut Value) {
 fn normalize_schema(schema: &mut Value) {
     let Value::Object(map) = schema else { return };
     if !map.contains_key("additionalProperties")
-        && let Some(extra) = map.remove("unevaluatedProperties") {
-            map.insert("additionalProperties".into(), extra);
-        }
+        && let Some(extra) = map.remove("unevaluatedProperties")
+    {
+        map.insert("additionalProperties".into(), extra);
+    }
     for (key, child) in map.iter_mut() {
         match key.as_str() {
             "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas" => {

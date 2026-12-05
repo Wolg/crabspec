@@ -3,8 +3,8 @@
 #[allow(dead_code)]
 pub mod rt;
 
-#[allow(dead_code, clippy::large_enum_variant, clippy::too_many_arguments)]
+#[allow(dead_code, clippy::large_enum_variant, clippy::too_many_arguments, clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 pub mod models;
 
-#[allow(dead_code, clippy::large_enum_variant)]
+#[allow(dead_code, clippy::large_enum_variant, clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 pub mod server;
