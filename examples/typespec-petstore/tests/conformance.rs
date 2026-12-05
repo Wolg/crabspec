@@ -1,0 +1,275 @@
+//! HTTP-level conformance tests for the generated pet store.
+//!
+//! The first group reproduces the cases where OpenAPI Generator's `rust-axum` output fails on
+//! the same TypeSpec spec (see FINDINGS in the research notes): read-only fields, inheritance,
+//! integer enums and recursion.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Value,
+}
+
+async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>, content_type: &str, extra: &[(&str, &str)]) -> Reply {
+    let mut request = Request::builder().method(method).uri(uri);
+    if body.is_some() {
+        request = request.header("content-type", content_type);
+    }
+    for (name, value) in extra {
+        request = request.header(*name, *value);
+    }
+    let body = body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty);
+    let response = app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+    Reply { status, headers, body }
+}
+
+async fn post(app: &Router, uri: &str, body: Value) -> Reply {
+    send(app, "POST", uri, Some(body), "application/json", &[]).await
+}
+
+async fn get(app: &Router, uri: &str) -> Reply {
+    send(app, "GET", uri, None, "", &[]).await
+}
+
+fn error_paths(reply: &Reply) -> Vec<String> {
+    reply.body["errors"].as_array().into_iter().flatten().map(|e| e["path"].as_str().unwrap().to_string()).collect()
+}
+
+// ------------------------------------------------------------------- where rust-axum fails
+
+#[tokio::test]
+async fn create_without_read_only_id_is_accepted() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    assert!(reply.body["id"].is_i64(), "server assigns the read-only id");
+    assert_eq!(reply.headers["location"], format!("/pets/{}", reply.body["id"]));
+}
+
+#[tokio::test]
+async fn subtype_fields_and_discriminator_survive() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    assert_eq!(reply.body["kind"], "cat");
+    assert_eq!(reply.body["indoor"], true);
+
+    let id = reply.body["id"].as_i64().unwrap();
+    let read = get(&app, &format!("/pets/{id}")).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["kind"], "cat");
+    assert_eq!(read.body["indoor"], true);
+}
+
+#[tokio::test]
+async fn integer_enum_is_a_number_on_the_wire() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": false, "size": 2})).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    assert_eq!(reply.body["size"], 2);
+
+    let bad = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": false, "size": 7})).await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn recursive_types_work() {
+    let app = typespec_petstore::app();
+    let reply = post(
+        &app,
+        "/pets",
+        json!({
+            "kind": "dog", "name": "Rex", "status": "available", "goodBoy": true,
+            "bestFriend": {"kind": "dog", "name": "Fido", "status": "adopted", "goodBoy": true}
+        }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    assert_eq!(reply.body["bestFriend"]["name"], "Fido");
+    assert!(reply.body["bestFriend"]["id"].is_i64());
+}
+
+#[tokio::test]
+async fn unknown_discriminator_is_rejected() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", json!({"kind": "fish", "name": "Nemo", "status": "available"})).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(reply.body["title"].as_str().unwrap().contains("fish"), "{}", reply.body);
+}
+
+// ------------------------------------------------------------------- validation
+
+#[tokio::test]
+async fn body_constraints_are_enforced_with_paths() {
+    let app = typespec_petstore::app();
+    let reply = post(
+        &app,
+        "/pets",
+        json!({"kind": "cat", "name": "", "status": "available", "indoor": true, "age": 41, "owner": {"name": "", "phone": null}}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let mut paths = error_paths(&reply);
+    paths.sort();
+    assert_eq!(paths, ["body.age", "body.name", "body.owner.name"]);
+}
+
+#[tokio::test]
+async fn html_like_text_is_data_not_an_attack() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", json!({"kind": "cat", "name": "Tom <3 <b>fish</b>", "status": "available", "indoor": true})).await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    assert_eq!(reply.body["name"], "Tom <3 <b>fish</b>");
+}
+
+#[tokio::test]
+async fn query_parameters_are_parsed_and_checked() {
+    let app = typespec_petstore::app();
+    for (name, tags) in [("A", "x,y"), ("B", "x"), ("C", "y")] {
+        let tags: Vec<&str> = tags.split(',').collect();
+        post(&app, "/pets", json!({"kind": "cat", "name": name, "status": "available", "indoor": true, "tags": tags})).await;
+    }
+    let all = get(&app, "/pets").await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert_eq!(all.headers["x-total-count"], "3");
+
+    let both = get(&app, "/pets?tags=x,y").await;
+    assert_eq!(both.body["items"].as_array().unwrap().len(), 1, "comma-separated array (explode: false)");
+
+    let page = get(&app, "/pets?top=1&skip=1").await;
+    assert_eq!(page.body["items"][0]["name"], "B");
+
+    let too_many = get(&app, "/pets?top=500").await;
+    assert_eq!(too_many.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_paths(&too_many), ["top"]);
+
+    let not_a_number = get(&app, "/pets?top=lots").await;
+    assert_eq!(not_a_number.status, StatusCode::BAD_REQUEST);
+
+    let bad_enum = get(&app, "/pets?status=sleeping").await;
+    assert_eq!(bad_enum.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn wrong_content_type_and_malformed_json() {
+    let app = typespec_petstore::app();
+    let text = send(&app, "POST", "/pets", Some(json!({})), "text/plain", &[]).await;
+    assert_eq!(text.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    let request = Request::post("/pets").header("content-type", "application/json").body(Body::from("{not json")).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+// ------------------------------------------------------------------- responses
+
+#[tokio::test]
+async fn typed_errors_headers_and_conditional_requests() {
+    let app = typespec_petstore::app();
+    let missing = get(&app, "/pets/999").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.body["code"], "not_found");
+
+    let created = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    let id = created.body["id"].as_i64().unwrap();
+    let read = get(&app, &format!("/pets/{id}")).await;
+    let etag = read.headers["etag"].to_str().unwrap().to_string();
+
+    let again = send(&app, "GET", &format!("/pets/{id}"), None, "", &[("if-none-match", &etag)]).await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+
+    let deleted = send(&app, "DELETE", &format!("/pets/{id}"), None, "", &[]).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+}
+
+// ------------------------------------------------------------------- merge patch
+
+#[tokio::test]
+async fn merge_patch_distinguishes_absent_null_and_value() {
+    let app = typespec_petstore::app();
+    let created = post(
+        &app,
+        "/pets",
+        json!({"kind": "cat", "name": "Tom", "nickname": "Tommy", "age": 3, "status": "available", "indoor": true}),
+    )
+    .await;
+    let uri = format!("/pets/{}", created.body["id"]);
+    let patch = |body: Value| send(&app, "PATCH", &uri, Some(body), "application/merge-patch+json", &[]);
+
+    // Absent fields stay as they are.
+    let renamed = patch(json!({"kind": "cat", "name": "Thomas"})).await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(renamed.body["name"], "Thomas");
+    assert_eq!(renamed.body["nickname"], "Tommy");
+    assert_eq!(renamed.body["age"], 3);
+
+    // null removes a field.
+    let cleared = patch(json!({"kind": "cat", "nickname": null, "age": null})).await;
+    assert!(cleared.body.get("nickname").is_none(), "{}", cleared.body);
+    assert!(cleared.body.get("age").is_none());
+    assert_eq!(cleared.body["name"], "Thomas");
+
+    let wrong_kind = patch(json!({"kind": "dog"})).await;
+    assert_eq!(wrong_kind.status, StatusCode::CONFLICT);
+}
+
+// ------------------------------------------------------------------- unions
+
+#[tokio::test]
+async fn discriminated_union_without_tag_field_in_variants() {
+    let app = typespec_petstore::app();
+    let email = post(&app, "/notifications", json!({"type": "email", "address": "a@b.c", "subject": "hi"})).await;
+    assert_eq!(email.status, StatusCode::ACCEPTED);
+    let untagged = post(&app, "/notifications", json!({"address": "a@b.c", "subject": "hi"})).await;
+    assert_eq!(untagged.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn untagged_union_of_string_and_object() {
+    let app = typespec_petstore::app();
+    post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    post(&app, "/pets", json!({"kind": "cat", "name": "Tim", "status": "adopted", "indoor": true})).await;
+
+    let by_text = post(&app, "/pets/search", json!("T")).await;
+    assert_eq!(by_text.body.as_array().unwrap().len(), 2);
+
+    let by_filter = post(&app, "/pets/search", json!({"text": "T", "statuses": ["adopted"]})).await;
+    assert_eq!(by_filter.body.as_array().unwrap().len(), 1);
+    assert_eq!(by_filter.body[0]["name"], "Tim");
+}
+
+// ------------------------------------------------------------------- presence and null
+
+#[tokio::test]
+async fn required_nullable_and_optional_nullable_fields() {
+    let app = typespec_petstore::app();
+    let cat = |owner: Value| json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true, "owner": owner});
+
+    // `phone` is required but nullable: null is fine, a missing key is not.
+    let with_null = post(&app, "/pets", cat(json!({"name": "Ann", "phone": null}))).await;
+    assert_eq!(with_null.status, StatusCode::CREATED, "{}", with_null.body);
+    assert_eq!(with_null.body["owner"]["phone"], Value::Null);
+    assert!(with_null.body["owner"].as_object().unwrap().contains_key("phone"), "null is sent, not dropped");
+
+    let missing = post(&app, "/pets", cat(json!({"name": "Ann"}))).await;
+    assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(missing.body["title"].as_str().unwrap().contains("phone"), "{}", missing.body);
+
+    // `email` is optional and not nullable: absent is fine, null is not.
+    let null_email = post(&app, "/pets", cat(json!({"name": "Ann", "phone": "1", "email": null}))).await;
+    assert_eq!(null_email.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // `nickname` is optional and nullable: absent, null and a value are three states.
+    let with_value = post(&app, "/pets", cat(json!({"name": "Ann", "phone": "1"}))).await;
+    assert!(with_value.body.get("nickname").is_none());
+}

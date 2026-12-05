@@ -1,0 +1,942 @@
+//! Schema lowering: OpenAPI schemas -> [`Model`]s.
+//!
+//! Every schema is identified by its JSON pointer, and every model by `(pointer, direction)`:
+//! a schema with `readOnly`/`writeOnly` properties somewhere inside it gets a separate
+//! `...Input` model for request bodies. Schemas without such properties produce one model
+//! that is used both ways.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::ir::*;
+use crate::naming::{pascal, snake, type_name, unique, variant_name};
+use crate::spec::{
+    bool_field, escape, get_ref, last_segment, ref_pointer, single_ref_wrapper, str_field,
+    strip_null,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dir {
+    /// Server output: `writeOnly` properties are dropped.
+    Read,
+    /// Server input: `readOnly` properties are dropped.
+    Write,
+}
+
+pub struct Lowerer<'a> {
+    doc: &'a Value,
+    pub models: Models,
+    pub warnings: Vec<String>,
+    memo: HashMap<(String, Dir), String>,
+    taken: HashSet<String>,
+    /// Names reserved up front for component schemas, so they don't depend on traversal order.
+    component_names: HashMap<String, String>,
+    /// Component pointer -> whether its read and write views differ.
+    differs: HashMap<String, bool>,
+    /// Polymorphic base pointer -> child pointers (children list the base in `allOf`).
+    children: HashMap<String, Vec<String>>,
+}
+
+impl<'a> Lowerer<'a> {
+    pub fn new(doc: &'a Value) -> Self {
+        let mut lowerer = Lowerer {
+            doc,
+            models: Models::new(),
+            warnings: Vec::new(),
+            memo: HashMap::new(),
+            taken: HashSet::new(),
+            component_names: HashMap::new(),
+            differs: HashMap::new(),
+            children: HashMap::new(),
+        };
+        let components: Vec<String> = lowerer.component_pointers();
+        for ptr in &components {
+            let name = unique(&type_name(&last_segment(ptr)), &mut lowerer.taken);
+            lowerer.component_names.insert(ptr.clone(), name);
+            if let Some(Value::Array(all_of)) = lowerer.resolve(ptr).get("allOf") {
+                for member in all_of {
+                    if let Some(base) = get_ref(member).and_then(ref_pointer) {
+                        lowerer
+                            .children
+                            .entry(base.to_string())
+                            .or_default()
+                            .push(ptr.clone());
+                    }
+                }
+            }
+        }
+        lowerer.compute_differs(&components);
+        lowerer
+    }
+
+    fn component_pointers(&self) -> Vec<String> {
+        self.doc
+            .pointer("/components/schemas")
+            .and_then(Value::as_object)
+            .map(|schemas| {
+                schemas
+                    .keys()
+                    .map(|k| format!("/components/schemas/{}", escape(k)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn resolve(&self, ptr: &str) -> &'a Value {
+        static NULL: Value = Value::Null;
+        self.doc.pointer(ptr).unwrap_or(&NULL)
+    }
+
+    /// Lowers every component schema in its read view, so all named types exist even if
+    /// no operation references them.
+    pub fn lower_components(&mut self) {
+        for ptr in self.component_pointers() {
+            self.model_for(&ptr, Dir::Read);
+        }
+    }
+
+    // ---------------------------------------------------------------- read/write views
+
+    fn compute_differs(&mut self, components: &[String]) {
+        for ptr in components {
+            self.differs.insert(ptr.clone(), false);
+        }
+        // Fixpoint: a schema differs if it has readOnly/writeOnly properties itself or
+        // reaches one that does.
+        loop {
+            let mut changed = false;
+            for ptr in components {
+                if self.differs[ptr] {
+                    continue;
+                }
+                let schema = self.resolve(ptr);
+                let mut result = self.differs_local(schema);
+                if let Some(children) = self.children.get(ptr) {
+                    result |= children
+                        .iter()
+                        .any(|c| self.differs.get(c).copied().unwrap_or(false));
+                }
+                if result {
+                    self.differs.insert(ptr.clone(), true);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    fn differs_local(&self, schema: &Value) -> bool {
+        if let Some(target) = get_ref(schema).and_then(ref_pointer) {
+            return self.differs.get(target).copied().unwrap_or(false);
+        }
+        let Some(obj) = schema.as_object() else {
+            return false;
+        };
+        if let Some(Value::Object(props)) = obj.get("properties") {
+            if props
+                .values()
+                .any(|p| bool_field(p, "readOnly") || bool_field(p, "writeOnly"))
+            {
+                return true;
+            }
+            if props.values().any(|p| self.differs_local(p)) {
+                return true;
+            }
+        }
+        for key in ["items", "additionalProperties"] {
+            if let Some(inner) = obj.get(key)
+                && self.differs_local(inner)
+            {
+                return true;
+            }
+        }
+        for key in ["allOf", "anyOf", "oneOf"] {
+            if let Some(Value::Array(members)) = obj.get(key)
+                && members.iter().any(|m| self.differs_local(m))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    // ---------------------------------------------------------------- models
+
+    /// The model for a component schema (or any schema reached by `$ref`).
+    pub fn model_for(&mut self, ptr: &str, dir: Dir) -> String {
+        let dir = if dir == Dir::Write && !self.differs.get(ptr).copied().unwrap_or(false) {
+            Dir::Read
+        } else {
+            dir
+        };
+        if let Some(name) = self.memo.get(&(ptr.to_string(), dir)) {
+            return name.clone();
+        }
+        let base = match self.component_names.get(ptr) {
+            Some(name) => name.clone(),
+            None => unique(&type_name(&last_segment(ptr)), &mut self.taken),
+        };
+        let name = match dir {
+            Dir::Read => base,
+            Dir::Write => unique(&format!("{base}Input"), &mut self.taken),
+        };
+        let schema = self.resolve(ptr).clone();
+        self.define(ptr, dir, name.clone(), &schema);
+        name
+    }
+
+    /// A model for a schema written inline (not via `$ref`), named after where it appears.
+    fn inline_model(&mut self, schema: &Value, ptr: &str, hint: &str, dir: Dir) -> String {
+        let dir = if dir == Dir::Write && !self.differs_local(schema) {
+            Dir::Read
+        } else {
+            dir
+        };
+        if let Some(name) = self.memo.get(&(ptr.to_string(), dir)) {
+            return name.clone();
+        }
+        let name = unique(&type_name(hint), &mut self.taken);
+        self.define(ptr, dir, name.clone(), schema);
+        name
+    }
+
+    fn define(&mut self, ptr: &str, dir: Dir, name: String, schema: &Value) {
+        self.memo.insert((ptr.to_string(), dir), name.clone());
+        // Insert a placeholder first so models appear in a stable, readable order
+        // and recursive references resolve to this name.
+        self.models.insert(
+            name.clone(),
+            Model {
+                name: name.clone(),
+                doc: None,
+                kind: ModelKind::Alias(Ty::Json),
+            },
+        );
+        let model = self.lower_model(schema, ptr, &name, dir);
+        self.models.insert(name, model);
+    }
+
+    fn lower_model(&mut self, schema: &Value, ptr: &str, name: &str, dir: Dir) -> Model {
+        let (s, _) = strip_null(schema);
+        let doc = str_field(&s, "description").map(str::to_string);
+        let kind = self.lower_kind(&s, ptr, name, dir);
+        Model {
+            name: name.to_string(),
+            doc,
+            kind,
+        }
+    }
+
+    fn lower_kind(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
+        // A component that is only a reference is an alias of its target.
+        if let Some(target) = get_ref(s)
+            .or_else(|| single_ref_wrapper(s))
+            .and_then(ref_pointer)
+        {
+            let target = target.to_string();
+            return ModelKind::Alias(Ty::Named(self.model_for(&target, dir)));
+        }
+        let tag = s
+            .pointer("/discriminator/propertyName")
+            .and_then(Value::as_str);
+        let union_key = ["oneOf", "anyOf"].into_iter().find(|k| s.get(*k).is_some());
+
+        // A base schema carrying `discriminator` with subtypes that `allOf` it.
+        // Policy: such a base is a closed union of the subtypes in its mapping (or, without
+        // a mapping, of every schema that lists it in `allOf`). This is how TypeSpec models
+        // inheritance.
+        // Only targets that really extend this schema count: TypeSpec copies the discriminator
+        // mapping onto derived schemas such as `PetMergePatchUpdate`, which nothing extends.
+        if let (Some(tag), None) = (tag, union_key) {
+            let children = self.children.get(ptr).cloned().unwrap_or_default();
+            let entries: Vec<(String, String, bool)> = self
+                .mapping_entries(s, children.clone())
+                .into_iter()
+                .filter(|(_, target, _)| children.contains(target))
+                .collect();
+            if !entries.is_empty() {
+                return self.tagged(tag, entries, dir);
+            }
+        }
+
+        if let Some(key) = union_key {
+            let members = s[key].as_array().cloned().unwrap_or_default();
+            if let Some(tag) = tag {
+                let refs: Vec<String> = members
+                    .iter()
+                    .filter_map(|m| get_ref(m).and_then(ref_pointer).map(str::to_string))
+                    .collect();
+                if refs.len() == members.len() {
+                    let entries = self.mapping_entries(s, refs);
+                    return self.tagged(tag, entries, dir);
+                }
+                self.warnings.push(format!(
+                    "{name}: discriminated union has inline members; treating it as untagged"
+                ));
+            }
+            return self.untagged(&members, ptr, key, name, dir);
+        }
+
+        if let Some(Value::Array(values)) = s.get("enum") {
+            return self.enumeration(values, s, name);
+        }
+        // OpenAPI 3.1 `const` is a single-value enum.
+        if let Some(value) = s.get("const") {
+            return self.enumeration(std::slice::from_ref(value), s, name);
+        }
+
+        let is_object = s.get("properties").is_some()
+            || s.get("allOf").is_some()
+            || str_field(s, "type") == Some("object");
+        if is_object && (s.get("properties").is_some() || s.get("allOf").is_some()) {
+            return self.structure(s, ptr, name, dir);
+        }
+
+        let (ty, _, _) = self.ty_of_plain(s, ptr, name, dir);
+        ModelKind::Alias(ty)
+    }
+
+    /// `(wire value, schema pointer)` pairs from `discriminator.mapping`, falling back to
+    /// the schema names of `candidates`.
+    /// The bool is `true` when the wire value is the implicit default (the schema name).
+    fn mapping_entries(&self, s: &Value, candidates: Vec<String>) -> Vec<(String, String, bool)> {
+        let mut entries: Vec<(String, String, bool)> = Vec::new();
+        if let Some(Value::Object(mapping)) = s.pointer("/discriminator/mapping") {
+            entries = mapping
+                .iter()
+                .filter_map(|(wire, target)| {
+                    let target = target.as_str()?;
+                    let ptr = ref_pointer(target)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("/components/schemas/{}", escape(target)));
+                    Some((wire.clone(), ptr, false))
+                })
+                .collect();
+        }
+        // A mapping may list only some members; the rest keep the implicit value (schema name).
+        let mapped: HashSet<String> = entries.iter().map(|(_, ptr, _)| ptr.clone()).collect();
+        for ptr in candidates {
+            if !mapped.contains(&ptr) {
+                entries.push((last_segment(&ptr), ptr, true));
+            }
+        }
+        entries
+    }
+
+    fn tagged(&mut self, tag: &str, entries: Vec<(String, String, bool)>, dir: Dir) -> ModelKind {
+        let mut idents = HashSet::new();
+        let mut uses: HashMap<String, usize> = HashMap::new();
+        for (_, ptr, _) in &entries {
+            *uses.entry(ptr.clone()).or_default() += 1;
+        }
+        let variants = entries
+            .into_iter()
+            .map(|(wire, ptr, implicit_wire)| {
+                let model = self.model_for(&ptr, dir);
+                // One schema under several values (`cat`, `kitten` -> Cat): name variants after
+                // the values so they stay distinct.
+                let base = if uses[&ptr] > 1 {
+                    wire.clone()
+                } else {
+                    self.component_names
+                        .get(&ptr)
+                        .cloned()
+                        .unwrap_or_else(|| model.clone())
+                };
+                TaggedVariant {
+                    ident: unique(&variant_name(&base), &mut idents),
+                    wire,
+                    model,
+                    boxed: false,
+                    has_tag_field: false,
+                    implicit_wire,
+                }
+            })
+            .collect();
+        ModelKind::Tagged {
+            tag: tag.to_string(),
+            variants,
+        }
+    }
+
+    fn untagged(
+        &mut self,
+        members: &[Value],
+        ptr: &str,
+        key: &str,
+        name: &str,
+        dir: Dir,
+    ) -> ModelKind {
+        let mut idents = HashSet::new();
+        let mut variants: Vec<UntaggedVariant> = members
+            .iter()
+            .enumerate()
+            .map(|(i, member)| {
+                let hint = format!("{name}Variant{}", i + 1);
+                let (ty, nullable, _) = self.ty_of(member, &format!("{ptr}/{key}/{i}"), &hint, dir);
+                if nullable {
+                    self.warnings.push(format!(
+                        "{name}: nullable union member {} ignored null",
+                        i + 1
+                    ));
+                }
+                let base = match &ty {
+                    Ty::Named(n) => n.clone(),
+                    Ty::String => "String".into(),
+                    Ty::I32 | Ty::I64 => "Integer".into(),
+                    Ty::F32 | Ty::F64 => "Number".into(),
+                    Ty::Bool => "Boolean".into(),
+                    Ty::Vec(_) => "Array".into(),
+                    Ty::Map(_) => "Object".into(),
+                    Ty::Json => "Any".into(),
+                };
+                UntaggedVariant {
+                    ident: unique(&variant_name(&base), &mut idents),
+                    ty,
+                    boxed: false,
+                }
+            })
+            .collect();
+        // serde tries untagged variants in order: keep "any JSON" last so it can't shadow others.
+        variants.sort_by_key(|v| v.ty == Ty::Json);
+        if key == "anyOf"
+            || variants
+                .iter()
+                .filter(|v| matches!(v.ty, Ty::Named(_)))
+                .count()
+                > 1
+        {
+            self.warnings.push(format!(
+                "{name}: untagged union; the first variant that parses wins (exclusivity is not checked)"
+            ));
+        }
+        ModelKind::Untagged { variants }
+    }
+
+    fn enumeration(&mut self, values: &[Value], s: &Value, name: &str) -> ModelKind {
+        let values: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
+        if values.iter().all(|v| v.is_string()) {
+            let strings: Vec<String> = values
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            if strings.len() == 1 {
+                return ModelKind::Const {
+                    value: strings[0].clone(),
+                };
+            }
+            let mut idents = HashSet::new();
+            let variants = strings
+                .into_iter()
+                .map(|wire| {
+                    let base = if wire.is_empty() {
+                        "Empty".into()
+                    } else {
+                        variant_name(&wire)
+                    };
+                    (wire, unique(&base, &mut idents))
+                })
+                .collect();
+            return ModelKind::StringEnum { variants };
+        }
+        if values
+            .iter()
+            .all(|v| v.as_i64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0))
+        {
+            let names = ["x-enum-varnames", "x-enumNames"]
+                .iter()
+                .find_map(|k| s.get(*k).and_then(Value::as_array))
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                });
+            let mut idents = HashSet::new();
+            let variants = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let n = v.as_i64().unwrap_or_else(|| v.as_f64().unwrap() as i64);
+                    let base = match names.as_ref().and_then(|names| names.get(i)) {
+                        Some(name) => variant_name(name),
+                        None if n < 0 => format!("Minus{}", -n),
+                        None => format!("V{n}"),
+                    };
+                    (n, unique(&base, &mut idents))
+                })
+                .collect();
+            return ModelKind::IntEnum { variants };
+        }
+        self.warnings.push(format!(
+            "{name}: enum with mixed value types is generated as any JSON"
+        ));
+        ModelKind::Alias(Ty::Json)
+    }
+
+    fn structure(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
+        let mut props: indexmap::IndexMap<String, (Value, String)> = indexmap::IndexMap::new();
+        let mut required: HashSet<String> = HashSet::new();
+        let mut additional: Option<(Value, String)> = None;
+        let mut visited = HashSet::new();
+        self.collect_fields(
+            s,
+            ptr,
+            &mut props,
+            &mut required,
+            &mut additional,
+            &mut visited,
+        );
+
+        let mut idents = HashSet::new();
+        if additional.is_some() {
+            idents.insert("additional_properties".to_string());
+        }
+        let mut fields = Vec::new();
+        for (wire, (schema, prop_ptr)) in props {
+            if dir == Dir::Write && bool_field(&schema, "readOnly") {
+                continue;
+            }
+            if dir == Dir::Read && bool_field(&schema, "writeOnly") {
+                continue;
+            }
+            let hint = format!("{name}{}", pascal(&wire));
+            let (ty, nullable, constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
+            fields.push(Field {
+                ident: unique(&snake(&wire), &mut idents),
+                required: required.contains(&wire),
+                doc: str_field(&schema, "description").map(str::to_string),
+                wire,
+                ty,
+                nullable,
+                boxed: false,
+                constraints,
+            });
+        }
+        let additional = additional
+            .map(|(schema, ap_ptr)| self.ty_of(&schema, &ap_ptr, &format!("{name}Value"), dir).0);
+        ModelKind::Struct { fields, additional }
+    }
+
+    /// Flattens `allOf` into one property set. Later definitions override earlier ones, which
+    /// lets a subtype narrow an inherited property (e.g. `kind: string` -> `kind: "cat"`).
+    fn collect_fields(
+        &mut self,
+        s: &Value,
+        ptr: &str,
+        props: &mut indexmap::IndexMap<String, (Value, String)>,
+        required: &mut HashSet<String>,
+        additional: &mut Option<(Value, String)>,
+        visited: &mut HashSet<String>,
+    ) {
+        if let Some(Value::Array(members)) = s.get("allOf") {
+            for (i, member) in members.iter().enumerate() {
+                match get_ref(member).and_then(ref_pointer) {
+                    Some(target) => {
+                        if visited.insert(target.to_string()) {
+                            let target_schema = strip_null(self.resolve(target)).0;
+                            self.collect_fields(
+                                &target_schema,
+                                target,
+                                props,
+                                required,
+                                additional,
+                                visited,
+                            );
+                        }
+                    }
+                    None => {
+                        let member_ptr = format!("{ptr}/allOf/{i}");
+                        self.collect_fields(
+                            member,
+                            &member_ptr,
+                            props,
+                            required,
+                            additional,
+                            visited,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(Value::Object(own)) = s.get("properties") {
+            for (wire, schema) in own {
+                props.insert(
+                    wire.clone(),
+                    (schema.clone(), format!("{ptr}/properties/{}", escape(wire))),
+                );
+            }
+        }
+        if let Some(Value::Array(req)) = s.get("required") {
+            required.extend(req.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        if let Some(ap) = s.get("additionalProperties").filter(|ap| ap.is_object()) {
+            *additional = Some((ap.clone(), format!("{ptr}/additionalProperties")));
+        }
+    }
+
+    // ---------------------------------------------------------------- types
+
+    /// The Rust type for a schema used at `ptr`, plus whether null is allowed and the
+    /// validation constraints found there.
+    pub fn ty_of(
+        &mut self,
+        schema: &Value,
+        ptr: &str,
+        hint: &str,
+        dir: Dir,
+    ) -> (Ty, bool, Constraints) {
+        let (s, mut nullable) = strip_null(schema);
+        let mut constraints = constraints(&s);
+        if let Some(target) = get_ref(&s)
+            .or_else(|| single_ref_wrapper(&s))
+            .and_then(ref_pointer)
+        {
+            let target = target.to_string();
+            // Nullability and constraints declared on the referenced schema apply here too
+            // (e.g. `MaybeText: {type: [string, "null"]}` or `PositiveInt: {minimum: 1}`).
+            let (target_schema, target_nullable) = strip_null(self.resolve(&target));
+            nullable |= target_nullable;
+            if constraints.is_empty() {
+                constraints = crate::lower::constraints(&target_schema);
+            }
+            return (
+                Ty::Named(self.model_for(&target, dir)),
+                nullable,
+                constraints,
+            );
+        }
+        let needs_model = s.get("enum").is_some()
+            || s.get("const").is_some()
+            || s.get("oneOf").is_some()
+            || s.get("anyOf").is_some()
+            || s.get("allOf").is_some()
+            || s.get("properties").is_some();
+        if needs_model {
+            return (
+                Ty::Named(self.inline_model(&s, ptr, hint, dir)),
+                nullable,
+                constraints,
+            );
+        }
+        let (ty, _, _) = self.ty_of_plain(&s, ptr, hint, dir);
+        (ty, nullable, constraints)
+    }
+
+    /// Types that never need their own model: scalars, arrays and maps.
+    fn ty_of_plain(
+        &mut self,
+        s: &Value,
+        ptr: &str,
+        hint: &str,
+        dir: Dir,
+    ) -> (Ty, bool, Constraints) {
+        let ty = match str_field(s, "type") {
+            Some("string") => Ty::String,
+            Some("boolean") => Ty::Bool,
+            Some("integer") => match str_field(s, "format") {
+                Some("int32" | "int16" | "int8" | "uint8" | "uint16") => Ty::I32,
+                _ => Ty::I64,
+            },
+            Some("number") => match str_field(s, "format") {
+                Some("float") => Ty::F32,
+                _ => Ty::F64,
+            },
+            Some("array") => {
+                let items = s.get("items").cloned().unwrap_or(Value::Bool(true));
+                let (item, item_nullable, _) =
+                    self.ty_of(&items, &format!("{ptr}/items"), &format!("{hint}Item"), dir);
+                if item_nullable {
+                    self.warnings.push(format!("{hint}: nullable array items are not supported yet; null items will be rejected"));
+                }
+                Ty::Vec(Box::new(item))
+            }
+            Some("object") | None
+                if s.get("additionalProperties").is_some_and(Value::is_object) =>
+            {
+                let ap = &s["additionalProperties"];
+                let (value, _, _) = self.ty_of(
+                    ap,
+                    &format!("{ptr}/additionalProperties"),
+                    &format!("{hint}Value"),
+                    dir,
+                );
+                Ty::Map(Box::new(value))
+            }
+            Some("object") => Ty::Map(Box::new(Ty::Json)),
+            _ => Ty::Json,
+        };
+        (ty, false, Constraints::default())
+    }
+
+    // ---------------------------------------------------------------- post passes
+
+    /// Runs the passes that need every model to exist.
+    pub fn finish(&mut self) {
+        self.fix_tag_fields();
+        self.newtype_recursive_aliases();
+        self.box_cycles();
+    }
+
+    /// `type Node = Vec<Node>` is illegal Rust, so a recursive alias becomes a newtype:
+    /// `struct Node(Vec<Node>)`, which serializes exactly like the alias would.
+    fn newtype_recursive_aliases(&mut self) {
+        let aliases: Vec<String> = self
+            .models
+            .values()
+            .filter(|m| matches!(m.kind, ModelKind::Alias(_)))
+            .map(|m| m.name.clone())
+            .collect();
+        for name in aliases {
+            let mut stack: Vec<String> = match &self.models[&name].kind {
+                ModelKind::Alias(ty) => named_in(ty),
+                _ => continue,
+            };
+            let mut seen = HashSet::new();
+            let mut recursive = false;
+            while let Some(node) = stack.pop() {
+                if node == name {
+                    recursive = true;
+                    break;
+                }
+                if !seen.insert(node.clone()) {
+                    continue;
+                }
+                if let Some(ModelKind::Alias(ty)) = self.models.get(&node).map(|m| &m.kind) {
+                    stack.extend(named_in(ty));
+                }
+            }
+            if recursive && let ModelKind::Alias(ty) = self.models[&name].kind.clone() {
+                self.models[&name].kind = ModelKind::Newtype(ty);
+            }
+        }
+    }
+
+    /// Makes every subtype's discriminator field a single-value type (`CatKind`), so a
+    /// `Cat` serializes correctly on its own and inside the `Pet` union.
+    fn fix_tag_fields(&mut self) {
+        let tagged: Vec<String> = self
+            .models
+            .values()
+            .filter(|m| matches!(m.kind, ModelKind::Tagged { .. }))
+            .map(|m| m.name.clone())
+            .collect();
+        for union_name in tagged {
+            let ModelKind::Tagged { tag, variants } = self.models[&union_name].kind.clone() else {
+                continue;
+            };
+            let mut updated = variants.clone();
+            for variant in updated.iter_mut() {
+                // A struct shared by several tag values can't be pinned to one of them: it keeps
+                // a plain string field that the caller sets.
+                if variants.iter().filter(|v| v.model == variant.model).count() > 1 {
+                    variant.has_tag_field = matches!(
+                        self.models.get(&variant.model).map(|m| &m.kind),
+                        Some(ModelKind::Struct { fields, .. }) if fields.iter().any(|f| f.wire == tag)
+                    );
+                    continue;
+                }
+                let (has_field, pinned) = self.ensure_tag_field(
+                    &variant.model,
+                    &tag,
+                    &variant.wire,
+                    variant.implicit_wire,
+                    &union_name,
+                );
+                variant.has_tag_field = has_field;
+                if let Some(value) = pinned {
+                    variant.wire = value;
+                }
+            }
+            let mut seen: HashMap<&str, &str> = HashMap::new();
+            for v in &updated {
+                if let Some(first) = seen.insert(v.wire.as_str(), v.model.as_str())
+                    && first != v.model
+                {
+                    self.warnings.push(format!(
+                            "{union_name}: {first} and {} share {tag} = \"{}\"; they are tried in order",
+                            v.model, v.wire
+                        ));
+                }
+            }
+            if let ModelKind::Tagged { variants, .. } = &mut self.models[&union_name].kind {
+                *variants = updated;
+            }
+        }
+    }
+
+    /// Returns whether the variant carries the tag field, and the tag value the variant pins
+    /// itself to when the union has no explicit mapping.
+    fn ensure_tag_field(
+        &mut self,
+        model: &str,
+        tag: &str,
+        wire: &str,
+        implicit_wire: bool,
+        union_name: &str,
+    ) -> (bool, Option<String>) {
+        let Some(ModelKind::Struct { fields, .. }) = self.models.get(model).map(|m| m.kind.clone())
+        else {
+            return (false, None);
+        };
+        let Some(index) = fields.iter().position(|f| f.wire == tag) else {
+            return (false, None);
+        };
+        let field = &fields[index];
+        if let Ty::Named(existing) = &field.ty
+            && let Some(ModelKind::Const { value }) = self.models.get(existing).map(|m| &m.kind)
+        {
+            if value == wire {
+                return (true, None);
+            }
+            // Without an explicit mapping the default tag value is the schema name, but a
+            // variant that pins its tag to a constant says what is really sent on the wire.
+            if implicit_wire {
+                return (true, Some(value.clone()));
+            }
+            self.warnings.push(format!(
+                    "{union_name}: variant {model} has {tag} = \"{value}\" but the mapping says \"{wire}\""
+                ));
+            return (true, None);
+        }
+        if field.ty != Ty::String {
+            return (false, None);
+        }
+        let const_name = unique(&format!("{model}{}", pascal(tag)), &mut self.taken);
+        self.models.insert(
+            const_name.clone(),
+            Model {
+                name: const_name.clone(),
+                doc: Some(format!(
+                    "The `{tag}` discriminator of [`{model}`]: always `\"{wire}\"`."
+                )),
+                kind: ModelKind::Const {
+                    value: wire.to_string(),
+                },
+            },
+        );
+        if let Some(Model {
+            kind: ModelKind::Struct { fields, .. },
+            ..
+        }) = self.models.get_mut(model)
+        {
+            let field = &mut fields[index];
+            field.ty = Ty::Named(const_name);
+            field.required = true;
+            field.nullable = false;
+        }
+        (true, None)
+    }
+
+    /// Boxes exactly the fields and variants that would otherwise make a type infinitely
+    /// sized. `Vec` and maps already add indirection, so only direct containment counts.
+    fn box_cycles(&mut self) {
+        let edges: HashMap<String, Vec<String>> = self
+            .models
+            .values()
+            .map(|m| (m.name.clone(), direct_targets(&m.kind)))
+            .collect();
+        let reaches = |from: &str, to: &str| -> bool {
+            let mut stack = vec![from.to_string()];
+            let mut seen = HashSet::new();
+            while let Some(node) = stack.pop() {
+                if node == to {
+                    return true;
+                }
+                if seen.insert(node.clone()) {
+                    stack.extend(edges.get(&node).into_iter().flatten().cloned());
+                }
+            }
+            false
+        };
+        let mut plan: Vec<(String, usize)> = Vec::new();
+        for model in self.models.values() {
+            let targets: Vec<Option<String>> = match &model.kind {
+                ModelKind::Struct { fields, .. } => {
+                    fields.iter().map(|f| direct_name(&f.ty)).collect()
+                }
+                ModelKind::Tagged { variants, .. } => {
+                    variants.iter().map(|v| Some(v.model.clone())).collect()
+                }
+                ModelKind::Untagged { variants } => {
+                    variants.iter().map(|v| direct_name(&v.ty)).collect()
+                }
+                _ => continue,
+            };
+            for (i, target) in targets.into_iter().enumerate() {
+                if let Some(target) = target
+                    && reaches(&target, &model.name)
+                {
+                    plan.push((model.name.clone(), i));
+                }
+            }
+        }
+        for (name, i) in plan {
+            match &mut self.models[&name].kind {
+                ModelKind::Struct { fields, .. } => fields[i].boxed = true,
+                ModelKind::Tagged { variants, .. } => variants[i].boxed = true,
+                ModelKind::Untagged { variants } => variants[i].boxed = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Every model named anywhere inside a type, including inside `Vec`s and maps.
+fn named_in(ty: &Ty) -> Vec<String> {
+    match ty {
+        Ty::Named(n) => vec![n.clone()],
+        Ty::Vec(inner) | Ty::Map(inner) => named_in(inner),
+        _ => Vec::new(),
+    }
+}
+
+fn direct_name(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Named(n) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+fn direct_targets(kind: &ModelKind) -> Vec<String> {
+    match kind {
+        ModelKind::Struct { fields, .. } => {
+            fields.iter().filter_map(|f| direct_name(&f.ty)).collect()
+        }
+        ModelKind::Tagged { variants, .. } => variants.iter().map(|v| v.model.clone()).collect(),
+        ModelKind::Untagged { variants } => {
+            variants.iter().filter_map(|v| direct_name(&v.ty)).collect()
+        }
+        ModelKind::Alias(ty) | ModelKind::Newtype(ty) => direct_name(ty).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Validation keywords crabspec enforces. Handles both the 3.0 (boolean) and 3.1 (numeric)
+/// forms of `exclusiveMinimum`/`exclusiveMaximum`.
+pub fn constraints(s: &Value) -> Constraints {
+    let num = |k: &str| s.get(k).and_then(Value::as_f64);
+    let int = |k: &str| s.get(k).and_then(Value::as_u64);
+    let mut c = Constraints {
+        min_length: int("minLength"),
+        max_length: int("maxLength"),
+        minimum: num("minimum"),
+        maximum: num("maximum"),
+        exclusive_minimum: bool_field(s, "exclusiveMinimum"),
+        exclusive_maximum: bool_field(s, "exclusiveMaximum"),
+        min_items: int("minItems"),
+        max_items: int("maxItems"),
+    };
+    if let Some(v) = num("exclusiveMinimum") {
+        c.minimum = Some(v);
+        c.exclusive_minimum = true;
+    }
+    if let Some(v) = num("exclusiveMaximum") {
+        c.maximum = Some(v);
+        c.exclusive_maximum = true;
+    }
+    c
+}

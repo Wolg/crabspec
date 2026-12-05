@@ -1,0 +1,719 @@
+openapi: 3.0.0
+info:
+  title: Pet Store
+  version: '2026-06-01'
+tags:
+  - name: Pets
+  - name: Notifications
+paths:
+  /notifications:
+    post:
+      operationId: Notifications_send
+      parameters: []
+      responses:
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Notifications
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Notification'
+  /pets:
+    get:
+      operationId: Pets_list
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PetStatus'
+          explode: false
+        - name: tags
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+          explode: false
+        - name: top
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 100
+            default: 20
+          explode: false
+        - name: skip
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          headers:
+            x-total-count:
+              required: false
+              schema:
+                type: integer
+                format: int32
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Pet'
+                  nextLink:
+                    type: string
+                    format: uri
+                description: 'Generic paged list: TypeSpec templates become separate OpenAPI schemas.'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+    post:
+      operationId: Pets_create
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          headers:
+            location:
+              required: true
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pet'
+  /pets/search:
+    post:
+      operationId: Pets_search
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Pet'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              $ref: '#/components/schemas/SearchTerm'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchTerm'
+  /pets/{petId}:
+    get:
+      operationId: Pets_read
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: if-none-match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          headers:
+            etag:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+        '304':
+          description: The client has made a conditional request and the resource has not been modified.
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+    patch:
+      operationId: Pets_update
+      description: 'JSON merge-patch: TypeSpec generates a dedicated patch shape.'
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/PetMergePatchUpdate'
+    delete:
+      operationId: Pets_delete
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: There is no content to send for this request, but the headers may be useful.
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+  /pets/{petId}/photo:
+    post:
+      operationId: Pets_uploadPhoto
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: There is no content to send for this request, but the headers may be useful.
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Pets
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo:
+                  type: string
+                  format: binary
+                caption:
+                  type: string
+              required:
+                - photo
+            encoding:
+              photo:
+                contentType: '*/*'
+components:
+  schemas:
+    ApiError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties:
+            type: string
+    Cat:
+      type: object
+      required:
+        - kind
+        - indoor
+      properties:
+        kind:
+          type: string
+          enum:
+            - cat
+        indoor:
+          type: boolean
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+    Dog:
+      type: object
+      required:
+        - kind
+        - goodBoy
+      properties:
+        kind:
+          type: string
+          enum:
+            - dog
+        goodBoy:
+          type: boolean
+          default: true
+        bestFriend:
+          allOf:
+            - $ref: '#/components/schemas/Dog'
+          description: Recursive reference.
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+    EmailNotification:
+      type: object
+      required:
+        - address
+        - subject
+      properties:
+        address:
+          type: string
+        subject:
+          type: string
+    Notification:
+      type: object
+      oneOf:
+        - $ref: '#/components/schemas/EmailNotification'
+        - $ref: '#/components/schemas/SmsNotification'
+      discriminator:
+        propertyName: type
+        mapping:
+          email: '#/components/schemas/EmailNotification'
+          sms: '#/components/schemas/SmsNotification'
+      description: Named discriminated union (TypeSpec's newer style).
+    Owner:
+      type: object
+      required:
+        - id
+        - name
+        - createdAt
+      properties:
+        id:
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+          readOnly: true
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        email:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+      description: 'Visibility: `id` and `createdAt` are output-only, `secret` is create-only.'
+    OwnerMergePatchUpdateOrCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        email:
+          type: string
+          nullable: true
+      description: 'Visibility: `id` and `createdAt` are output-only, `secret` is create-only.'
+    Pet:
+      type: object
+      required:
+        - id
+        - name
+        - status
+        - kind
+      properties:
+        id:
+          type: integer
+          format: int64
+          readOnly: true
+        name:
+          type: string
+          minLength: 1
+        nickname:
+          type: string
+          nullable: true
+          description: 'Explicitly nullable, and optional: absent, null and a value all differ.'
+        age:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 40
+        tags:
+          type: array
+          items:
+            type: string
+        owner:
+          $ref: '#/components/schemas/Owner'
+        status:
+          $ref: '#/components/schemas/PetStatus'
+        size:
+          $ref: '#/components/schemas/Size'
+        microchipId:
+          type: string
+        kind:
+          type: string
+          description: Discriminator property for Pet.
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: '#/components/schemas/Cat'
+          dog: '#/components/schemas/Dog'
+    PetMergePatchUpdate:
+      type: object
+      required:
+        - kind
+      properties:
+        name:
+          type: string
+          minLength: 1
+        nickname:
+          type: string
+          nullable: true
+          description: 'Explicitly nullable, and optional: absent, null and a value all differ.'
+        age:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          maximum: 40
+        tags:
+          type: array
+          items:
+            type: string
+          nullable: true
+        owner:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/OwnerMergePatchUpdateOrCreate'
+          nullable: true
+        status:
+          $ref: '#/components/schemas/PetStatus'
+        size:
+          allOf:
+            - $ref: '#/components/schemas/Size'
+          nullable: true
+        microchipId:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          description: Discriminator property for PetMergePatchUpdate.
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: '#/components/schemas/Cat'
+          dog: '#/components/schemas/Dog'
+    PetStatus:
+      type: string
+      enum:
+        - available
+        - adopted
+        - onHold
+    SearchFilter:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+        statuses:
+          type: array
+          items:
+            $ref: '#/components/schemas/PetStatus'
+        sizes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Size'
+          maxItems: 10
+    SearchTerm:
+      anyOf:
+        - type: string
+        - $ref: '#/components/schemas/SearchFilter'
+      description: Plain untagged union of a scalar and a model.
+    Size:
+      type: number
+      enum:
+        - 1
+        - 2
+        - 3
+      description: Integer enum.
+    SmsNotification:
+      type: object
+      required:
+        - phone
+      properties:
+        phone:
+          type: string
+    Versions:
+      type: string
+      enum:
+        - '2026-01-01'
+        - '2026-06-01'
+    uuid:
+      type: string
+      format: uuid
+servers:
+  - url: https://api.example.com
+    description: Production
+    variables: {}

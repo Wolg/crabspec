@@ -1,0 +1,142 @@
+# 🦀 crabspec
+
+**Spec in. Fast, correct Rust out.**
+
+crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. You implement one plain `async fn` per operation. crabspec generates the routing, parsing, validation and typed responses.
+
+> **Save CPUs. Sam needs them for GPUs.**
+>
+> On the same spec, OpenAPI Generator's `rust-axum` server burns **2.6× the CPU** per request.
+> crabspec's generated server runs level with hand-written Axum.
+
+## Benchmark
+
+Petstore, the same in-memory logic in all three servers, `oha` with 64 connections for 8 s per endpoint, averaged over `GET /pets`, `GET /pets/{id}` and `POST /pets`, Apple Silicon, load generator on the same machine. All requests returned 2xx. Expect a few percent of run-to-run noise.
+
+| Server | Requests/sec | p99 latency | CPU per 100k requests |
+|---|---:|---:|---:|
+| OpenAPI Generator `rust-axum` 7.28.0 | ~124,000 | ~1.5 ms | ~4.8 s |
+| **crabspec** | **~207,000** | **~0.86 ms** | **~1.84 s** |
+| Hand-written Axum | ~208,000 | ~0.84 ms | ~1.88 s |
+
+crabspec still parses, validates and types every request. It just doesn't hop to a blocking thread pool twice per request or run an HTML sanitizer over every string. Reproduce it with `bench/setup.sh && cd bench && cargo build --release && ./run-bench.sh`.
+
+## Why another generator?
+
+We ran real specs through OpenAPI Generator's `rust-axum`:
+- a TypeSpec design;
+- OpenAI's 406-operation API;
+- a small spec of known edge cases.
+
+| | `rust-axum` 7.28.0 | crabspec |
+|---|---|---|
+| OpenAI's API spec (406 ops, OAS 3.1) | 535k lines, **62 compile errors** | 185k lines, **compiles** |
+| Versioned TypeSpec API (`2026-06-01`) | Invalid `Cargo.toml` | Compiles |
+| Recursive types (`Dog.bestFriend: Dog`) | Infinite-size type error | `Option<Box<Dog>>`, only where needed |
+| `POST /pets` without the read-only `id` | **Rejected**: missing field `id` | Accepted; `PetInput` has no `id` |
+| A `Cat` posted as a `Pet` | **Silently becomes `{"kind":"Pet"}`**, `indoor` dropped | `Pet::Cat(Cat)`, round-trips exactly |
+| Integer enum `size: 2` | **Rejected**: expects the string `"2"` | `2` |
+| `"Tom <3"` as a name | Rejected as "XSS" | It's a name |
+| Handler signature | `async_trait`, plus `&Method, &Host, &CookieJar` on every call | `async fn list(&self, request: PetsListRequest)` |
+
+Every row on the right has a test in [`examples/typespec-petstore/tests/conformance.rs`](examples/typespec-petstore/tests/conformance.rs).
+
+## Quick start
+
+```sh
+cargo install --path .          # crates.io release coming soon
+crabspec generate openapi.yaml -o my-api            # a whole crate
+crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
+```
+
+With TypeSpec:
+
+```sh
+npx tsp compile .               # main.tsp -> tsp-output/.../openapi.yaml
+crabspec generate tsp-output/@typespec/openapi3/openapi.yaml -o src/api --module
+```
+
+Then implement the generated traits:
+
+```rust
+use api::server::*;
+
+struct PetStore { /* your state */ }
+
+impl PetsApi for PetStore {
+    type Error = MyError; // anything that implements IntoResponse
+
+    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, MyError> {
+        match self.db.find(request.pet_id).await? {
+            Some(pet) => Ok(PetsReadResponse::Ok { etag: pet.etag(), body: pet }),
+            None => Ok(PetsReadResponse::NotFound(ApiError::not_found(request.pet_id))),
+        }
+    }
+    // ...
+}
+
+let app = router(Arc::new(PetStore::new()));
+axum::serve(listener, app).await?;
+```
+
+`router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
+
+## What you get
+
+- **Types that mean what the spec says:**
+  - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
+  - JSON merge-patch gets `Option<Option<T>>`: absent, `null` and a value are three states.
+  - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
+  - `oneOf`/`anyOf` become tagged or untagged enums. String and integer enums go on the wire correctly.
+  - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
+- **Requests checked before your code runs:**
+  - Path, query (repeated or comma-separated arrays) and header parameters are parsed into typed fields, with defaults applied.
+  - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
+  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name`.
+- **Typed responses:**
+  - One enum per operation, with variants named after the status (`Ok`, `Created { body, location }`, `NotModified`, `NotFound(ApiError)`).
+  - Response headers are fields.
+  - Range responses (`4XX`) check the status class.
+- **No overhead:**
+  - Serialization happens inline. Validation allocates nothing for valid input.
+  - No `async_trait` and no boxing of futures.
+- **Safe to regenerate:**
+  - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
+  - `crabspec generate --check` fails CI when the generated code is stale.
+- **Small, readable output.** It's formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde` and `serde_json`.
+
+## Status
+
+crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported yet:
+
+- **Partial support:**
+  - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
+  - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
+- **Not generated yet:**
+  - Cookie parameters.
+  - Security schemes. Add auth as a tower layer.
+  - Clients.
+- **Mapped loosely:**
+  - `format: uuid` and `format: date-time` are `String`.
+  - Untagged unions use the first variant that parses; `oneOf` exclusivity isn't checked, and a variant that parses but fails validation isn't retried with the next one. crabspec warns about these.
+  - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
+  - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
+- **Validation not enforced yet:**
+  - Constraints on array items or directly on a request body's root schema.
+  - `pattern`.
+  - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected.
+
+Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.
+
+## Development
+
+```sh
+cargo test --workspace   # unit tests, fixture specs compiled with -D warnings, HTTP conformance tests
+```
+
+- `tests/fixtures/` holds the specs that every change must keep compiling.
+- `examples/typespec-petstore` is a full service built from `main.tsp`.
+
+## License
+
+MIT or Apache-2.0, at your option.

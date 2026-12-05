@@ -1,0 +1,172 @@
+//! Loading an OpenAPI document and the small helpers used to read it.
+//!
+//! The spec is kept as a `serde_json::Value`. Every schema is identified by its JSON pointer,
+//! which gives stable identities for `$ref` targets and inline schemas alike.
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+
+pub fn load(text: &str) -> Result<Value> {
+    let trimmed = text.trim_start();
+    let value: Value = if trimmed.starts_with('{') {
+        serde_json::from_str(text).context("parsing JSON")?
+    } else {
+        serde_saphyr::from_str(text).context("parsing YAML")?
+    };
+    let version = value
+        .get("openapi")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !(version.starts_with("3.0") || version.starts_with("3.1")) {
+        bail!("unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1");
+    }
+    Ok(value)
+}
+
+/// Escapes one JSON pointer segment.
+pub fn escape(segment: &str) -> String {
+    segment.replace('~', "~0").replace('/', "~1")
+}
+
+/// `#/components/schemas/Pet` -> `/components/schemas/Pet`.
+pub fn ref_pointer(reference: &str) -> Option<&str> {
+    reference.strip_prefix('#')
+}
+
+/// The last segment of a pointer, unescaped.
+pub fn last_segment(pointer: &str) -> String {
+    pointer
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .replace("~1", "/")
+        .replace("~0", "~")
+}
+
+pub fn get_ref(schema: &Value) -> Option<&str> {
+    schema.get("$ref").and_then(Value::as_str)
+}
+
+fn is_null_schema(schema: &Value) -> bool {
+    schema.get("type").and_then(Value::as_str) == Some("null")
+        || schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|e| e.len() == 1 && e[0].is_null())
+}
+
+/// Separates "null" from a schema, covering every spelling seen in the wild:
+/// OpenAPI 3.0 `nullable: true`, 3.1 `type: [T, "null"]`, and `anyOf`/`oneOf` with a
+/// `{type: null}` member (including TypeSpec's nested `anyOf: [anyOf: [T, null], null]`).
+///
+/// Returns the non-null schema and whether null is allowed. Sibling keywords such as
+/// `description` or `minimum` are kept on the returned schema.
+pub fn strip_null(schema: &Value) -> (Value, bool) {
+    let Some(obj) = schema.as_object() else {
+        return (schema.clone(), false);
+    };
+    let mut nullable = obj
+        .get("nullable")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut out = obj.clone();
+    out.remove("nullable");
+
+    if let Some(Value::Array(types)) = obj.get("type") {
+        let rest: Vec<Value> = types
+            .iter()
+            .filter(|t| t.as_str() != Some("null"))
+            .cloned()
+            .collect();
+        if rest.len() != types.len() {
+            nullable = true;
+        }
+        match rest.len() {
+            1 => {
+                out.insert("type".into(), rest[0].clone());
+            }
+            _ => {
+                out.insert("type".into(), Value::Array(rest));
+            }
+        }
+    }
+
+    for key in ["anyOf", "oneOf"] {
+        let Some(Value::Array(members)) = obj.get(key) else {
+            continue;
+        };
+        let mut rest = Vec::new();
+        for member in members {
+            if is_null_schema(member) {
+                nullable = true;
+                continue;
+            }
+            let (inner, inner_nullable) = strip_null(member);
+            nullable |= inner_nullable;
+            rest.push(inner);
+        }
+        if rest.len() == members.len() && !nullable {
+            continue;
+        }
+        out.remove(key);
+        if rest.len() == 1 {
+            // Hoist the single remaining member, keeping the outer schema's annotations.
+            if let Value::Object(inner) = rest.pop().unwrap() {
+                for (k, v) in inner {
+                    out.entry(k).or_insert(v);
+                }
+            }
+        } else {
+            out.insert(key.into(), Value::Array(rest));
+        }
+    }
+    (Value::Object(out), nullable)
+}
+
+/// `allOf: [{$ref}]` with nothing else is a 3.0-era way to attach siblings to a `$ref`.
+pub fn single_ref_wrapper(schema: &Value) -> Option<&str> {
+    let all_of = schema.get("allOf")?.as_array()?;
+    if all_of.len() != 1 || schema.get("properties").is_some() {
+        return None;
+    }
+    get_ref(&all_of[0])
+}
+
+pub fn str_field<'a>(schema: &'a Value, key: &str) -> Option<&'a str> {
+    schema.get(key).and_then(Value::as_str)
+}
+
+pub fn bool_field(schema: &Value, key: &str) -> bool {
+    schema.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn strip_null_variants() {
+        let (s, n) = strip_null(&json!({"type": "string", "nullable": true}));
+        assert!(n);
+        assert_eq!(s, json!({"type": "string"}));
+
+        let (s, n) = strip_null(&json!({"type": ["integer", "null"], "format": "int32"}));
+        assert!(n);
+        assert_eq!(s, json!({"type": "integer", "format": "int32"}));
+
+        let (s, n) = strip_null(&json!({
+            "anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}]}, {"type": "null"}],
+            "description": "d"
+        }));
+        assert!(n);
+        assert_eq!(s, json!({"type": "string", "description": "d"}));
+
+        let (s, n) = strip_null(&json!({"anyOf": [{"$ref": "#/x"}, {"type": "null"}]}));
+        assert!(n);
+        assert_eq!(s, json!({"$ref": "#/x"}));
+
+        let (_, n) = strip_null(&json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}));
+        assert!(!n);
+    }
+}

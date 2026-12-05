@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: Edge cases
+  version: 1.0.0
+  description: Cases from code review that used to break generation or compilation.
+paths:
+  /search:
+    get:
+      operationId: search
+      parameters:
+        # Parameter names that match the generated parser's own variables.
+        - { name: query, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: headers, in: query, schema: { type: string } }
+        - { name: errors, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: path, in: header, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Alias" }
+      responses:
+        "200":
+          description: ok
+          headers:
+            X-Ids:
+              required: true
+              schema: { type: array, items: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+components:
+  schemas:
+    # Two discriminator values pointing at the same schema.
+    Pet:
+      oneOf:
+        - $ref: "#/components/schemas/Cat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: "#/components/schemas/Cat"
+          kitten: "#/components/schemas/Cat"
+    Cat:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string }
+    # Not in the mapping: reachable through the implicit value "Dog".
+    Dog:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string }
+    # Recursive array and map aliases.
+    Node:
+      type: array
+      items: { $ref: "#/components/schemas/Node" }
+    Tree:
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/Tree" }
+    # A declared property with the same name as the extra-properties field.
+    Bag:
+      type: object
+      properties:
+        additionalProperties: { type: string }
+      additionalProperties: { type: integer }
+    # A component that is only a reference.
+    Alias:
+      $ref: "#/components/schemas/User"
+    User:
+      type: object
+      required: [name, nick, kind, age]
+      properties:
+        name: { type: string }
+        nick: { $ref: "#/components/schemas/MaybeText" }
+        kind: { type: string, const: user }
+        age: { $ref: "#/components/schemas/PositiveInt" }
+    MaybeText:
+      type: [string, "null"]
+    PositiveInt:
+      type: integer
+      minimum: 1

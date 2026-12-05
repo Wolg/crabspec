@@ -1,0 +1,29 @@
+[package]
+name = "crabspec"
+version = "0.1.0"
+edition = "2024"
+description = "OpenAPI and TypeSpec in, fast and correct Axum servers out"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["openapi", "typespec", "axum", "codegen", "server"]
+categories = ["development-tools", "web-programming::http-server"]
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+heck = "0.5.0"
+indexmap = "2.14.2"
+prettyplease = "0.3.0"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+serde-saphyr = "2.2.0"
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+syn = { version = "3.0.10", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[workspace]
+members = [".", "examples/typespec-petstore"]
+# Built separately: needs `bench/setup.sh` to generate the OpenAPI Generator crate first.
+exclude = ["bench"]

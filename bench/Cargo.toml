@@ -1,0 +1,23 @@
+[package]
+name = "crabspec-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+petstore_api = { path = "generated/openapi-generator" }
+async-trait = "0.1"
+axum = "0.8"
+axum-extra = { version = "0.12", features = ["cookie"] }
+headers = "0.4"
+http = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# Standalone: built after setup.sh, not as part of the crabspec workspace.
+[workspace]

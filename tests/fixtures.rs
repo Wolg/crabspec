@@ -1,0 +1,95 @@
+//! Every fixture spec must generate a crate that compiles without warnings.
+//!
+//! Generated crates are written outside this workspace (so cargo does not treat them as
+//! members) into a persistent directory, which keeps their dependency builds cached.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn work_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join("crabspec-fixture-crates");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn generate_and_check(fixture: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let spec = std::fs::read_to_string(root.join("tests/fixtures").join(format!("{fixture}.yaml")))
+        .unwrap();
+    let crate_name = fixture.replace('-', "_");
+    let output = crabspec::generate(
+        &spec,
+        &crabspec::Options {
+            crate_name,
+            module_only: false,
+        },
+    )
+    .unwrap();
+
+    let out = work_dir().join(fixture);
+    for (relative, contents) in &output.files {
+        let path = out.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let result = Command::new(env!("CARGO"))
+        .arg("check")
+        .arg("--quiet")
+        .current_dir(&out)
+        .env("CARGO_TARGET_DIR", work_dir().join("target"))
+        .env("RUSTFLAGS", "-D warnings")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{fixture}: generated crate failed to compile:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn petstore_compiles() {
+    generate_and_check("petstore");
+}
+
+#[test]
+fn torture_compiles() {
+    generate_and_check("torture");
+}
+
+#[test]
+fn typespec_openapi_30_compiles() {
+    generate_and_check("typespec-v30");
+}
+
+#[test]
+fn typespec_openapi_31_compiles() {
+    generate_and_check("typespec-v31");
+}
+
+#[test]
+fn edge_cases_compile() {
+    generate_and_check("edge-cases");
+}
+
+/// The example's checked-in generated code must match what the generator produces today.
+#[test]
+fn example_is_up_to_date() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/typespec-petstore");
+    let spec = std::fs::read_to_string(example.join("openapi.yaml")).unwrap();
+    let output = crabspec::generate(
+        &spec,
+        &crabspec::Options {
+            crate_name: "api".into(),
+            module_only: true,
+        },
+    )
+    .unwrap();
+    for (relative, contents) in &output.files {
+        let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
+        assert!(
+            on_disk == *contents,
+            "examples/typespec-petstore/src/api/{relative} is stale: run\n  cargo run -- generate examples/typespec-petstore/openapi.yaml -o examples/typespec-petstore/src/api --module"
+        );
+    }
+}

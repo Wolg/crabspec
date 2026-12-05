@@ -1,0 +1,223 @@
+openapi: 3.0.3
+info:
+  title: Torture API
+  version: 1.0.0
+  description: Small spec that hits the cases real-world specs contain and generators often get wrong.
+paths:
+  /users/{user-id}:
+    parameters:
+      - name: user-id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getUser
+      tags: [users]
+      parameters:
+        - name: X-Request-Id
+          in: header
+          schema: { type: string }
+        - name: fields
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: string }
+      responses:
+        "200":
+          description: The user
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        4XX:
+          description: Any other client error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        default:
+          description: Unexpected error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    patch:
+      operationId: patchUser
+      tags: [users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserPatch" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "422":
+          description: Validation failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /pets:
+    post:
+      operationId: createPet
+      tags: [pets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Pet" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pet" }
+  /search:
+    post:
+      operationId: search
+      tags: [search]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SearchQuery" }
+      responses:
+        "200":
+          description: Results
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SearchHit" }
+  /events:
+    get:
+      operationId: streamEvents
+      tags: [events]
+      responses:
+        "200":
+          description: Server-sent events
+          content:
+            text/event-stream:
+              schema: { type: string }
+  /files:
+    post:
+      operationId: uploadFile
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                description: { type: string }
+      responses:
+        "204":
+          description: Uploaded
+  /settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+components:
+  schemas:
+    User:
+      type: object
+      required: [id, name, status, priority]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        type: { type: string, description: reserved Rust keyword as field name }
+        self: { type: string, description: another reserved keyword }
+        nickname: { type: string, nullable: true, description: required-ness differs from nullability }
+        status: { $ref: "#/components/schemas/Status" }
+        priority: { $ref: "#/components/schemas/Priority" }
+        created-at: { type: string, format: date-time }
+        manager: { $ref: "#/components/schemas/User" }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+    UserPatch:
+      type: object
+      description: >-
+        PATCH semantics: absent = leave unchanged, null = clear the value.
+        A good generator distinguishes these three states.
+      properties:
+        name: { type: string }
+        nickname: { type: string, nullable: true }
+    Status:
+      type: string
+      enum: [active, suspended, deleted]
+    Priority:
+      type: integer
+      enum: [1, 2, 3]
+    Pet:
+      oneOf:
+        - $ref: "#/components/schemas/Cat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: "#/components/schemas/Cat"
+          dog: "#/components/schemas/Dog"
+    PetBase:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string }
+        name: { type: string }
+    Cat:
+      allOf:
+        - $ref: "#/components/schemas/PetBase"
+        - type: object
+          properties:
+            indoor: { type: boolean }
+    Dog:
+      allOf:
+        - $ref: "#/components/schemas/PetBase"
+        - type: object
+          properties:
+            good_boy: { type: boolean, default: true }
+    SearchQuery:
+      description: Untagged union, string or structured query
+      oneOf:
+        - type: string
+        - type: object
+          required: [term]
+          properties:
+            term: { type: string }
+            limit: { type: integer, format: int32, minimum: 1, maximum: 100 }
+    SearchHit:
+      anyOf:
+        - $ref: "#/components/schemas/User"
+        - $ref: "#/components/schemas/Pet"
+    Settings:
+      type: object
+      properties:
+        theme: { type: string, default: dark }
+        retries: { type: integer, format: int64, default: 3 }
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
