@@ -350,7 +350,8 @@ fn router(api: &Api, groups: &IndexMap<&str, Vec<&Operation>>) -> TokenStream {
         /// ```
         pub fn router<S>(service: Arc<S>) -> Router
         where
-            S: #(#bounds)+*,
+            // Always bounded, so a spec without operations still compiles.
+            S: Send + Sync + 'static #(+ #bounds)*,
         {
             Router::new()
                 #(#routes)*
@@ -394,7 +395,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     let has = |loc: ParamLocation| op.params.iter().any(|p| p.location == loc);
     let (uses_path, uses_query) = (has(ParamLocation::Path), has(ParamLocation::Query));
     let json_body = matches!(op.body.as_ref().map(|b| &b.kind), Some(BodyKind::Json(_)));
-    let uses_headers = has(ParamLocation::Header) || json_body;
+    let uses_headers = has(ParamLocation::Header) || has(ParamLocation::Cookie) || json_body;
     let uses_body = op.body.is_some();
 
     let secured = op.security.is_some();
@@ -464,7 +465,13 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         .params
         .iter()
         .filter_map(|p| {
-            let checks = constraint_checks(&p.ty, &p.constraints, models, &quote!(__errors));
+            let checks = constraint_checks(
+                &p.ty,
+                &p.constraints,
+                models,
+                &quote!(__errors),
+                &quote!(models::patterns::),
+            );
             if checks.is_empty() {
                 return None;
             }
@@ -879,6 +886,7 @@ fn param_parse(p: &Param, models: &Models) -> TokenStream {
         ParamLocation::Path => ("path", quote!(rt::first(__path, #wire))),
         ParamLocation::Query => ("query", quote!(rt::first(__query, #wire))),
         ParamLocation::Header => ("header", quote!(rt::header_value(__headers, #wire)?)),
+        ParamLocation::Cookie => ("cookie", quote!(rt::cookie_param(__headers, #wire))),
     };
     let ty = ty_tokens(&p.ty, &models_prefix());
     let full_ty = param_ty(p);

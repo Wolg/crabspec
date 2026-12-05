@@ -54,6 +54,10 @@ pub struct PetsListRequest {
     pub tags: Option<Vec<String>>,
     pub top: i32,
     pub skip: Option<i32>,
+    pub since: Option<String>,
+    pub owner_id: Option<models::Uuid>,
+    /// Used when `status` isn't given: remembers the client's last filter.
+    pub default_status: Option<models::PetStatus>,
 }
 /// Responses of `GET /pets`.
 #[derive(Debug)]
@@ -511,7 +515,7 @@ pub trait TreesApi: Send + Sync + 'static {
 /// ```
 pub fn router<S>(service: Arc<S>) -> Router
 where
-    S: NotificationsApi + PetsApi + TreesApi,
+    S: Send + Sync + 'static + NotificationsApi + PetsApi + TreesApi,
 {
     Router::new()
         .route("/notifications", axum::routing::post(handle_notifications_send::<S>))
@@ -555,8 +559,9 @@ fn build_notifications_send(
 async fn handle_pets_list<S: PetsApi>(
     State(service): State<Arc<S>>,
     Query(query): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
 ) -> Response {
-    let request = match build_pets_list(&query) {
+    let request = match build_pets_list(&query, &headers) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
@@ -567,6 +572,7 @@ async fn handle_pets_list<S: PetsApi>(
 }
 fn build_pets_list(
     __query: &[(String, String)],
+    __headers: &HeaderMap,
 ) -> Result<PetsListRequest, rt::Problem> {
     let status: Option<models::PetStatus> = match rt::first(__query, "status") {
         Some(raw) => Some(rt::parse_string::<models::PetStatus>("query", "status", raw)?),
@@ -589,6 +595,23 @@ fn build_pets_list(
         Some(raw) => Some(rt::parse_scalar::<i32>("query", "skip", raw)?),
         None => None,
     };
+    let since: Option<String> = match rt::first(__query, "since") {
+        Some(raw) => Some(rt::parse_string::<String>("query", "since", raw)?),
+        None => None,
+    };
+    let owner_id: Option<models::Uuid> = match rt::first(__query, "ownerId") {
+        Some(raw) => Some(rt::parse_string::<models::Uuid>("query", "ownerId", raw)?),
+        None => None,
+    };
+    let default_status: Option<models::PetStatus> = match rt::cookie_param(
+        __headers,
+        "default-status",
+    ) {
+        Some(raw) => {
+            Some(rt::parse_string::<models::PetStatus>("cookie", "default-status", raw)?)
+        }
+        None => None,
+    };
     let mut __collected = Vec::new();
     let __errors = &mut __collected;
     {
@@ -604,12 +627,23 @@ fn build_pets_list(
             __errors,
         );
     }
+    if let Some(v) = &since {
+        let p = rt::Path::Root("since");
+        rt::check_format(&p, v, rt::Format::DateTime, __errors);
+    }
+    if let Some(v) = &owner_id {
+        let p = rt::Path::Root("ownerId");
+        rt::check_format(&p, v, rt::Format::Uuid, __errors);
+    }
     rt::check_params(__collected)?;
     Ok(PetsListRequest {
         status,
         tags,
         top,
         skip,
+        since,
+        owner_id,
+        default_status,
     })
 }
 async fn handle_pets_create<S: PetsApi>(

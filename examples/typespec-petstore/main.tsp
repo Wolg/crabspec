@@ -24,6 +24,10 @@ enum Versions {
 @format("uuid")
 scalar uuid extends string;
 
+/** ISO 11784 microchips have 15 digits (ASCII digits: `\d` follows JSON Schema, not Unicode). */
+@pattern("^\\d{15}$")
+scalar chipId extends string;
+
 /** A uint8 scalar used inside a union: its range must still be enforced there. */
 scalar generationNumber extends uint8;
 
@@ -70,7 +74,11 @@ model Pet {
   owner?: Owner;
   status: PetStatus;
   size?: Size;
-  @added(Versions.v2) microchipId?: string;
+  /** The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it. */
+  @added(Versions.v2) @maxLength(15) microchipId?: chipId;
+  /** Earlier chips: every item is checked. */
+  previousChips?: chipId[];
+  birthDate?: plainDate;
   /** A typed map (`Record<T>`): its values are typed and validated. */
   measurements?: Record<Measurement>;
   /** Breeding generation, or -1 when unknown. */
@@ -144,6 +152,10 @@ interface Pets {
     @query(#{ explode: false }) tags?: string[],
     @query @minValue(1) @maxValue(100) top?: int32 = 20,
     @query skip?: int32,
+    @query since?: utcDateTime,
+    @query ownerId?: uuid,
+    /** Used when `status` isn't given: remembers the client's last filter. */
+    @cookie("default-status") defaultStatus?: PetStatus,
   ): Page<Pet> | ApiError;
 
   @get read(@path petId: int64, @header ifNoneMatch?: string): {

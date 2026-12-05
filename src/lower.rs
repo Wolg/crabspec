@@ -425,6 +425,16 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .map(|v| v.as_str().unwrap().to_string())
                 .collect();
+            if let Some(pattern) = str_field(s, "pattern")
+                && let Ok(translated) = crate::ecma::translate(pattern)
+            {
+                let regex = regex::Regex::new(&translated).expect("translate checks compilation");
+                for value in strings.iter().filter(|v| !regex.is_match(v)) {
+                    self.warnings.push(format!(
+                            "{name}: enum value \"{value}\" doesn't match the schema's own pattern `{pattern}`, so the spec can never accept it"
+                        ));
+                }
+            }
             if strings.len() == 1 {
                 return ModelKind::Const {
                     value: strings[0].clone(),
@@ -546,9 +556,19 @@ impl<'a> Lowerer<'a> {
                 constraints,
             });
         }
-        let additional = additional
-            .map(|(schema, ap_ptr)| self.ty_of(&schema, &ap_ptr, &format!("{name}Value"), dir).0);
-        ModelKind::Struct { fields, additional }
+        let (additional, additional_constraints) = match additional {
+            Some((schema, ap_ptr)) => {
+                let (ty, _, constraints) =
+                    self.ty_of(&schema, &ap_ptr, &format!("{name}Value"), dir);
+                (Some(ty), constraints)
+            }
+            None => (None, Constraints::default()),
+        };
+        ModelKind::Struct {
+            fields,
+            additional,
+            additional_constraints,
+        }
     }
 
     /// Flattens `allOf` into one property set. Later definitions override earlier ones, which
@@ -620,7 +640,7 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let (s, mut nullable) = strip_null(schema);
-        let mut constraints = constraints(&s);
+        let constraints = self.full_constraints(&s, &mut Vec::new());
         if let Some(target) = get_ref(&s)
             .or_else(|| single_ref_wrapper(&s))
             .and_then(ref_pointer)
@@ -628,11 +648,8 @@ impl<'a> Lowerer<'a> {
             let target = target.to_string();
             // Nullability and constraints declared on the referenced schema apply here too
             // (e.g. `MaybeText: {type: [string, "null"]}` or `PositiveInt: {minimum: 1}`).
-            let (target_schema, target_nullable) = strip_null(self.resolve(&target));
-            nullable |= target_nullable;
-            if constraints.is_empty() {
-                constraints = crate::lower::constraints(&target_schema);
-            }
+            // (Its constraints were merged in by `full_constraints`.)
+            nullable |= strip_null(self.resolve(&target)).1;
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,
@@ -654,6 +671,43 @@ impl<'a> Lowerer<'a> {
         }
         let (ty, _, _) = self.ty_of_plain(&s, ptr, hint, dir);
         (ty, nullable, constraints)
+    }
+
+    /// The constraints at a schema, merged with those of the schema it references (a
+    /// constraint next to a `$ref` adds to the target's instead of replacing them) and with
+    /// those of its array items or map values. `visiting` holds the `$ref`s being followed,
+    /// so recursive schemas end instead of looping; any depth of plain nesting is followed.
+    fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
+        let mut c = constraints(s);
+        if let Some(target) = get_ref(s)
+            .or_else(|| single_ref_wrapper(s))
+            .and_then(ref_pointer)
+            && !visiting.iter().any(|v| v == target)
+        {
+            visiting.push(target.to_string());
+            let (resolved, _) = strip_null(self.resolve(target));
+            c.merge(self.full_constraints(&resolved, visiting));
+            visiting.pop();
+        }
+        // `items` constrains elements wherever it appears, even next to a `$ref` whose
+        // target says `type: array` (the use site needn't repeat the type).
+        let element = s.get("items").or_else(|| match str_field(s, "type") {
+            Some("object") | None if s.get("properties").is_none() => {
+                s.get("additionalProperties").filter(|v| v.is_object())
+            }
+            _ => None,
+        });
+        if let Some(element) = element {
+            let (element, _) = strip_null(element);
+            let inner = self.full_constraints(&element, visiting);
+            if !inner.is_empty() {
+                c.merge(Constraints {
+                    items: Some(Box::new(inner)),
+                    ..Constraints::default()
+                });
+            }
+        }
+        c
     }
 
     /// Types that never need their own model: scalars, arrays and maps.
@@ -960,7 +1014,23 @@ pub fn constraints(s: &Value) -> Constraints {
         exclusive_maximum: bool_field(s, "exclusiveMaximum"),
         min_items: int("minItems"),
         max_items: int("maxItems"),
+        patterns: Vec::new(),
+        formats: Vec::new(),
+        items: None,
     };
+    if str_field(s, "type").is_none_or(|t| t == "string") {
+        c.patterns = str_field(s, "pattern")
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        c.formats = match str_field(s, "format") {
+            Some("date-time") => vec![StringFormat::DateTime],
+            Some("date") => vec![StringFormat::Date],
+            Some("time") => vec![StringFormat::Time],
+            Some("uuid") => vec![StringFormat::Uuid],
+            _ => Vec::new(),
+        };
+    }
     if let Some(v) = num("exclusiveMinimum") {
         c.minimum = Some(v);
         c.exclusive_minimum = true;

@@ -1,0 +1,19 @@
+openapi: 3.1.0
+info:
+  title: Validation extras
+  version: 1.0.0
+  description: Constraints in places that are easy to miss.
+paths: {}
+components:
+  schemas:
+    Level: {type: string, enum: [alpha, beta]}
+    Labels:
+      type: object
+      properties:
+        name: {type: string}
+      additionalProperties: {type: string, pattern: "^[A-Z]+$"}
+    Holder:
+      type: object
+      required: [level]
+      properties:
+        level: {$ref: "#/components/schemas/Level", pattern: "^a"}

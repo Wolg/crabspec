@@ -70,6 +70,8 @@ impl State {
             size: input.size,
             microchip_id: input.microchip_id,
             measurements: input.measurements,
+            birth_date: input.birth_date,
+            previous_chips: input.previous_chips,
             generation: input.generation,
             kind: input.kind,
             indoor: input.indoor,
@@ -93,6 +95,8 @@ impl State {
             size: input.size,
             microchip_id: input.microchip_id,
             measurements: input.measurements,
+            birth_date: input.birth_date,
+            previous_chips: input.previous_chips,
             generation: input.generation,
             kind: input.kind,
             good_boy: input.good_boy,
@@ -124,7 +128,8 @@ impl PetsApi for PetStore {
         let matching: Vec<Pet> = state
             .pets
             .values()
-            .filter(|pet| request.status.is_none_or(|s| each!(pet, p => p.status) == s))
+            // The `default-status` cookie applies when the query doesn't say.
+            .filter(|pet| request.status.or(request.default_status).is_none_or(|s| each!(pet, p => p.status) == s))
             .filter(|pet| {
                 request.tags.as_ref().is_none_or(|wanted| {
                     let tags = each!(pet, p => p.tags.clone()).unwrap_or_default();
@@ -173,7 +178,7 @@ impl PetsApi for PetStore {
         let Some(pet) = state.pets.get_mut(&request.pet_id) else {
             return Ok(PetsUpdateResponse::NotFound(not_found(request.pet_id)));
         };
-        let PetMergePatchUpdate { name, nickname, age, tags, owner: _, status, size, microchip_id, kind, measurements: _, generation: _ } = request.body;
+        let PetMergePatchUpdate { name, nickname, age, tags, owner: _, status, size, microchip_id, kind, measurements: _, generation: _, birth_date: _, previous_chips: _ } = request.body;
         let current_kind = each!(pet, p => p.kind.to_string());
         if kind != current_kind {
             return Ok(PetsUpdateResponse::Conflict(ApiError {

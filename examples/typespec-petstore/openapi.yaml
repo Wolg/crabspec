@@ -87,6 +87,26 @@ paths:
             type: integer
             format: int32
           explode: false
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          explode: false
+        - name: ownerId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/uuid'
+          explode: false
+        - name: default-status
+          in: cookie
+          required: false
+          description: "Used when `status` isn't given: remembers the client's last filter."
+          schema:
+            $ref: '#/components/schemas/PetStatus'
+          explode: false
       responses:
         '200':
           description: The request has succeeded.
@@ -720,7 +740,17 @@ components:
         size:
           $ref: '#/components/schemas/Size'
         microchipId:
+          $ref: '#/components/schemas/chipId'
+          maxLength: 15
+          description: The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
+        previousChips:
+          type: array
+          items:
+            $ref: '#/components/schemas/chipId'
+          description: 'Earlier chips: every item is checked.'
+        birthDate:
           type: string
+          format: date
         measurements:
           type: object
           additionalProperties:
@@ -781,7 +811,21 @@ components:
             - type: 'null'
         microchipId:
           anyOf:
+            - $ref: '#/components/schemas/chipId'
+            - type: 'null'
+          maxLength: 15
+          description: The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
+        previousChips:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/chipId'
+            - type: 'null'
+          description: 'Earlier chips: every item is checked.'
+        birthDate:
+          anyOf:
             - type: string
+              format: date
             - type: 'null'
         measurements:
           anyOf:
@@ -857,6 +901,10 @@ components:
       enum:
         - '2026-01-01'
         - '2026-06-01'
+    chipId:
+      type: string
+      pattern: ^\d{15}$
+      description: 'ISO 11784 microchips have 15 digits (ASCII digits: `\d` follows JSON Schema, not Unicode).'
     generationNumber:
       type: integer
       format: uint8

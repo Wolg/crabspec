@@ -589,7 +589,7 @@ pub trait DefaultApi: Security {
 /// ```
 pub fn router<S>(service: Arc<S>) -> Router
 where
-    S: DefaultApi,
+    S: Send + Sync + 'static + DefaultApi,
 {
     Router::new()
         .route("/health", axum::routing::get(handle_health::<S>))

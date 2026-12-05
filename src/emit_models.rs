@@ -73,6 +73,7 @@ pub fn is_stringish(ty: &Ty, models: &Models) -> bool {
 
 pub fn models_file(api: &Api) -> TokenStream {
     let models = api.models.values().map(|m| model(m, &api.models));
+    let patterns = patterns_module(api);
     quote! {
         // A spec without schemas leaves these unused.
         #![allow(unused_imports)]
@@ -80,7 +81,78 @@ pub fn models_file(api: &Api) -> TokenStream {
         use serde::{Deserialize, Serialize};
         use super::rt;
 
+        #patterns
         #(#models)*
+    }
+}
+
+/// Every constraint in the API (models, union variants, parameters).
+pub fn all_constraints(api: &Api) -> Vec<&Constraints> {
+    let mut out = Vec::new();
+    for model in api.models.values() {
+        match &model.kind {
+            ModelKind::Struct {
+                fields,
+                additional_constraints,
+                ..
+            } => {
+                out.extend(fields.iter().map(|f| &f.constraints));
+                out.push(additional_constraints);
+            }
+            ModelKind::Untagged { variants } => out.extend(variants.iter().map(|v| &v.constraints)),
+            _ => {}
+        }
+    }
+    for op in &api.operations {
+        out.extend(op.params.iter().map(|p| &p.constraints));
+    }
+    out
+}
+
+/// The static holding a pattern's compiled regex, named by a stable hash of the pattern so
+/// both generated modules agree on it without sharing state.
+pub fn pattern_static(pattern: &str) -> proc_macro2::Ident {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in pattern.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    quote::format_ident!("PATTERN_{hash:016X}")
+}
+
+/// `pub mod patterns`: one lazily compiled regex per distinct pattern in the spec.
+fn patterns_module(api: &Api) -> TokenStream {
+    fn collect(c: &Constraints, seen: &mut std::collections::BTreeSet<String>) {
+        seen.extend(c.patterns.iter().cloned());
+        if let Some(items) = &c.items {
+            collect(items, seen);
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for c in all_constraints(api) {
+        collect(c, &mut seen);
+    }
+    if seen.is_empty() {
+        return quote!();
+    }
+    let statics = seen.iter().map(|pattern| {
+        let name = pattern_static(pattern);
+        // The spec's ECMAScript pattern, rewritten so Rust's regex matches the same strings.
+        let translated = crate::ecma::translate(pattern).expect("unsupported patterns are dropped when lowering");
+        let doc = format!(" `{pattern}`");
+        quote! {
+            #[doc = #doc]
+            pub static #name: LazyLock<regex::Regex> =
+                LazyLock::new(|| regex::Regex::new(#translated).expect("crabspec checked this pattern when generating"));
+        }
+    });
+    quote! {
+        /// Regular expressions from the spec's `pattern`s, compiled on first use.
+        pub mod patterns {
+            use std::sync::LazyLock;
+
+            #(#statics)*
+        }
     }
 }
 
@@ -89,7 +161,11 @@ fn model(m: &Model, models: &Models) -> TokenStream {
     let doc = doc_attr(&m.doc);
     let none = quote!();
     match &m.kind {
-        ModelKind::Struct { fields, additional } => {
+        ModelKind::Struct {
+            fields,
+            additional,
+            additional_constraints,
+        } => {
             let field_defs = fields.iter().map(|f| field_def(f, &none));
             let extra = additional.as_ref().map(|ty| {
                 let ty = ty_tokens(ty, &none);
@@ -100,9 +176,27 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 }
             });
             let checks = fields.iter().map(|f| field_checks(f, models));
-            let extra_check = additional.as_ref().map(
-                |_| quote!(rt::Validate::validate_at(&self.additional_properties, path, errors);),
-            );
+            let extra_check = additional.as_ref().map(|ty| {
+                let checks = constraint_checks(
+                    ty,
+                    additional_constraints,
+                    models,
+                    &quote!(errors),
+                    &quote!(patterns::),
+                );
+                let each = (!checks.is_empty()).then(|| {
+                    quote! {
+                        for (k, v) in &self.additional_properties {
+                            let p = rt::Path::Field(path, k);
+                            #checks
+                        }
+                    }
+                });
+                quote! {
+                    #each
+                    rt::Validate::validate_at(&self.additional_properties, path, errors);
+                }
+            });
             quote! {
                 #doc
                 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -403,7 +497,13 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 let own = if v.boxed {
                     quote!()
                 } else {
-                    constraint_checks(&v.ty, &v.constraints, models, &quote!(errors))
+                    constraint_checks(
+                        &v.ty,
+                        &v.constraints,
+                        models,
+                        &quote!(errors),
+                        &quote!(patterns::),
+                    )
                 };
                 quote!(Self::#vi(v) => {
                     let p = *path;
@@ -540,18 +640,67 @@ pub fn constraint_checks(
     c: &Constraints,
     models: &Models,
     errors: &TokenStream,
+    patterns: &TokenStream,
 ) -> TokenStream {
     if c.is_empty() {
         return quote!();
     }
     match resolve(ty, models) {
-        Ty::String if c.min_length.is_some() || c.max_length.is_some() => {
-            let (min, max) = (opt_u64(c.min_length), opt_u64(c.max_length));
-            quote!(rt::check_length(&p, v.chars().count(), #min, #max, #errors);)
+        Ty::String => string_checks(c, errors, patterns),
+        // A `$ref` to a string enum or const can carry its own `pattern`/`format`/length:
+        // check the value's text.
+        Ty::Named(name)
+            if matches!(
+                models.get(name).map(|m| &m.kind),
+                Some(ModelKind::StringEnum { .. } | ModelKind::Const { .. })
+            ) =>
+        {
+            let checks = string_checks(c, errors, patterns);
+            if checks.is_empty() {
+                quote!()
+            } else {
+                quote! {
+                    {
+                        let text = v.to_string();
+                        let v = text.as_str();
+                        #checks
+                    }
+                }
+            }
         }
-        Ty::Vec(_) if c.min_items.is_some() || c.max_items.is_some() => {
-            let (min, max) = (opt_u64(c.min_items), opt_u64(c.max_items));
-            quote!(rt::check_items(&p, v.len(), #min, #max, #errors);)
+        Ty::Vec(inner) => {
+            let count = (c.min_items.is_some() || c.max_items.is_some()).then(|| {
+                let (min, max) = (opt_u64(c.min_items), opt_u64(c.max_items));
+                quote!(rt::check_items(&p, v.len(), #min, #max, #errors);)
+            });
+            let each = c
+                .items
+                .as_ref()
+                .map(|items| constraint_checks(inner, items, models, errors, patterns));
+            let each = each.filter(|checks| !checks.is_empty()).map(|checks| {
+                quote! {
+                    for (i, v) in v.iter().enumerate() {
+                        let p = rt::Path::Index(&p, i);
+                        #checks
+                    }
+                }
+            });
+            quote!(#count #each)
+        }
+        Ty::Map(inner) => {
+            let each = c
+                .items
+                .as_ref()
+                .map(|items| constraint_checks(inner, items, models, errors, patterns));
+            match each.filter(|checks| !checks.is_empty()) {
+                Some(checks) => quote! {
+                    for (k, v) in v.iter() {
+                        let p = rt::Path::Field(&p, k);
+                        #checks
+                    }
+                },
+                None => quote!(),
+            }
         }
         Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 if c.minimum.is_some() || c.maximum.is_some() => {
             let (min, max) = (opt_f64(c.minimum), opt_f64(c.maximum));
@@ -582,7 +731,13 @@ fn may_need_validation(ty: &Ty, models: &Models) -> bool {
 }
 
 fn field_checks(f: &Field, models: &Models) -> TokenStream {
-    let checks = constraint_checks(&f.ty, &f.constraints, models, &quote!(errors));
+    let checks = constraint_checks(
+        &f.ty,
+        &f.constraints,
+        models,
+        &quote!(errors),
+        &quote!(patterns::),
+    );
     let nested = may_need_validation(&f.ty, models)
         .then(|| quote!(rt::Validate::validate_at(v, &p, errors);));
     if checks.is_empty() && nested.is_none() {
@@ -600,4 +755,26 @@ fn field_checks(f: &Field, models: &Models) -> TokenStream {
         (false, true) => quote!(if let Some(Some(v)) = &self.#name { #body }),
         _ => quote!(if let Some(v) = &self.#name { #body }),
     }
+}
+
+/// Length, pattern and format checks for a string bound to `v` at path `p`.
+fn string_checks(c: &Constraints, errors: &TokenStream, patterns: &TokenStream) -> TokenStream {
+    let length = (c.min_length.is_some() || c.max_length.is_some()).then(|| {
+        let (min, max) = (opt_u64(c.min_length), opt_u64(c.max_length));
+        quote!(rt::check_length(&p, v.chars().count(), #min, #max, #errors);)
+    });
+    let pattern = c.patterns.iter().map(|pattern| {
+        let name = pattern_static(pattern);
+        quote!(rt::check_pattern(&p, #patterns #name.is_match(v), #pattern, #errors);)
+    });
+    let format = c.formats.iter().map(|format| {
+        let format = match format {
+            StringFormat::DateTime => quote!(rt::Format::DateTime),
+            StringFormat::Date => quote!(rt::Format::Date),
+            StringFormat::Time => quote!(rt::Format::Time),
+            StringFormat::Uuid => quote!(rt::Format::Uuid),
+        };
+        quote!(rt::check_format(&p, v, #format, #errors);)
+    });
+    quote!(#length #(#pattern)* #(#format)*)
 }

@@ -375,3 +375,112 @@ async fn map_keys_with_separators_keep_their_error_path() {
     assert_eq!(error_paths(&reply), ["body.measurements.a: b.value"], "{}", reply.body);
     assert!(!reply.body.to_string().contains('\u{1}'), "internal marker leaked: {}", reply.body);
 }
+
+// ------------------------------------------------------------------- patterns, formats, cookies
+
+#[tokio::test]
+async fn patterns_are_enforced() {
+    let app = typespec_petstore::app();
+    let ok = post(&app, "/pets", cat_with(json!({"microchipId": "900123456789012"}))).await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.body);
+    let short = post(&app, "/pets", cat_with(json!({"microchipId": "123"}))).await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&short), ["body.microchipId"]);
+    assert!(error_text(&short).contains(r"^\d{15}$"), "the spec's own pattern is reported: {}", short.body);
+}
+
+#[tokio::test]
+async fn dates_and_uuids_are_checked() {
+    let app = typespec_petstore::app();
+    let leap = post(&app, "/pets", cat_with(json!({"birthDate": "2024-02-29"}))).await;
+    assert_eq!(leap.status, StatusCode::CREATED, "{}", leap.body);
+    for bad in ["2026-02-30", "2026-13-01", "05/12/2026", "2026-12-05T10:00:00Z"] {
+        let reply = post(&app, "/pets", cat_with(json!({"birthDate": bad}))).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(error_paths(&reply), ["body.birthDate"], "{bad}");
+    }
+
+    assert_eq!(get(&app, "/pets?since=2026-12-05T10:00:00Z").await.status, StatusCode::OK);
+    assert_eq!(get(&app, "/pets?since=2026-12-05T10:00:00.123%2B01:00").await.status, StatusCode::OK);
+    let bad_time = get(&app, "/pets?since=yesterday").await;
+    assert_eq!(bad_time.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_paths(&bad_time), ["since"]);
+
+    assert_eq!(get(&app, "/pets?ownerId=5f0c2f7e-1d7b-4a8e-b0b4-2f9a6c3e7d10").await.status, StatusCode::OK);
+    let bad_uuid = get(&app, "/pets?ownerId=42").await;
+    assert_eq!(bad_uuid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_paths(&bad_uuid), ["ownerId"]);
+}
+
+#[tokio::test]
+async fn cookie_parameters_are_parsed() {
+    let app = typespec_petstore::app();
+    post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    post(&app, "/pets", json!({"kind": "cat", "name": "Tim", "status": "adopted", "indoor": true})).await;
+
+    let adopted = send(&app, "GET", "/pets", None, "", &[("cookie", "theme=dark; default-status=adopted")]).await;
+    assert_eq!(adopted.status, StatusCode::OK);
+    assert_eq!(adopted.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(adopted.body["items"][0]["name"], "Tim");
+
+    // The query wins over the cookie.
+    let available = send(&app, "GET", "/pets?status=available", None, "", &[("cookie", "default-status=adopted")]).await;
+    assert_eq!(available.body["items"][0]["name"], "Tom");
+
+    let bad = send(&app, "GET", "/pets", None, "", &[("cookie", "default-status=sleeping")]).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(error_text(&bad).contains("cookie parameter `default-status`"), "{}", bad.body);
+}
+
+// ------------------------------------------------------------------- pattern/format review fixes
+
+#[tokio::test]
+async fn patterns_follow_json_schema_semantics() {
+    let app = typespec_petstore::app();
+    // Arabic-Indic digits are Unicode digits, but JSON Schema's `\d` is ASCII only.
+    let arabic = post(&app, "/pets", cat_with(json!({"microchipId": "٩٠٠١٢٣٤٥٦٧٨٩٠١٢"}))).await;
+    assert_eq!(arabic.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn constraints_next_to_a_ref_add_to_the_target() {
+    let app = typespec_petstore::app();
+    // `@maxLength(15)` at the use site must not switch off the scalar's own pattern.
+    let letters = post(&app, "/pets", cat_with(json!({"microchipId": "ABCDEFGHIJKLMNO"}))).await;
+    assert_eq!(letters.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&letters), ["body.microchipId"]);
+}
+
+#[tokio::test]
+async fn array_items_are_validated() {
+    let app = typespec_petstore::app();
+    let ok = post(&app, "/pets", cat_with(json!({"previousChips": ["900123456789012", "900123456789013"]}))).await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.body);
+    let bad = post(&app, "/pets", cat_with(json!({"previousChips": ["900123456789012", "nope"]}))).await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&bad), ["body.previousChips[1]"]);
+}
+
+#[tokio::test]
+async fn empty_cookie_is_a_value_not_absence() {
+    let app = typespec_petstore::app();
+    // `default-status=` is an empty (invalid) status, not a missing cookie.
+    let reply = send(&app, "GET", "/pets", None, "", &[("cookie", "default-status=")]).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn date_time_edge_cases() {
+    let app = typespec_petstore::app();
+    for (since, ok) in [
+        ("2026-12-31T23:59:60Z", true),
+        ("2027-01-01T00:59:60%2B01:00", true),
+        ("2026-12-05T12:34:60Z", false),
+        ("2026-12-05%2013:02:00Z", false),
+        ("2026-12-05t13:02:00z", true),
+    ] {
+        let reply = get(&app, &format!("/pets?since={since}")).await;
+        let expected = if ok { StatusCode::OK } else { StatusCode::BAD_REQUEST };
+        assert_eq!(reply.status, expected, "since={since}: {}", reply.body);
+    }
+}

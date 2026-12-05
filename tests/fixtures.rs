@@ -91,6 +91,51 @@ fn undeclared_security_scheme_compiles_and_stays_closed() {
     generate_and_check("security-undeclared");
 }
 
+/// Generates `validation-extras` and runs behaviour checks inside the generated crate.
+#[test]
+fn validation_extras_behave() {
+    generate_and_check("validation-extras");
+    let out = work_dir().join("validation-extras");
+    std::fs::create_dir_all(out.join("tests")).unwrap();
+    std::fs::write(
+        out.join("tests/behaviour.rs"),
+        r###"
+use validation_extras::models::*;
+use validation_extras::rt::Validate;
+
+#[test]
+fn additional_properties_are_validated() {
+    let ok: Labels = serde_json::from_str(r#"{"name": "n", "env": "PROD"}"#).unwrap();
+    assert!(ok.validate().is_ok());
+    let bad: Labels = serde_json::from_str(r#"{"name": "n", "env": "prod"}"#).unwrap();
+    let errors = bad.validate().unwrap_err();
+    assert_eq!(errors[0].path, "$.env");
+}
+
+#[test]
+fn constraints_next_to_an_enum_ref_are_validated() {
+    let ok: Holder = serde_json::from_str(r#"{"level": "alpha"}"#).unwrap();
+    assert!(ok.validate().is_ok());
+    let bad: Holder = serde_json::from_str(r#"{"level": "beta"}"#).unwrap();
+    assert_eq!(bad.validate().unwrap_err()[0].path, "$.level");
+}
+"###,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO"))
+        .args(["test", "--quiet"])
+        .current_dir(&out)
+        .env("CARGO_TARGET_DIR", work_dir().join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "behaviour tests failed:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 /// Each example's checked-in generated code must match what the generator produces today.
 #[test]
 fn examples_are_up_to_date() {

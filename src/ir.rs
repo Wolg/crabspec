@@ -27,11 +27,103 @@ pub struct Constraints {
     pub exclusive_maximum: bool,
     pub min_items: Option<u64>,
     pub max_items: Option<u64>,
+    /// Regular expressions the string must contain a match for (JSON Schema `pattern`, in
+    /// ECMAScript syntax). Several when a `$ref` and its use both declare one.
+    pub patterns: Vec<String>,
+    /// String formats crabspec checks (`date-time`, `date`, `time`, `uuid`). A value must
+    /// satisfy all of them (several when a `$ref` and its use declare different ones).
+    pub formats: Vec<StringFormat>,
+    /// Constraints on each array item or map value.
+    pub items: Option<Box<Constraints>>,
+}
+
+/// String formats with a precise definition, checked without extra dependencies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringFormat {
+    /// RFC 3339 `date-time`, e.g. `2026-12-05T13:02:00Z`.
+    DateTime,
+    /// RFC 3339 `full-date`, e.g. `2026-12-05`.
+    Date,
+    /// RFC 3339 `full-time`, e.g. `13:02:00+01:00`.
+    Time,
+    Uuid,
 }
 
 impl Constraints {
     pub fn is_empty(&self) -> bool {
         *self == Constraints::default()
+    }
+
+    /// Adds `other`'s requirements: a value must satisfy both (the stricter bound wins, and
+    /// every pattern applies).
+    pub fn merge(&mut self, other: Constraints) {
+        fn tighter<T: PartialOrd + Copy>(
+            a: Option<T>,
+            b: Option<T>,
+            pick_larger: bool,
+        ) -> Option<T> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(if (b > a) == pick_larger { b } else { a }),
+                (a, b) => a.or(b),
+            }
+        }
+        self.min_length = tighter(self.min_length, other.min_length, true);
+        self.max_length = tighter(self.max_length, other.max_length, false);
+        self.min_items = tighter(self.min_items, other.min_items, true);
+        self.max_items = tighter(self.max_items, other.max_items, false);
+        let (min, exclusive_min) = merge_bound(
+            self.minimum,
+            self.exclusive_minimum,
+            other.minimum,
+            other.exclusive_minimum,
+            true,
+        );
+        self.minimum = min;
+        self.exclusive_minimum = exclusive_min;
+        let (max, exclusive_max) = merge_bound(
+            self.maximum,
+            self.exclusive_maximum,
+            other.maximum,
+            other.exclusive_maximum,
+            false,
+        );
+        self.maximum = max;
+        self.exclusive_maximum = exclusive_max;
+        for pattern in other.patterns {
+            if !self.patterns.contains(&pattern) {
+                self.patterns.push(pattern);
+            }
+        }
+        for format in other.formats {
+            if !self.formats.contains(&format) {
+                self.formats.push(format);
+            }
+        }
+        self.items = match (self.items.take(), other.items) {
+            (Some(mut a), Some(b)) => {
+                a.merge(*b);
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+/// The stricter of two numeric bounds; at equal values, exclusive is stricter.
+fn merge_bound(
+    a: Option<f64>,
+    a_excl: bool,
+    b: Option<f64>,
+    b_excl: bool,
+    lower: bool,
+) -> (Option<f64>, bool) {
+    match (a, b) {
+        (Some(x), Some(y)) if x == y => (Some(x), a_excl || b_excl),
+        (Some(x), Some(y)) if (y > x) == lower => (Some(y), b_excl),
+        (Some(x), Some(_)) => (Some(x), a_excl),
+        (Some(x), None) => (Some(x), a_excl),
+        (None, Some(y)) => (Some(y), b_excl),
+        (None, None) => (None, false),
     }
 }
 
@@ -76,6 +168,8 @@ pub enum ModelKind {
     Struct {
         fields: Vec<Field>,
         additional: Option<Ty>,
+        /// Constraints on each value of `additional` (e.g. `additionalProperties: {pattern}`).
+        additional_constraints: Constraints,
     },
     StringEnum {
         variants: Vec<(String, String)>,
@@ -117,6 +211,7 @@ pub enum ParamLocation {
     Path,
     Query,
     Header,
+    Cookie,
 }
 
 #[derive(Debug, Clone)]

@@ -113,8 +113,11 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
   - Typed maps (`additionalProperties`, or `unevaluatedProperties` in TypeSpec's 3.1 output) become `HashMap<String, T>` with their values validated.
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
-  - Path, query (repeated or comma-separated arrays) and header parameters are parsed into typed fields, with defaults applied.
+  - Path, query (repeated or comma-separated arrays), header and cookie parameters are parsed into typed fields, with defaults applied.
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
+  - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
+  - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
+  - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years) and `uuid`.
   - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``.
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
@@ -146,16 +149,14 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
   - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Not generated yet:**
-  - Cookie parameters.
   - Clients.
 - **Mapped loosely:**
-  - `format: uuid` and `format: date-time` are `String`.
+  - Dates, times and UUIDs are validated `String`s, not `chrono`/`uuid` types. Other formats (`email`, `uri`, ...) aren't checked.
   - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
 - **Validation not enforced yet:**
-  - Constraints on array items or directly on a request body's root schema.
-  - `pattern`.
+  - Constraints directly on a request body's root schema.
   - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected.
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.

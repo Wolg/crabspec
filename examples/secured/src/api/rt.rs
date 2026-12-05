@@ -133,6 +133,115 @@ pub fn check_number(
     }
 }
 
+/// `pattern`: the generated code runs the (precompiled) regex and passes the result.
+pub fn check_pattern(path: &Path<'_>, matched: bool, pattern: &str, errors: &mut Vec<ValidationError>) {
+    if !matched {
+        push(errors, path, format!("must match the pattern `{pattern}`"));
+    }
+}
+
+/// String formats checked by crabspec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    DateTime,
+    Date,
+    Time,
+    Uuid,
+}
+
+pub fn check_format(path: &Path<'_>, value: &str, format: Format, errors: &mut Vec<ValidationError>) {
+    let (ok, expected) = match format {
+        Format::DateTime => (is_date_time(value), "an RFC 3339 date-time, e.g. 2026-12-05T13:02:00Z"),
+        Format::Date => (is_date(value), "a date, e.g. 2026-12-05"),
+        Format::Time => (is_time(value), "a time with an offset, e.g. 13:02:00Z"),
+        Format::Uuid => (is_uuid(value), "a UUID, e.g. 5f0c2f7e-1d7b-4a8e-b0b4-2f9a6c3e7d10"),
+    };
+    if !ok {
+        push(errors, path, format!("must be {expected}"));
+    }
+}
+
+fn digits(s: &str) -> Option<u32> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
+}
+
+/// RFC 3339 `full-date`: `YYYY-MM-DD`, with real month lengths and leap years.
+pub fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day)) = (digits(&s[0..4]), digits(&s[5..7]), digits(&s[8..10])) else {
+        return false;
+    };
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+/// RFC 3339 `full-time`: `HH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`. A leap second (`:60`) is allowed.
+pub fn is_time(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 9 || b[2] != b':' || b[5] != b':' || !s.is_char_boundary(8) {
+        return false;
+    }
+    let (Some(hour), Some(minute), Some(second)) = (digits(&s[0..2]), digits(&s[3..5]), digits(&s[6..8])) else {
+        return false;
+    };
+    if hour > 23 || minute > 59 || second > 60 {
+        return false;
+    }
+    let local_minute = (hour * 60 + minute) as i32;
+    let mut rest = &s[8..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let end = fraction.find(|c: char| !c.is_ascii_digit()).unwrap_or(fraction.len());
+        if end == 0 {
+            return false;
+        }
+        rest = &fraction[end..];
+    }
+    let offset_minutes: i32 = if rest.eq_ignore_ascii_case("z") {
+        0
+    } else {
+        let rb = rest.as_bytes();
+        if rb.len() != 6 || !(rb[0] == b'+' || rb[0] == b'-') || rb[3] != b':' {
+            return false;
+        }
+        let (Some(h), Some(m)) = (digits(&rest[1..3]), digits(&rest[4..6])) else {
+            return false;
+        };
+        if h > 23 || m > 59 {
+            return false;
+        }
+        let total = (h * 60 + m) as i32;
+        if rb[0] == b'-' { -total } else { total }
+    };
+    // A leap second (`:60`) only exists at the end of a UTC day: 23:59:60Z.
+    second < 60 || (local_minute - offset_minutes).rem_euclid(24 * 60) == 23 * 60 + 59
+}
+
+/// RFC 3339 `date-time`: a date, `T` (or `t`), and a time with an offset. JSON Schema's
+/// `date-time` doesn't allow RFC 3339's optional space separator.
+pub fn is_date_time(s: &str) -> bool {
+    s.len() > 11 && s.is_char_boundary(10) && matches!(s.as_bytes()[10], b'T' | b't') && is_date(&s[..10]) && is_time(&s[11..])
+}
+
+/// `8-4-4-4-12` hexadecimal digits.
+pub fn is_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
 // ------------------------------------------------------------------------------ serde
 
 /// For required-but-nullable fields: `null` is accepted, a missing field is an error.
@@ -328,6 +437,18 @@ pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find(|(k, _)| k.trim() == name)
         .map(|(_, v)| v.trim())
         .filter(|v| !v.is_empty())
+}
+
+/// A cookie parameter's value, empty or not (`name=` is the empty string, not absent).
+pub fn cookie_param<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim())
 }
 
 /// Whether a cookie with this name was sent at all, empty or not. A `Cookie` header that

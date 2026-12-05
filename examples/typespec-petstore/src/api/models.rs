@@ -3,6 +3,15 @@
 #![allow(unused_imports)]
 use serde::{Deserialize, Serialize};
 use super::rt;
+/// Regular expressions from the spec's `pattern`s, compiled on first use.
+pub mod patterns {
+    use std::sync::LazyLock;
+    /// `^\d{15}$`
+    pub static PATTERN_B191D8404F5B8239: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new("^[0-9]{15}$")
+            .expect("crabspec checked this pattern when generating")
+    });
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApiError {
     pub code: String,
@@ -54,13 +63,29 @@ pub struct Cat {
         skip_serializing_if = "Option::is_none"
     )]
     pub size: Option<Size>,
+    /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
     #[serde(
         default,
         deserialize_with = "rt::non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub microchip_id: Option<String>,
+    pub microchip_id: Option<ChipId>,
+    /// Earlier chips: every item is checked.
+    #[serde(rename = "previousChips")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub previous_chips: Option<Vec<ChipId>>,
+    #[serde(rename = "birthDate")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub birth_date: Option<String>,
     /// A typed map (`Record<T>`): its values are typed and validated.
     #[serde(
         default,
@@ -109,6 +134,32 @@ impl rt::Validate for Cat {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
         }
+        if let Some(v) = &self.microchip_id {
+            let p = rt::Path::Field(path, "microchipId");
+            rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
+            rt::check_pattern(
+                &p,
+                patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                "^\\d{15}$",
+                errors,
+            );
+        }
+        if let Some(v) = &self.previous_chips {
+            let p = rt::Path::Field(path, "previousChips");
+            for (i, v) in v.iter().enumerate() {
+                let p = rt::Path::Index(&p, i);
+                rt::check_pattern(
+                    &p,
+                    patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                    "^\\d{15}$",
+                    errors,
+                );
+            }
+        }
+        if let Some(v) = &self.birth_date {
+            let p = rt::Path::Field(path, "birthDate");
+            rt::check_format(&p, v, rt::Format::Date, errors);
+        }
         if let Some(v) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");
             rt::Validate::validate_at(v, &p, errors);
@@ -144,9 +195,19 @@ impl rt::Validate for Owner {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
         {
+            let v = &self.id;
+            let p = rt::Path::Field(path, "id");
+            rt::check_format(&p, v, rt::Format::Uuid, errors);
+        }
+        {
             let v = &self.name;
             let p = rt::Path::Field(path, "name");
             rt::check_length(&p, v.chars().count(), Some(1u64), Some(64u64), errors);
+        }
+        {
+            let v = &self.created_at;
+            let p = rt::Path::Field(path, "createdAt");
+            rt::check_format(&p, v, rt::Format::DateTime, errors);
         }
     }
 }
@@ -216,6 +277,8 @@ impl std::fmt::Display for Size {
 impl rt::Validate for Size {
     fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
 }
+/// ISO 11784 microchips have 15 digits (ASCII digits: `\d` follows JSON Schema, not Unicode).
+pub type ChipId = String;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Measurement {
     pub value: f64,
@@ -402,13 +465,29 @@ pub struct Dog {
         skip_serializing_if = "Option::is_none"
     )]
     pub size: Option<Size>,
+    /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
     #[serde(
         default,
         deserialize_with = "rt::non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub microchip_id: Option<String>,
+    pub microchip_id: Option<ChipId>,
+    /// Earlier chips: every item is checked.
+    #[serde(rename = "previousChips")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub previous_chips: Option<Vec<ChipId>>,
+    #[serde(rename = "birthDate")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub birth_date: Option<String>,
     /// A typed map (`Record<T>`): its values are typed and validated.
     #[serde(
         default,
@@ -458,6 +537,32 @@ impl rt::Validate for Dog {
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.microchip_id {
+            let p = rt::Path::Field(path, "microchipId");
+            rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
+            rt::check_pattern(
+                &p,
+                patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                "^\\d{15}$",
+                errors,
+            );
+        }
+        if let Some(v) = &self.previous_chips {
+            let p = rt::Path::Field(path, "previousChips");
+            for (i, v) in v.iter().enumerate() {
+                let p = rt::Path::Index(&p, i);
+                rt::check_pattern(
+                    &p,
+                    patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                    "^\\d{15}$",
+                    errors,
+                );
+            }
+        }
+        if let Some(v) = &self.birth_date {
+            let p = rt::Path::Field(path, "birthDate");
+            rt::check_format(&p, v, rt::Format::Date, errors);
         }
         if let Some(v) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");
@@ -832,13 +937,29 @@ pub struct PetMergePatchUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub size: Option<Option<Size>>,
+    /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
     #[serde(
         default,
         deserialize_with = "rt::double_option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub microchip_id: Option<Option<String>>,
+    pub microchip_id: Option<Option<ChipId>>,
+    /// Earlier chips: every item is checked.
+    #[serde(rename = "previousChips")]
+    #[serde(
+        default,
+        deserialize_with = "rt::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub previous_chips: Option<Option<Vec<ChipId>>>,
+    #[serde(rename = "birthDate")]
+    #[serde(
+        default,
+        deserialize_with = "rt::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub birth_date: Option<Option<String>>,
     /// A typed map (`Record<T>`): its values are typed and validated.
     #[serde(
         default,
@@ -880,6 +1001,32 @@ impl rt::Validate for PetMergePatchUpdate {
         if let Some(Some(v)) = &self.owner {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(Some(v)) = &self.microchip_id {
+            let p = rt::Path::Field(path, "microchipId");
+            rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
+            rt::check_pattern(
+                &p,
+                patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                "^\\d{15}$",
+                errors,
+            );
+        }
+        if let Some(Some(v)) = &self.previous_chips {
+            let p = rt::Path::Field(path, "previousChips");
+            for (i, v) in v.iter().enumerate() {
+                let p = rt::Path::Index(&p, i);
+                rt::check_pattern(
+                    &p,
+                    patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                    "^\\d{15}$",
+                    errors,
+                );
+            }
+        }
+        if let Some(Some(v)) = &self.birth_date {
+            let p = rt::Path::Field(path, "birthDate");
+            rt::check_format(&p, v, rt::Format::Date, errors);
         }
         if let Some(Some(v)) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");
@@ -1186,13 +1333,29 @@ pub struct CatInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub size: Option<Size>,
+    /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
     #[serde(
         default,
         deserialize_with = "rt::non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub microchip_id: Option<String>,
+    pub microchip_id: Option<ChipId>,
+    /// Earlier chips: every item is checked.
+    #[serde(rename = "previousChips")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub previous_chips: Option<Vec<ChipId>>,
+    #[serde(rename = "birthDate")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub birth_date: Option<String>,
     /// A typed map (`Record<T>`): its values are typed and validated.
     #[serde(
         default,
@@ -1240,6 +1403,32 @@ impl rt::Validate for CatInput {
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.microchip_id {
+            let p = rt::Path::Field(path, "microchipId");
+            rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
+            rt::check_pattern(
+                &p,
+                patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                "^\\d{15}$",
+                errors,
+            );
+        }
+        if let Some(v) = &self.previous_chips {
+            let p = rt::Path::Field(path, "previousChips");
+            for (i, v) in v.iter().enumerate() {
+                let p = rt::Path::Index(&p, i);
+                rt::check_pattern(
+                    &p,
+                    patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                    "^\\d{15}$",
+                    errors,
+                );
+            }
+        }
+        if let Some(v) = &self.birth_date {
+            let p = rt::Path::Field(path, "birthDate");
+            rt::check_format(&p, v, rt::Format::Date, errors);
         }
         if let Some(v) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");
@@ -1314,13 +1503,29 @@ pub struct DogInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub size: Option<Size>,
+    /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
     #[serde(
         default,
         deserialize_with = "rt::non_null",
         skip_serializing_if = "Option::is_none"
     )]
-    pub microchip_id: Option<String>,
+    pub microchip_id: Option<ChipId>,
+    /// Earlier chips: every item is checked.
+    #[serde(rename = "previousChips")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub previous_chips: Option<Vec<ChipId>>,
+    #[serde(rename = "birthDate")]
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub birth_date: Option<String>,
     /// A typed map (`Record<T>`): its values are typed and validated.
     #[serde(
         default,
@@ -1370,6 +1575,32 @@ impl rt::Validate for DogInput {
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.microchip_id {
+            let p = rt::Path::Field(path, "microchipId");
+            rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
+            rt::check_pattern(
+                &p,
+                patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                "^\\d{15}$",
+                errors,
+            );
+        }
+        if let Some(v) = &self.previous_chips {
+            let p = rt::Path::Field(path, "previousChips");
+            for (i, v) in v.iter().enumerate() {
+                let p = rt::Path::Index(&p, i);
+                rt::check_pattern(
+                    &p,
+                    patterns::PATTERN_B191D8404F5B8239.is_match(v),
+                    "^\\d{15}$",
+                    errors,
+                );
+            }
+        }
+        if let Some(v) = &self.birth_date {
+            let p = rt::Path::Field(path, "birthDate");
+            rt::check_format(&p, v, rt::Format::Date, errors);
         }
         if let Some(v) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");

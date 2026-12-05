@@ -248,6 +248,7 @@ fn lower_params(
             Some("query") => ParamLocation::Query,
             Some("header") if name.eq_ignore_ascii_case("content-type") => continue,
             Some("header") => ParamLocation::Header,
+            Some("cookie") => ParamLocation::Cookie,
             other => {
                 l.warnings.push(format!(
                     "{type_prefix}: parameter `{name}` in {other:?} is not supported yet; skipped"
