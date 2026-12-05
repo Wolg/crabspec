@@ -83,6 +83,23 @@ axum::serve(listener, app).await?;
 
 (`Db` and `not_found` stand in for your own code.)
 
+With security schemes in the spec, you also implement `Security`:
+
+```rust
+impl Security for PetStore {
+    type Principal = User;
+
+    async fn bearer_auth(&self, _op: Operation, token: &str, required_scopes: &[&str]) -> Result<User, AuthError> {
+        let user = self.verify_jwt(token).map_err(|_| AuthError::Invalid)?;   // 401
+        if rt::has_scopes(required_scopes, &user.scopes) { Ok(user) } else { Err(AuthError::Forbidden) } // 403
+    }
+}
+
+// ...and handlers get the caller:
+async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse, Error> {
+    let user = &request.auth;
+```
+
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
 
 ## What you get
@@ -99,6 +116,13 @@ axum::serve(listener, app).await?;
   - Path, query (repeated or comma-separated arrays) and header parameters are parsed into typed fields, with defaults applied.
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``.
+- **Security from the spec, closed by default:**
+  - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
+  - The methods have no defaults: a server with a secured operation can't compile until the check is written.
+  - The caller arrives typed: `request.auth: User`, or `Option<User>` where the spec allows anonymous access.
+  - Alternatives are tried in order, schemes required together must all pass, and required scopes are passed to your check.
+  - A bad credential is `401` (with `WWW-Authenticate`) and missing scopes are `403`. A bad token never quietly falls back to anonymous access.
+  - Authentication runs before the request body is read.
 - **Start small:**
   - Every operation has a default implementation that answers `501`, so a 70-operation API compiles before you've written a handler.
   - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
@@ -123,7 +147,6 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Not generated yet:**
   - Cookie parameters.
-  - Security schemes. Add auth as a tower layer.
   - Clients.
 - **Mapped loosely:**
   - `format: uuid` and `format: date-time` are `String`.

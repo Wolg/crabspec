@@ -13,7 +13,11 @@ const METHODS: &[&str] = &[
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
 
-pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
+pub fn lower_operations(
+    l: &mut Lowerer,
+    doc: &Value,
+    schemes: &[SecurityScheme],
+) -> Vec<Operation> {
     let mut operations = Vec::new();
     let mut prefixes = HashSet::new();
     let mut method_names: std::collections::HashMap<String, HashSet<String>> = Default::default();
@@ -90,7 +94,16 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            let security = crate::security::operation_security(
+                doc,
+                op,
+                schemes,
+                &type_prefix,
+                &mut l.warnings,
+            );
             operations.push(Operation {
+                operation_id: op_id.clone(),
+                security,
                 group,
                 method_name,
                 type_prefix,
@@ -222,7 +235,9 @@ fn lower_params(
         raw.push((resolved, ref_or(p, format!("{op_ptr}/parameters/{i}"))));
     }
 
-    let mut idents: HashSet<String> = ["body".to_string()].into_iter().collect();
+    let mut idents: HashSet<String> = ["body".to_string(), "auth".to_string()]
+        .into_iter()
+        .collect();
     let mut params = Vec::new();
     for (p, ptr) in raw {
         let Some(name) = str_field(&p, "name") else {

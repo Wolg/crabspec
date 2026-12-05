@@ -6,6 +6,7 @@ pub mod ir;
 mod lower;
 mod naming;
 mod ops;
+mod security;
 mod spec;
 
 use anyhow::{Context, Result};
@@ -37,7 +38,8 @@ pub struct Output {
 pub fn lower(doc: &Value) -> ir::Api {
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.lower_components();
-    let operations = ops::lower_operations(&mut lowerer, doc);
+    let security_schemes = security::lower_schemes(doc, &mut lowerer.warnings);
+    let operations = ops::lower_operations(&mut lowerer, doc, &security_schemes);
     lowerer.finish();
     ir::Api {
         title: doc
@@ -47,6 +49,7 @@ pub fn lower(doc: &Value) -> ir::Api {
             .to_string(),
         models: lowerer.models,
         operations,
+        security_schemes,
         warnings: lowerer.warnings,
     }
 }

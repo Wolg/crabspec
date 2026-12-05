@@ -85,7 +85,12 @@ pub fn variant_name(s: &str) -> String {
 
 /// `createdAt` -> `created_at`. Keywords are returned unchanged; [`ident`] makes them raw.
 pub fn snake(s: &str) -> String {
-    let mut out = clean(s).to_snake_case();
+    // Keep well-known mixed-case words whole: `OAuth2` -> `oauth2`, not `o_auth2`.
+    let s = s
+        .replace("OAuth", "Oauth")
+        .replace("OpenID", "Openid")
+        .replace("OpenId", "Openid");
+    let mut out = clean(&s).to_snake_case();
     if out.is_empty() {
         out = "value".into();
     }
@@ -190,6 +195,8 @@ mod tests {
         assert_eq!(type_name("Option"), "OptionModel");
         assert_eq!(snake("createdAt"), "created_at");
         assert_eq!(snake("self"), "self_");
+        assert_eq!(snake("OAuth2"), "oauth2");
+        assert_eq!(snake("OpenIdConnect"), "openid_connect");
         assert_eq!(ident("type").to_string(), "r#type");
         assert_eq!(status_variant("404"), "NotFound");
         assert_eq!(status_variant("4XX"), "ClientError");

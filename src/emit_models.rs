@@ -74,6 +74,9 @@ pub fn is_stringish(ty: &Ty, models: &Models) -> bool {
 pub fn models_file(api: &Api) -> TokenStream {
     let models = api.models.values().map(|m| model(m, &api.models));
     quote! {
+        // A spec without schemas leaves these unused.
+        #![allow(unused_imports)]
+
         use serde::{Deserialize, Serialize};
         use super::rt;
 

@@ -1,0 +1,250 @@
+//! HTTP tests for generated security: 401 vs 403, WWW-Authenticate, alternatives, schemes
+//! required together, anonymous access, and authentication before the body is read.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::Value;
+use tower::ServiceExt;
+
+struct Reply {
+    status: StatusCode,
+    challenges: Vec<String>,
+    body: Value,
+}
+
+async fn send(app: &Router, method: &str, uri: &str, headers: &[(&str, &str)], body: Option<&str>) -> Reply {
+    let mut request = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let body = body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty);
+    let response = app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+    let status = response.status();
+    let challenges = response
+        .headers()
+        .get_all("www-authenticate")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    Reply { status, challenges, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null) }
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+/// `partner:s3cret` in base64.
+const PARTNER_BASIC: &str = "Basic cGFydG5lcjpzM2NyZXQ=";
+
+#[tokio::test]
+async fn operations_can_opt_out_of_global_security() {
+    let app = secured::app();
+    assert_eq!(send(&app, "GET", "/health", &[], None).await.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn bearer_required_globally() {
+    let app = secured::app();
+    let none = send(&app, "GET", "/me", &[], None).await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(none.challenges, ["Bearer"]);
+
+    let ok = send(&app, "GET", "/me", &[("authorization", &bearer("alice-token"))], None).await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(ok.body["name"], "alice");
+
+    let lowercase = send(&app, "GET", "/me", &[("authorization", "bearer alice-token")], None).await;
+    assert_eq!(lowercase.status, StatusCode::OK, "the scheme name is case-insensitive");
+
+    let wrong = send(&app, "GET", "/me", &[("authorization", &bearer("stolen"))], None).await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+
+    let empty = send(&app, "GET", "/me", &[("authorization", "Bearer ")], None).await;
+    assert_eq!(empty.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn scopes_distinguish_401_from_403_before_the_handler() {
+    let app = secured::app();
+    // `admin_stats` isn't implemented: authentication still decides first.
+    let none = send(&app, "GET", "/admin/stats", &[], None).await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    let no_scope = send(&app, "GET", "/admin/stats", &[("authorization", &bearer("alice-token"))], None).await;
+    assert_eq!(no_scope.status, StatusCode::FORBIDDEN);
+    let admin = send(&app, "GET", "/admin/stats", &[("authorization", &bearer("admin-token"))], None).await;
+    assert_eq!(admin.status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn anonymous_alternative_never_hides_a_bad_credential() {
+    let app = secured::app();
+    let anonymous = send(&app, "GET", "/feed", &[], None).await;
+    assert_eq!(anonymous.status, StatusCode::OK);
+    assert_eq!(anonymous.body["name"], "anonymous");
+
+    let alice = send(&app, "GET", "/feed", &[("authorization", &bearer("alice-token"))], None).await;
+    assert_eq!(alice.body["name"], "alice");
+
+    let bad = send(&app, "GET", "/feed", &[("authorization", &bearer("stolen"))], None).await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED, "an invalid token must not fall back to anonymous");
+}
+
+#[tokio::test]
+async fn any_of_several_schemes() {
+    let app = secured::app();
+    let body = Some(r#"{"size": 1}"#);
+    for (uri, headers, who) in [
+        ("/uploads", vec![("x-api-key", "key-123")], "key-holder"),
+        ("/uploads?api_key=key-123", vec![], "key-holder"),
+        ("/uploads", vec![("cookie", "theme=dark; session=session-abc")], "cookie-user"),
+        ("/uploads", vec![("authorization", PARTNER_BASIC)], "partner"),
+    ] {
+        let reply = send(&app, "POST", uri, &headers, body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri} {headers:?}: {}", reply.body);
+        assert_eq!(reply.body["name"], who);
+    }
+
+    let none = send(&app, "POST", "/uploads", &[], body).await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        none.challenges,
+        [
+            r#"ApiKey realm="api", in="header", name="X-Api-Key""#,
+            r#"ApiKey realm="api", in="query", name="api_key""#,
+            r#"ApiKey realm="api", in="cookie", name="session""#,
+            r#"Basic realm="api", charset="UTF-8""#,
+        ],
+        "one challenge per accepted scheme"
+    );
+
+    let garbled_basic = send(&app, "POST", "/uploads", &[("authorization", "Basic not-base64!")], body).await;
+    assert_eq!(garbled_basic.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn authentication_happens_before_the_body_is_read() {
+    let app = secured::app();
+    // Invalid JSON from an anonymous caller: 401, not 400. The body is never parsed.
+    let anonymous = send(&app, "POST", "/uploads", &[], Some("{not json")).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    // Once authenticated, the body is validated as usual.
+    let invalid = send(&app, "POST", "/uploads", &[("x-api-key", "key-123")], Some(r#"{"size": -1}"#)).await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn schemes_required_together_must_all_pass() {
+    let app = secured::app();
+    let key_only = send(&app, "GET", "/partner", &[("x-api-key", "key-123")], None).await;
+    assert_eq!(key_only.status, StatusCode::UNAUTHORIZED);
+
+    let both = send(&app, "GET", "/partner", &[("x-api-key", "key-123"), ("authorization", PARTNER_BASIC)], None).await;
+    assert_eq!(both.status, StatusCode::OK);
+    assert_eq!(both.body["name"], "key-holder", "the first scheme's principal is used");
+
+    let bad_password = send(&app, "GET", "/partner", &[("x-api-key", "key-123"), ("authorization", "Basic cGFydG5lcjp3cm9uZw==")], None).await;
+    assert_eq!(bad_password.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn unsupported_schemes_stay_closed() {
+    let app = secured::app();
+    let reply = send(&app, "GET", "/tls", &[("authorization", &bearer("admin-token"))], None).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn any_credential_input_rules_out_anonymous_access() {
+    let app = secured::app();
+    // `/combo` is anonymous, or bearer + API key together.
+    let anonymous = send(&app, "GET", "/combo", &[], None).await;
+    assert_eq!(anonymous.body["name"], "anonymous");
+
+    let both = send(&app, "GET", "/combo", &[("authorization", &bearer("alice-token")), ("x-api-key", "key-123")], None).await;
+    assert_eq!(both.body["name"], "alice");
+
+    // Half of the combination, even with a valid token, is not anonymous: 401.
+    for headers in [
+        vec![("authorization", "Bearer stolen")],
+        vec![("authorization", "Bearer alice-token")],
+        vec![("x-api-key", "wrong")],
+    ] {
+        let reply = send(&app, "GET", "/combo", &headers, None).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{headers:?}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_credentials_are_not_absent_credentials() {
+    let app = secured::app();
+    // An Authorization header that isn't valid text, on an anonymous-friendly route.
+    let request = Request::get("/feed")
+        .header("authorization", axum::http::HeaderValue::from_bytes(b"Bearer \x80").unwrap())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // A scheme the operation doesn't use is still a credential, not "no credentials".
+    let other_scheme = send(&app, "GET", "/feed", &[("authorization", "Digest abc")], None).await;
+    assert_eq!(other_scheme.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn generated_names_never_collide() {
+    let app = secured::app();
+    for uri in ["/self", "/authenticate-feed", "/build-me"] {
+        let reply = send(&app, "GET", uri, &[("authorization", &bearer("alice-token"))], None).await;
+        assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn cookie_names_match_exactly() {
+    let app = secured::app();
+    let body = Some(r#"{"size": 1}"#);
+    for cookie in ["xsession=session-abc", "session2=session-abc", "session-abc"] {
+        let reply = send(&app, "POST", "/uploads", &[("cookie", cookie)], body).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{cookie}");
+    }
+    let exact = send(&app, "POST", "/uploads", &[("cookie", "a=1;session=session-abc")], body).await;
+    assert_eq!(exact.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn second_review_regressions() {
+    let app = secured::app();
+
+    // An alternative naming an undeclared scheme still blocks anonymous access when its
+    // declared scheme's credential is sent.
+    let bad = send(&app, "GET", "/partial-undeclared", &[("authorization", "Bearer bad")], None).await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    let anonymous = send(&app, "GET", "/partial-undeclared", &[], None).await;
+    assert_eq!(anonymous.status, StatusCode::NOT_IMPLEMENTED, "no credentials: anonymous, handled by the 501 default");
+
+    // Whitespace around a cookie name is still that cookie.
+    let spaced = send(&app, "GET", "/cookie-optional", &[("cookie", "session =bad")], None).await;
+    assert_eq!(spaced.status, StatusCode::UNAUTHORIZED);
+    let spaced_ok = send(&app, "GET", "/cookie-optional", &[("cookie", "session = session-abc")], None).await;
+    assert_eq!(spaced_ok.status, StatusCode::NOT_IMPLEMENTED);
+
+    // A token failing the first alternative's scopes can pass the second's.
+    let read_scope = send(&app, "GET", "/reports", &[("authorization", &bearer("alice-token"))], None).await;
+    assert_eq!(read_scope.status, StatusCode::NOT_IMPLEMENTED, "alice has `read`: second alternative passes");
+    let no_scope = send(&app, "GET", "/reports", &[("authorization", &bearer("bob-token"))], None).await;
+    assert_eq!(no_scope.status, StatusCode::FORBIDDEN, "valid token, no alternative's scopes: 403");
+
+    // Non-canonical base64 (same bytes, different trailing bits) is rejected.
+    let noncanonical = send(&app, "GET", "/partner", &[("x-api-key", "key-123"), ("authorization", "Basic cGFydG5lcjpzM2NyZXR=")], None).await;
+    assert_eq!(noncanonical.status, StatusCode::UNAUTHORIZED);
+
+    // Every 401 carries a challenge, API-key-only operations included.
+    let key_only = send(&app, "GET", "/cookie-optional", &[("cookie", "session=nope")], None).await;
+    assert_eq!(key_only.challenges, [r#"ApiKey realm="api", in="cookie", name="session""#]);
+}

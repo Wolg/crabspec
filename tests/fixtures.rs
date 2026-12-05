@@ -81,25 +81,39 @@ fn real_world_shapes_compile() {
     generate_and_check("real-world-shapes");
 }
 
-/// The example's checked-in generated code must match what the generator produces today.
 #[test]
-fn example_is_up_to_date() {
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/typespec-petstore");
-    let spec = std::fs::read_to_string(example.join("openapi.yaml")).unwrap();
-    let output = crabspec::generate(
-        &spec,
-        &crabspec::Options {
-            crate_name: "api".into(),
-            module_only: true,
-        },
-    )
-    .unwrap();
-    for (relative, contents) in &output.files {
-        let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
-        assert!(
-            on_disk == *contents,
-            "examples/typespec-petstore/src/api/{relative} is stale: run\n  cargo run -- generate examples/typespec-petstore/openapi.yaml -o examples/typespec-petstore/src/api --module"
-        );
+fn security_compiles() {
+    generate_and_check("security");
+}
+
+#[test]
+fn undeclared_security_scheme_compiles_and_stays_closed() {
+    generate_and_check("security-undeclared");
+}
+
+/// Each example's checked-in generated code must match what the generator produces today.
+#[test]
+fn examples_are_up_to_date() {
+    for name in ["typespec-petstore", "secured"] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join(name);
+        let spec = std::fs::read_to_string(example.join("openapi.yaml")).unwrap();
+        let output = crabspec::generate(
+            &spec,
+            &crabspec::Options {
+                crate_name: "api".into(),
+                module_only: true,
+            },
+        )
+        .unwrap();
+        for (relative, contents) in &output.files {
+            let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
+            assert!(
+                on_disk == *contents,
+                "examples/{name}/src/api/{relative} is stale: run\n  cargo run -- generate examples/{name}/openapi.yaml -o examples/{name}/src/api --module"
+            );
+        }
     }
 }
 

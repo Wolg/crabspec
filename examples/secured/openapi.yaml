@@ -1,0 +1,177 @@
+openapi: 3.1.0
+info:
+  title: Secured API
+  version: 1.0.0
+  description: Every security shape crabspec supports, used by examples/secured.
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: health
+      description: Opts out of the global requirement.
+      security: []
+      responses:
+        "204": {description: ok}
+  /me:
+    get:
+      operationId: me
+      description: Inherits the global bearer requirement.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /admin/stats:
+    get:
+      operationId: adminStats
+      description: OAuth2 token with a scope.
+      security:
+        - OAuth2: ["admin:read"]
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /feed:
+    get:
+      operationId: feed
+      description: Anonymous, or a bearer token.
+      security:
+        - {}
+        - BearerAuth: []
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /uploads:
+    post:
+      operationId: upload
+      description: Any one of four schemes; the body must not be read before authentication.
+      security:
+        - ApiKeyHeader: []
+        - ApiKeyQuery: []
+        - SessionCookie: []
+        - BasicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [size]
+              properties:
+                size: {type: integer, minimum: 0}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /partner:
+    get:
+      operationId: partner
+      description: Two schemes required together.
+      security:
+        - ApiKeyHeader: []
+          BasicAuth: []
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /tls:
+    get:
+      operationId: tlsOnly
+      description: mutualTLS can't be checked from the request, so this never passes.
+      security:
+        - ClientCert: []
+      responses:
+        "204": {description: ok}
+  /combo:
+    get:
+      operationId: combo
+      description: Anonymous, or a bearer token and an API key together.
+      security:
+        - BearerAuth: []
+          ApiKeyHeader: []
+        - {}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Caller"}
+  /self:
+    get:
+      operationId: self
+      description: Names that collide with generated code (`Operation::Self`).
+      responses:
+        "204": {description: ok}
+  /authenticate-feed:
+    get:
+      operationId: authenticateFeed
+      description: Would collide with `feed`'s authentication helper.
+      responses:
+        "204": {description: ok}
+  /build-me:
+    get:
+      operationId: buildMe
+      description: Would collide with `me`'s request builder.
+      responses:
+        "204": {description: ok}
+  /partial-undeclared:
+    get:
+      operationId: partialUndeclared
+      description: An alternative naming an undeclared scheme, or anonymous.
+      security:
+        - BearerAuth: []
+          Undeclared: []
+        - {}
+      responses:
+        "204": {description: ok}
+  /cookie-optional:
+    get:
+      operationId: cookieOptional
+      description: A session cookie, or anonymous.
+      security:
+        - SessionCookie: []
+        - {}
+      responses:
+        "204": {description: ok}
+  /reports:
+    get:
+      operationId: reports
+      description: Either of two scopes.
+      security:
+        - OAuth2: ["admin:read"]
+        - OAuth2: ["read"]
+      responses:
+        "204": {description: ok}
+components:
+  securitySchemes:
+    BearerAuth: {type: http, scheme: bearer}
+    BasicAuth: {type: http, scheme: basic}
+    ApiKeyHeader: {type: apiKey, in: header, name: X-Api-Key}
+    ApiKeyQuery: {type: apiKey, in: query, name: api_key}
+    SessionCookie: {type: apiKey, in: cookie, name: session}
+    OAuth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/token
+          scopes:
+            admin:read: Read admin statistics
+            read: Read reports
+    ClientCert: {type: mutualTLS}
+  schemas:
+    Caller:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}

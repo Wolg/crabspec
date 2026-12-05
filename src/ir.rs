@@ -186,6 +186,61 @@ pub struct Operation {
     pub body: Option<RequestBody>,
     pub responses: Vec<Response>,
     pub doc: Option<String>,
+    /// The operation id from the spec (or `method path`), for the generated `Operation` enum.
+    pub operation_id: String,
+    /// `None` when the operation needs no credentials.
+    pub security: Option<OperationSecurity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyLocation {
+    Header,
+    Query,
+    Cookie,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemeKind {
+    /// `http` with `scheme: bearer`, and `oauth2`/`openIdConnect` (bearer tokens with scopes).
+    Bearer,
+    Basic,
+    ApiKey {
+        location: KeyLocation,
+        name: String,
+    },
+    /// Any other `http` scheme (e.g. `digest`): the raw `Authorization` header value.
+    HttpOther {
+        scheme: String,
+    },
+    /// Can't be checked from the request (e.g. `mutualTLS`): requirements using it never pass.
+    Unsupported {
+        kind: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SecurityScheme {
+    /// Key under `components.securitySchemes`.
+    pub name: String,
+    /// The `Security` trait method that checks it.
+    pub method: String,
+    pub kind: SchemeKind,
+    pub doc: Option<String>,
+}
+
+/// Schemes that must *all* pass (one entry of the spec's `security` list).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    /// `(scheme name, required scopes)`.
+    pub schemes: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationSecurity {
+    /// Alternatives: the first that passes wins.
+    pub alternatives: Vec<Requirement>,
+    /// `{}` is one of the alternatives: no credentials at all is fine.
+    pub anonymous: bool,
 }
 
 #[derive(Debug, Default)]
@@ -193,5 +248,6 @@ pub struct Api {
     pub title: String,
     pub models: Models,
     pub operations: Vec<Operation>,
+    pub security_schemes: Vec<SecurityScheme>,
     pub warnings: Vec<String>,
 }

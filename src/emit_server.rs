@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 
 use crate::emit_models::{constraint_checks, doc_attr, is_stringish, resolve, ty_tokens};
 use crate::ir::*;
-use crate::naming::{ident, snake};
+use crate::naming::{ident, snake, variant_name};
 
 fn models_prefix() -> TokenStream {
     quote!(models::)
@@ -20,8 +20,12 @@ pub fn server_file(api: &Api) -> TokenStream {
     }
     let types = api.operations.iter().map(|op| op_types(op, &api.models));
     let traits = groups.iter().map(|(group, ops)| group_trait(group, ops));
-    let handlers = api.operations.iter().map(|op| handler(op, &api.models));
+    let handlers = api
+        .operations
+        .iter()
+        .map(|op| handler(op, &api.models, &api.security_schemes));
     let router = router(api, &groups);
+    let security = security_items(api);
     quote! {
         #![allow(unused_imports)]
 
@@ -36,6 +40,7 @@ pub fn server_file(api: &Api) -> TokenStream {
 
         use super::{models, rt};
 
+        #security
         #(#types)*
         #(#traits)*
         #router
@@ -92,6 +97,22 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
         quote!(#[doc = #doc] pub body: #ty,)
     });
     let request_doc = format!(" Input of `{} {}`.", op.http_method.to_uppercase(), op.path);
+    let (generics, auth_field) = match &op.security {
+        Some(security) => {
+            let ty = if security.anonymous {
+                quote!(Option<P>)
+            } else {
+                quote!(P)
+            };
+            let doc = if security.anonymous {
+                " Who is calling: `None` when the request carried no credentials (the spec allows it)."
+            } else {
+                " Who is calling, as returned by your [`Security`] implementation."
+            };
+            (quote!(<P>), quote!(#[doc = #doc] pub auth: #ty,))
+        }
+        None => (quote!(), quote!()),
+    };
 
     let variants = op.responses.iter().map(response_variant);
     let arms = op.responses.iter().map(|r| response_arm(r, models));
@@ -103,7 +124,8 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
     quote! {
         #[doc = #request_doc]
         #[derive(Debug, Clone)]
-        pub struct #request {
+        pub struct #request #generics {
+            #auth_field
             #(#fields)*
             #body
         }
@@ -252,9 +274,14 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
 
 fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
     let name = ident(group);
+    let secured = ops.iter().any(|op| op.security.is_some());
     let methods = ops.iter().map(|op| {
         let method = ident(&op.method_name);
         let request = request_name(op);
+        let request = match op.security {
+            Some(_) => quote!(#request<Self::Principal>),
+            None => quote!(#request),
+        };
         let response = response_name(op);
         let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);
         if let Some(d) = &op.doc {
@@ -276,9 +303,14 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
         " Operations of `{}`. Override the methods you serve with plain `async fn`s; the\n rest answer `501 Not Implemented`.",
         group.trim_end_matches("Api")
     );
+    let supertraits = if secured {
+        quote!(Security)
+    } else {
+        quote!(Send + Sync + 'static)
+    };
     quote! {
         #[doc = #doc]
-        pub trait #name: Send + Sync + 'static {
+        pub trait #name: #supertraits {
             /// Returned for failures the spec does not describe (e.g. a database outage).
             /// [`rt::Error`] works out of the box and accepts any error via `?`.
             type Error: IntoResponse + Send + From<rt::NotImplemented>;
@@ -298,7 +330,7 @@ fn router(api: &Api, groups: &IndexMap<&str, Vec<&Operation>>) -> TokenStream {
         let mut chain = TokenStream::new();
         for (i, op) in ops.iter().enumerate() {
             let method = format_ident!("{}", op.http_method);
-            let handler = format_ident!("{}", snake(&op.type_prefix));
+            let handler = format_ident!("handle_{}", snake(&op.type_prefix));
             if i == 0 {
                 chain = quote!(axum::routing::#method(#handler::<S>));
             } else {
@@ -350,8 +382,10 @@ fn default_expr(p: &Param, value: &serde_json::Value, models: &Models) -> TokenS
     }
 }
 
-fn handler(op: &Operation, models: &Models) -> TokenStream {
-    let handler = format_ident!("{}", snake(&op.type_prefix));
+fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> TokenStream {
+    // `handle_`, `build_` and `authenticate_` prefixes keep the three families of generated
+    // functions apart: an operation named `buildFoo` can't collide with `foo`'s builder.
+    let handler = format_ident!("handle_{}", snake(&op.type_prefix));
     let build = format_ident!("build_{}", snake(&op.type_prefix));
     let request = request_name(op);
     let group = ident(&op.group);
@@ -363,27 +397,64 @@ fn handler(op: &Operation, models: &Models) -> TokenStream {
     let uses_headers = has(ParamLocation::Header) || json_body;
     let uses_body = op.body.is_some();
 
+    let secured = op.security.is_some();
+    let auth_uses_query = op.security.as_ref().is_some_and(|s| {
+        s.alternatives
+            .iter()
+            .flat_map(|r| &r.schemes)
+            .any(|(name, _)| {
+                schemes.iter().any(|sc| {
+                    &sc.name == name
+                        && matches!(
+                            &sc.kind,
+                            SchemeKind::ApiKey {
+                                location: KeyLocation::Query,
+                                ..
+                            }
+                        )
+                })
+            })
+    });
+
     let mut extractors = vec![quote!(State(service): State<Arc<S>>)];
     let mut build_args = Vec::new();
     let mut build_params = Vec::new();
+    if secured {
+        build_args.push(quote!(auth));
+        let ty = if op.security.as_ref().is_some_and(|s| s.anonymous) {
+            quote!(Option<P>)
+        } else {
+            quote!(P)
+        };
+        build_params.push(quote!(auth: #ty));
+    }
     if uses_path {
         extractors
             .push(quote!(axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>));
         build_args.push(quote!(&path));
         build_params.push(quote!(__path: &[(String, String)]));
     }
-    if uses_query {
+    if uses_query || auth_uses_query {
         extractors.push(quote!(Query(query): Query<Vec<(String, String)>>));
+    }
+    if uses_query {
         build_args.push(quote!(&query));
         build_params.push(quote!(__query: &[(String, String)]));
     }
-    if uses_headers {
+    if uses_headers || secured {
         extractors.push(quote!(headers: HeaderMap));
+    }
+    if uses_headers {
         build_args.push(quote!(&headers));
         build_params.push(quote!(__headers: &HeaderMap));
     }
     if uses_body {
-        extractors.push(quote!(body: Bytes));
+        // Secured operations take the raw body and read it only after authentication.
+        if secured {
+            extractors.push(quote!(body: Body));
+        } else {
+            extractors.push(quote!(body: Bytes));
+        }
         build_args.push(quote!(body));
         build_params.push(quote!(__body: Bytes));
     }
@@ -428,9 +499,49 @@ fn handler(op: &Operation, models: &Models) -> TokenStream {
     });
     let field_names = op.params.iter().map(|p| ident(&p.ident));
     let body_field = uses_body.then(|| quote!(body,));
+    let auth_field = secured.then(|| quote!(auth,));
+    let generics = if secured { quote!(<P>) } else { quote!() };
+    let request_ty = if secured {
+        quote!(#request<P>)
+    } else {
+        quote!(#request)
+    };
+
+    let authenticate = op.security.as_ref().map(|security| {
+        let authenticate = format_ident!("authenticate_{}", snake(&op.type_prefix));
+        let query_arg = if auth_uses_query {
+            quote!(&query)
+        } else {
+            quote!(&[])
+        };
+        let function = authenticate_fn(op, security, schemes, &authenticate);
+        let read_body = uses_body.then(|| {
+            quote! {
+                let body = match rt::read_body(body).await {
+                    Ok(body) => body,
+                    Err(problem) => return problem.into_response(),
+                };
+            }
+        });
+        (
+            quote! {
+                let auth = match #authenticate(&*service, &headers, #query_arg).await {
+                    Ok(auth) => auth,
+                    Err(response) => return response,
+                };
+                #read_body
+            },
+            function,
+        )
+    });
+    let (auth_step, auth_fn) = match authenticate {
+        Some((step, function)) => (step, function),
+        None => (quote!(), quote!()),
+    };
 
     quote! {
         async fn #handler<S: #group>(#(#extractors),*) -> Response {
+            #auth_step
             let request = match #build(#(#build_args),*) {
                 Ok(request) => request,
                 Err(problem) => return problem.into_response(),
@@ -441,11 +552,322 @@ fn handler(op: &Operation, models: &Models) -> TokenStream {
             }
         }
 
-        fn #build(#(#build_params),*) -> Result<#request, rt::Problem> {
+        #auth_fn
+
+        fn #build #generics(#(#build_params),*) -> Result<#request_ty, rt::Problem> {
             #(#parses)*
             #check_block
             #body_parse
-            Ok(#request { #(#field_names,)* #body_field })
+            Ok(#request { #auth_field #(#field_names,)* #body_field })
+        }
+    }
+}
+
+/// `WWW-Authenticate` challenges for the HTTP schemes an operation accepts.
+fn challenges(security: &OperationSecurity, schemes: &[SecurityScheme]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (name, _) in security.alternatives.iter().flat_map(|r| &r.schemes) {
+        let challenge = match schemes.iter().find(|s| &s.name == name).map(|s| &s.kind) {
+            Some(SchemeKind::Bearer) => "Bearer".to_string(),
+            Some(SchemeKind::Basic) => "Basic realm=\"api\", charset=\"UTF-8\"".to_string(),
+            Some(SchemeKind::HttpOther { scheme }) => format!("{scheme} realm=\"api\""),
+            // API keys have no registered HTTP scheme, but every 401 needs a challenge, so
+            // name where the key goes.
+            Some(SchemeKind::ApiKey { location, name }) => {
+                let place = match location {
+                    KeyLocation::Header => "header",
+                    KeyLocation::Query => "query",
+                    KeyLocation::Cookie => "cookie",
+                };
+                format!("ApiKey realm=\"api\", in=\"{place}\", name=\"{name}\"")
+            }
+            _ => continue,
+        };
+        if !out.contains(&challenge) {
+            out.push(challenge);
+        }
+    }
+    out
+}
+
+/// The per-operation check: try each alternative in order. A missing credential moves on
+/// to the next alternative; a rejected one ends the request (401/403) and never falls back
+/// to anonymous access.
+fn authenticate_fn(
+    op: &Operation,
+    security: &OperationSecurity,
+    schemes: &[SecurityScheme],
+    name: &proc_macro2::Ident,
+) -> TokenStream {
+    let operation = ident(&variant_name(&op.type_prefix));
+    let challenges = challenges(security, schemes);
+    let usable = security.alternatives.iter().filter(|r| {
+        r.schemes.iter().all(|(name, _)| {
+            schemes
+                .iter()
+                .any(|s| &s.name == name && !matches!(s.kind, SchemeKind::Unsupported { .. }))
+        })
+    });
+    let alternatives: Vec<TokenStream> = usable
+        .map(|requirement| {
+            let mut extract = Vec::new();
+            let mut calls = Vec::new();
+            for (i, (scheme_name, scopes)) in requirement.schemes.iter().enumerate() {
+                let scheme = schemes
+                    .iter()
+                    .find(|s| &s.name == scheme_name)
+                    .expect("usable scheme");
+                let credential = format_ident!("credential_{i}");
+                let method = ident(&scheme.method);
+                let (get, args) = match &scheme.kind {
+                    SchemeKind::Bearer => (
+                        quote!(rt::authorization(__headers, "Bearer")),
+                        quote!(#credential),
+                    ),
+                    SchemeKind::HttpOther { scheme } => (
+                        quote!(rt::authorization(__headers, #scheme)),
+                        quote!(#credential),
+                    ),
+                    SchemeKind::Basic => (
+                        quote!(rt::basic_credentials(__headers)),
+                        quote!(&#credential.0, &#credential.1),
+                    ),
+                    SchemeKind::ApiKey {
+                        location: KeyLocation::Header,
+                        name,
+                    } => (
+                        quote!(rt::header_key(__headers, #name)),
+                        quote!(#credential),
+                    ),
+                    SchemeKind::ApiKey {
+                        location: KeyLocation::Query,
+                        name,
+                    } => (quote!(rt::query_key(__query, #name)), quote!(#credential)),
+                    SchemeKind::ApiKey {
+                        location: KeyLocation::Cookie,
+                        name,
+                    } => (quote!(rt::cookie(__headers, #name)), quote!(#credential)),
+                    SchemeKind::Unsupported { .. } => unreachable!("filtered out above"),
+                };
+                extract.push(quote!(let Some(#credential) = #get else { break 'alternative; };));
+                if matches!(scheme.kind, SchemeKind::Basic) {
+                    // A Basic header that doesn't decode is a bad credential, not a missing one.
+                    extract.push(quote! {
+                        let Ok(#credential) = #credential else {
+                            return Err(rt::unauthorized(CHALLENGES));
+                        };
+                    });
+                }
+                let call =
+                    quote!(service.#method(Operation::#operation, #args, &[#(#scopes),*]).await);
+                calls.push(if i == 0 {
+                    quote! {
+                        let principal = match #call {
+                            Ok(principal) => principal,
+                            Err(rt::AuthError::Missing) => break 'alternative,
+                            Err(rt::AuthError::Forbidden) => {
+                                forbidden = true;
+                                break 'alternative;
+                            }
+                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                        };
+                    }
+                } else {
+                    quote! {
+                        match #call {
+                            Ok(_) => {}
+                            Err(rt::AuthError::Missing) => break 'alternative,
+                            Err(rt::AuthError::Forbidden) => {
+                                forbidden = true;
+                                break 'alternative;
+                            }
+                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                        }
+                    }
+                });
+            }
+            let found = if security.anonymous {
+                quote!(Some(principal))
+            } else {
+                quote!(principal)
+            };
+            quote! {
+                'alternative: {
+                    #(#extract)*
+                    #(#calls)*
+                    return Ok(#found);
+                }
+            }
+        })
+        .collect();
+    let principal = if security.anonymous {
+        quote!(Option<S::Principal>)
+    } else {
+        quote!(S::Principal)
+    };
+    // Anonymous access is the last resort and only for a request that carries no credential
+    // input at all for this operation's schemes. Any Authorization header, key header, key
+    // query parameter or key cookie (valid, invalid, malformed or part of an incomplete
+    // combination) rules it out, so a bad credential can never be downgraded to anonymous.
+    let fallback = if security.anonymous {
+        let mut checks: Vec<TokenStream> = Vec::new();
+        for (scheme_name, _) in security.alternatives.iter().flat_map(|r| &r.schemes) {
+            let Some(scheme) = schemes.iter().find(|s| &s.name == scheme_name) else {
+                continue;
+            };
+            let check = match &scheme.kind {
+                SchemeKind::Bearer | SchemeKind::Basic | SchemeKind::HttpOther { .. } => {
+                    quote!(__headers.contains_key(axum::http::header::AUTHORIZATION))
+                }
+                SchemeKind::ApiKey {
+                    location: KeyLocation::Header,
+                    name,
+                } => quote!(__headers.contains_key(#name)),
+                SchemeKind::ApiKey {
+                    location: KeyLocation::Query,
+                    name,
+                } => quote!(__query.iter().any(|(k, _)| k == #name)),
+                SchemeKind::ApiKey {
+                    location: KeyLocation::Cookie,
+                    name,
+                } => quote!(rt::cookie_sent(__headers, #name)),
+                SchemeKind::Unsupported { .. } => continue,
+            };
+            let text = check.to_string();
+            if !checks.iter().any(|c| c.to_string() == text) {
+                checks.push(check);
+            }
+        }
+        if checks.is_empty() {
+            quote!(Ok(None))
+        } else {
+            quote! {
+                if #(#checks)||* {
+                    return Err(rt::unauthorized(CHALLENGES));
+                }
+                Ok(None)
+            }
+        }
+    } else {
+        quote!(Err(rt::unauthorized(CHALLENGES)))
+    };
+    let (unused, forbidden_state) = if alternatives.is_empty() {
+        (quote!(let _ = service;), quote!())
+    } else {
+        (
+            quote!(),
+            quote!(
+                // Set when a credential was valid but lacked access for an alternative: if no
+                // later alternative passes, the answer is 403 rather than 401.
+                let mut forbidden = false;
+            ),
+        )
+    };
+    let forbidden_check = (!alternatives.is_empty()).then(|| {
+        quote! {
+            if forbidden {
+                return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+            }
+        }
+    });
+    quote! {
+        async fn #name<S: Security>(
+            service: &S,
+            __headers: &HeaderMap,
+            __query: &[(String, String)],
+        ) -> Result<#principal, Response> {
+            const CHALLENGES: &[&str] = &[#(#challenges),*];
+            #unused
+            #forbidden_state
+            #(#alternatives)*
+            #forbidden_check
+            #fallback
+        }
+    }
+}
+
+/// The `Operation` enum and the `Security` trait, when the spec declares security schemes.
+fn security_items(api: &Api) -> TokenStream {
+    if api.security_schemes.is_empty() && api.operations.iter().all(|op| op.security.is_none()) {
+        return quote!();
+    }
+    let variants = api.operations.iter().map(|op| {
+        let variant = ident(&variant_name(&op.type_prefix));
+        let doc = format!(
+            " `{} {}` (`{}`)",
+            op.http_method.to_uppercase(),
+            op.path,
+            op.operation_id
+        );
+        quote!(#[doc = #doc] #variant,)
+    });
+    let ids = api.operations.iter().map(|op| {
+        let variant = ident(&variant_name(&op.type_prefix));
+        let id = &op.operation_id;
+        quote!(Self::#variant => #id,)
+    });
+    let methods = api.security_schemes.iter().filter_map(|scheme| {
+        let method = ident(&scheme.method);
+        let (what, args) = match &scheme.kind {
+            SchemeKind::Bearer => ("the bearer token from `Authorization: Bearer ...`".to_string(), quote!(token: &str)),
+            SchemeKind::HttpOther { scheme } => (format!("the credential from `Authorization: {scheme} ...`"), quote!(credentials: &str)),
+            SchemeKind::Basic => ("the username and password from `Authorization: Basic ...`".to_string(), quote!(username: &str, password: &str)),
+            SchemeKind::ApiKey { location, name } => {
+                let place = match location {
+                    KeyLocation::Header => format!("the `{name}` header"),
+                    KeyLocation::Query => format!("the `{name}` query parameter"),
+                    KeyLocation::Cookie => format!("the `{name}` cookie"),
+                };
+                (format!("the API key from {place}"), quote!(key: &str))
+            }
+            SchemeKind::Unsupported { .. } => return None,
+        };
+        let mut doc = format!(
+            "`{}`: checks {what}.\n\nReturn the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,\n[`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or\n[`rt::AuthError::Missing`] to treat it as absent and try the next alternative.",
+            scheme.name
+        );
+        if let Some(d) = &scheme.doc {
+            doc = format!("{doc}\n\n{d}");
+        }
+        let doc = doc_attr(&Some(doc));
+        Some(quote! {
+            #doc
+            fn #method(
+                &self,
+                operation: Operation,
+                #args,
+                required_scopes: &[&str],
+            ) -> impl Future<Output = Result<Self::Principal, rt::AuthError>> + Send;
+        })
+    });
+    quote! {
+        /// Every operation, for per-operation decisions in [`Security`] and for logging.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Operation {
+            #(#variants)*
+        }
+
+        impl Operation {
+            /// The `operationId` from the spec.
+            pub fn operation_id(&self) -> &'static str {
+                match self {
+                    #(#ids)*
+                }
+            }
+        }
+
+        /// The spec's security schemes. Every method must be implemented (there are no
+        /// defaults), so a server can't be built with a secured operation left open.
+        ///
+        /// crabspec extracts the credentials and enforces the spec's rules: alternatives are
+        /// tried in order, schemes required together must all pass, and authentication runs
+        /// before the request body is read.
+        pub trait Security: Send + Sync + 'static {
+            /// Your caller type (a user, claims, a service account), handed to every secured
+            /// operation as `request.auth`.
+            type Principal: Clone + Send + Sync + 'static;
+
+            #(#methods)*
         }
     }
 }

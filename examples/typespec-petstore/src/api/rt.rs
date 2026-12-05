@@ -220,6 +220,154 @@ impl Drop for UnionScope {
     }
 }
 
+// ------------------------------------------------------------------------------ security
+
+/// What a `Security` method returns when it does not accept a credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthError {
+    /// Not this scheme's credential (e.g. a token meant for another scheme sharing the
+    /// `Authorization` header): the next alternative in the spec is tried. It does not make
+    /// the request anonymous: anonymous access needs a request with no credentials at all.
+    Missing,
+    /// The credential is wrong: `401 Unauthorized` immediately. Never falls back to anonymous.
+    Invalid,
+    /// The credential is fine but not allowed here (e.g. missing scopes): `403 Forbidden`.
+    Forbidden,
+}
+
+/// Whether `granted` contains every scope in `required`.
+pub fn has_scopes<S: AsRef<str>>(required: &[&str], granted: &[S]) -> bool {
+    required.iter().all(|r| granted.iter().any(|g| g.as_ref() == *r))
+}
+
+/// Compares secrets in time that depends only on their lengths, not on where they differ.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The credential of an `Authorization: <scheme> <credential>` header, matching the scheme
+/// case-insensitively. Empty credentials count as absent.
+pub fn authorization<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (given, credential) = value.split_once(' ')?;
+    let credential = credential.trim();
+    (given.eq_ignore_ascii_case(scheme) && !credential.is_empty()).then_some(credential)
+}
+
+/// `Authorization: Basic <base64(user:pass)>`. `Some(Err(()))` means a Basic header that does
+/// not decode, which is answered as an invalid credential, not as an absent one.
+#[allow(clippy::result_unit_err)]
+pub fn basic_credentials(headers: &HeaderMap) -> Option<Result<(String, String), ()>> {
+    let encoded = authorization(headers, "Basic")?;
+    Some(
+        decode_base64(encoded)
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|_| ()))
+            .and_then(|text| {
+                let (user, pass) = text.split_once(':').ok_or(())?;
+                Ok((user.to_string(), pass.to_string()))
+            }),
+    )
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, ()> {
+    fn value(c: u8) -> Result<u32, ()> {
+        Ok(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err(()),
+        } as u32)
+    }
+    let trimmed = input.trim_end_matches('=');
+    if input.len() & 3 != 0 || input.len() - trimmed.len() > 2 {
+        return Err(());
+    }
+    let mut out = Vec::with_capacity(trimmed.len() * 3 / 4);
+    for chunk in trimmed.as_bytes().chunks(4) {
+        let mut acc = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            acc |= value(c)? << (18 - 6 * i);
+        }
+        // Reject non-canonical encodings: bits past the last whole byte must be zero, so
+        // each credential has exactly one encoding.
+        let unused_bits = match chunk.len() {
+            2 => 0x00_ff_ff,
+            3 => 0x00_00_ff,
+            _ => 0,
+        };
+        if acc & unused_bits != 0 {
+            return Err(());
+        }
+        let bytes = acc.to_be_bytes();
+        out.extend_from_slice(&bytes[1..chunk.len()]);
+    }
+    Ok(out)
+}
+
+pub fn header_key<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok().filter(|v| !v.is_empty())
+}
+
+pub fn query_key<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    first(query, name).filter(|v| !v.is_empty())
+}
+
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.split_once('='))
+        // Tolerate whitespace around the name and value (`session = abc`).
+        .find(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// Whether a cookie with this name was sent at all, empty or not. A `Cookie` header that
+/// isn't valid text counts as sent, so it can't be used to slip past authentication.
+pub fn cookie_sent(headers: &HeaderMap, name: &str) -> bool {
+    headers.get_all(header::COOKIE).iter().any(|v| match v.to_str() {
+        Ok(text) => text.split(';').any(|pair| pair.split('=').next().map(str::trim) == Some(name)),
+        Err(_) => true,
+    })
+}
+
+/// `401 Unauthorized`, with a `WWW-Authenticate` challenge per HTTP scheme the operation
+/// accepts (e.g. `Bearer`, `Basic realm="api"`).
+pub fn unauthorized(challenges: &[&str]) -> Response {
+    let mut response = Problem::new(StatusCode::UNAUTHORIZED, "authentication required").into_response();
+    for challenge in challenges {
+        if let Ok(value) = HeaderValue::from_str(challenge) {
+            response.headers_mut().append(header::WWW_AUTHENTICATE, value);
+        }
+    }
+    response
+}
+
+pub fn auth_failed(error: AuthError, challenges: &[&str]) -> Response {
+    match error {
+        AuthError::Forbidden => Problem::new(StatusCode::FORBIDDEN, "not allowed").into_response(),
+        AuthError::Missing | AuthError::Invalid => unauthorized(challenges),
+    }
+}
+
+/// The largest request body read after authentication: 2 MiB, like axum's default limit.
+pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Reads a request body. Secured operations read it only after authentication succeeds.
+pub async fn read_body(body: Body) -> Result<Bytes, Problem> {
+    axum::body::to_bytes(body, BODY_LIMIT)
+        .await
+        .map_err(|_| Problem::new(StatusCode::PAYLOAD_TOO_LARGE, "request body is too large or could not be read"))
+}
+
 // ------------------------------------------------------------------------------ http
 
 /// The error body crabspec sends when a request does not match the spec.

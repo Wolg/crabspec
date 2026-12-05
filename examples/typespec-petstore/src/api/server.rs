@@ -514,20 +514,23 @@ where
     S: NotificationsApi + PetsApi + TreesApi,
 {
     Router::new()
-        .route("/notifications", axum::routing::post(notifications_send::<S>))
-        .route("/pets", axum::routing::get(pets_list::<S>).post(pets_create::<S>))
-        .route("/pets/search", axum::routing::post(pets_search::<S>))
+        .route("/notifications", axum::routing::post(handle_notifications_send::<S>))
+        .route(
+            "/pets",
+            axum::routing::get(handle_pets_list::<S>).post(handle_pets_create::<S>),
+        )
+        .route("/pets/search", axum::routing::post(handle_pets_search::<S>))
         .route(
             "/pets/{petId}",
-            axum::routing::get(pets_read::<S>)
-                .delete(pets_delete::<S>)
-                .patch(pets_update::<S>),
+            axum::routing::get(handle_pets_read::<S>)
+                .delete(handle_pets_delete::<S>)
+                .patch(handle_pets_update::<S>),
         )
-        .route("/pets/{petId}/photo", axum::routing::post(pets_upload_photo::<S>))
-        .route("/trees", axum::routing::post(trees_plant::<S>))
+        .route("/pets/{petId}/photo", axum::routing::post(handle_pets_upload_photo::<S>))
+        .route("/trees", axum::routing::post(handle_trees_plant::<S>))
         .with_state(service)
 }
-async fn notifications_send<S: NotificationsApi>(
+async fn handle_notifications_send<S: NotificationsApi>(
     State(service): State<Arc<S>>,
     headers: HeaderMap,
     body: Bytes,
@@ -549,7 +552,7 @@ fn build_notifications_send(
         .expect("required body checked");
     Ok(NotificationsSendRequest { body })
 }
-async fn pets_list<S: PetsApi>(
+async fn handle_pets_list<S: PetsApi>(
     State(service): State<Arc<S>>,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
@@ -609,7 +612,7 @@ fn build_pets_list(
         skip,
     })
 }
-async fn pets_create<S: PetsApi>(
+async fn handle_pets_create<S: PetsApi>(
     State(service): State<Arc<S>>,
     headers: HeaderMap,
     body: Bytes,
@@ -631,7 +634,7 @@ fn build_pets_create(
         .expect("required body checked");
     Ok(PetsCreateRequest { body })
 }
-async fn pets_search<S: PetsApi>(
+async fn handle_pets_search<S: PetsApi>(
     State(service): State<Arc<S>>,
     headers: HeaderMap,
     body: Bytes,
@@ -653,7 +656,7 @@ fn build_pets_search(
         .expect("required body checked");
     Ok(PetsSearchRequest { body })
 }
-async fn pets_read<S: PetsApi>(
+async fn handle_pets_read<S: PetsApi>(
     State(service): State<Arc<S>>,
     axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
     headers: HeaderMap,
@@ -687,7 +690,7 @@ fn build_pets_read(
         if_none_match,
     })
 }
-async fn pets_delete<S: PetsApi>(
+async fn handle_pets_delete<S: PetsApi>(
     State(service): State<Arc<S>>,
     axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
 ) -> Response {
@@ -709,7 +712,7 @@ fn build_pets_delete(
     };
     Ok(PetsDeleteRequest { pet_id })
 }
-async fn pets_update<S: PetsApi>(
+async fn handle_pets_update<S: PetsApi>(
     State(service): State<Arc<S>>,
     axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
     headers: HeaderMap,
@@ -737,7 +740,7 @@ fn build_pets_update(
         .expect("required body checked");
     Ok(PetsUpdateRequest { pet_id, body })
 }
-async fn pets_upload_photo<S: PetsApi>(
+async fn handle_pets_upload_photo<S: PetsApi>(
     State(service): State<Arc<S>>,
     axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
     body: Bytes,
@@ -765,7 +768,7 @@ fn build_pets_upload_photo(
         body,
     })
 }
-async fn trees_plant<S: TreesApi>(
+async fn handle_trees_plant<S: TreesApi>(
     State(service): State<Arc<S>>,
     headers: HeaderMap,
     body: Bytes,
