@@ -67,6 +67,8 @@ pub struct UntaggedVariant {
     pub ident: String,
     pub ty: Ty,
     pub boxed: bool,
+    /// Constraints that pick between variants, e.g. `uint8` vs the literal `-1`.
+    pub constraints: Constraints,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +83,10 @@ pub enum ModelKind {
     /// A string that can only hold one value, e.g. a discriminator `kind: "cat"`.
     Const {
         value: String,
+    },
+    /// A boolean that can only hold one value, e.g. TypeSpec's `result: true`.
+    BoolConst {
+        value: bool,
     },
     IntEnum {
         variants: Vec<(i64, String)>,

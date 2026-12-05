@@ -42,6 +42,15 @@ async fn get(app: &Router, uri: &str) -> Reply {
     send(app, "GET", uri, None, "", &[]).await
 }
 
+/// The title plus every error message, for "does the error mention X" checks.
+fn error_text(reply: &Reply) -> String {
+    let mut text = reply.body["title"].as_str().unwrap_or_default().to_string();
+    for error in reply.body["errors"].as_array().into_iter().flatten() {
+        text.push_str(&format!(" | {}: {}", error["path"].as_str().unwrap_or_default(), error["message"].as_str().unwrap_or_default()));
+    }
+    text
+}
+
 fn error_paths(reply: &Reply) -> Vec<String> {
     reply.body["errors"].as_array().into_iter().flatten().map(|e| e["path"].as_str().unwrap().to_string()).collect()
 }
@@ -104,7 +113,7 @@ async fn unknown_discriminator_is_rejected() {
     let app = typespec_petstore::app();
     let reply = post(&app, "/pets", json!({"kind": "fish", "name": "Nemo", "status": "available"})).await;
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.body["title"].as_str().unwrap().contains("fish"), "{}", reply.body);
+    assert!(error_text(&reply).contains("fish"), "{}", reply.body);
 }
 
 // ------------------------------------------------------------------- validation
@@ -263,7 +272,7 @@ async fn required_nullable_and_optional_nullable_fields() {
 
     let missing = post(&app, "/pets", cat(json!({"name": "Ann"}))).await;
     assert_eq!(missing.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(missing.body["title"].as_str().unwrap().contains("phone"), "{}", missing.body);
+    assert!(error_text(&missing).contains("phone"), "{}", missing.body);
 
     // `email` is optional and not nullable: absent is fine, null is not.
     let null_email = post(&app, "/pets", cat(json!({"name": "Ann", "phone": "1", "email": null}))).await;
@@ -272,4 +281,97 @@ async fn required_nullable_and_optional_nullable_fields() {
     // `nickname` is optional and nullable: absent, null and a value are three states.
     let with_value = post(&app, "/pets", cat(json!({"name": "Ann", "phone": "1"}))).await;
     assert!(with_value.body.get("nickname").is_none());
+}
+
+// ------------------------------------------------------------------- shapes from real specs
+
+fn cat_with(extra: Value) -> Value {
+    let mut cat = json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true});
+    cat.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    cat
+}
+
+#[tokio::test]
+async fn typed_maps_are_typed_and_validated() {
+    let app = typespec_petstore::app();
+    let ok = post(&app, "/pets", cat_with(json!({"measurements": {"weight": {"value": 4.5, "unit": "kg"}}}))).await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.body);
+    assert_eq!(ok.body["measurements"]["weight"]["value"], 4.5);
+
+    let negative = post(&app, "/pets", cat_with(json!({"measurements": {"weight": {"value": -1, "unit": "kg"}}}))).await;
+    assert_eq!(negative.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&negative), ["body.measurements.weight.value"]);
+
+    let wrong_type = post(&app, "/pets", cat_with(json!({"measurements": {"weight": {"value": "lots", "unit": "kg"}}}))).await;
+    assert_eq!(wrong_type.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&wrong_type), ["body.measurements.weight.value"], "{}", wrong_type.body);
+}
+
+#[tokio::test]
+async fn sized_integer_union_picks_the_variant_that_validates() {
+    let app = typespec_petstore::app();
+    for (generation, expected) in [(json!(5), StatusCode::CREATED), (json!(-1), StatusCode::CREATED), (json!(255), StatusCode::CREATED)] {
+        let reply = post(&app, "/pets", cat_with(json!({"generation": generation}))).await;
+        assert_eq!(reply.status, expected, "generation {generation}: {}", reply.body);
+        assert_eq!(reply.body["generation"], generation);
+    }
+    for generation in [json!(256), json!(-7)] {
+        let reply = post(&app, "/pets", cat_with(json!({"generation": generation}))).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "generation {generation} must be rejected");
+    }
+}
+
+#[tokio::test]
+async fn boolean_literal_accepts_only_its_value() {
+    let app = typespec_petstore::app();
+    let yes = post(&app, "/pets", cat_with(json!({"purrs": true}))).await;
+    assert_eq!(yes.status, StatusCode::CREATED);
+    assert_eq!(yes.body["purrs"], true);
+    let no = post(&app, "/pets", cat_with(json!({"purrs": false}))).await;
+    assert_eq!(no.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn error_messages_say_what_was_expected() {
+    let app = typespec_petstore::app();
+    let reply = get(&app, "/pets?top=abc").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.body["title"], "invalid query parameter `top`: expected an integer, got `abc`");
+
+    let typed = post(&app, "/pets", cat_with(json!({"age": "old"}))).await;
+    assert_eq!(error_paths(&typed), ["body.age"]);
+    assert!(!error_text(&typed).contains("line 1"), "no parser positions: {}", typed.body);
+}
+
+#[tokio::test]
+async fn unimplemented_operations_answer_501() {
+    let app = typespec_petstore::app();
+    let request = Request::post("/pets/1/photo").header("content-type", "multipart/form-data; boundary=x").body(Body::from("--x--")).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+}
+
+// ------------------------------------------------------------------- review regressions
+
+#[tokio::test]
+async fn deeply_nested_union_body_is_answered_quickly() {
+    let app = typespec_petstore::app();
+    // 40 levels where every variant parses but fails validation (`n` must be >= 0).
+    let mut tree = json!({"n": -1});
+    for _ in 0..40 {
+        tree = json!({"n": -1, "child": tree});
+    }
+    let started = std::time::Instant::now();
+    let reply = post(&app, "/trees", tree).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+}
+
+#[tokio::test]
+async fn map_keys_with_separators_keep_their_error_path() {
+    let app = typespec_petstore::app();
+    let reply = post(&app, "/pets", cat_with(json!({"measurements": {"a: b": {"value": "x", "unit": "kg"}}}))).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_paths(&reply), ["body.measurements.a: b.value"], "{}", reply.body);
+    assert!(!reply.body.to_string().contains('\u{1}'), "internal marker leaked: {}", reply.body);
 }

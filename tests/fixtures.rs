@@ -14,8 +14,14 @@ fn work_dir() -> PathBuf {
 
 fn generate_and_check(fixture: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let spec = std::fs::read_to_string(root.join("tests/fixtures").join(format!("{fixture}.yaml")))
-        .unwrap();
+    generate_and_check_file(
+        fixture,
+        &root.join("tests/fixtures").join(format!("{fixture}.yaml")),
+    );
+}
+
+fn generate_and_check_file(fixture: &str, spec_path: &Path) {
+    let spec = std::fs::read_to_string(spec_path).unwrap();
     let crate_name = fixture.replace('-', "_");
     let output = crabspec::generate(
         &spec,
@@ -33,11 +39,9 @@ fn generate_and_check(fixture: &str) {
         std::fs::write(path, contents).unwrap();
     }
     let result = Command::new(env!("CARGO"))
-        .arg("check")
-        .arg("--quiet")
+        .args(["clippy", "--quiet", "--", "-D", "warnings"])
         .current_dir(&out)
         .env("CARGO_TARGET_DIR", work_dir().join("target"))
-        .env("RUSTFLAGS", "-D warnings")
         .output()
         .unwrap();
     assert!(
@@ -72,6 +76,11 @@ fn edge_cases_compile() {
     generate_and_check("edge-cases");
 }
 
+#[test]
+fn real_world_shapes_compile() {
+    generate_and_check("real-world-shapes");
+}
+
 /// The example's checked-in generated code must match what the generator produces today.
 #[test]
 fn example_is_up_to_date() {
@@ -91,5 +100,35 @@ fn example_is_up_to_date() {
             on_disk == *contents,
             "examples/typespec-petstore/src/api/{relative} is stale: run\n  cargo run -- generate examples/typespec-petstore/openapi.yaml -o examples/typespec-petstore/src/api --module"
         );
+    }
+}
+
+/// Specs that can't live in this repo (unlicensed or copyleft real-world APIs) can be checked
+/// locally: `CRABSPEC_EXTRA_SPECS=/path/to/dir cargo test --test fixtures -- --ignored`.
+#[test]
+#[ignore = "set CRABSPEC_EXTRA_SPECS to a directory of OpenAPI files"]
+fn extra_specs_compile() {
+    let dir = std::env::var("CRABSPEC_EXTRA_SPECS").expect("CRABSPEC_EXTRA_SPECS is not set");
+    let mut specs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| {
+            matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("yaml" | "yml" | "json")
+            )
+        })
+        .collect();
+    specs.sort();
+    for spec in specs {
+        let name = format!(
+            "extra-{}",
+            spec.file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .replace('.', "-")
+        );
+        eprintln!("checking {}", spec.display());
+        generate_and_check_file(&name, &spec);
     }
 }

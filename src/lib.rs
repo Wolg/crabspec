@@ -64,7 +64,7 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
     );
     // `dead_code` is allowed because a service rarely uses every generated item
     // (e.g. a response variant it never returns) when the module lives inside a binary.
-    let mod_body = "#[allow(dead_code)]\npub mod rt;\n\n#[allow(dead_code, clippy::large_enum_variant, clippy::too_many_arguments)]\npub mod models;\n\n#[allow(dead_code)]\npub mod server;\n";
+    let mod_body = "#[allow(dead_code)]\npub mod rt;\n\n#[allow(dead_code, clippy::large_enum_variant, clippy::too_many_arguments)]\npub mod models;\n\n#[allow(dead_code, clippy::large_enum_variant)]\npub mod server;\n";
 
     let mut files = vec![
         ("rt.rs".to_string(), RUNTIME.to_string()),
@@ -107,6 +107,7 @@ edition = "2024"
 axum = "0.8"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
+serde_path_to_error = "0.1"
 "#
     )
 }
@@ -183,5 +184,108 @@ mod tests {
             field(&api, "Bag", "additionalProperties").ident,
             "additional_properties2"
         );
+    }
+
+    fn real_world() -> Api {
+        let text = include_str!("../tests/fixtures/real-world-shapes.yaml");
+        super::lower(&super::spec::load(text).unwrap())
+    }
+
+    #[test]
+    fn unevaluated_properties_are_typed_maps() {
+        let api = real_world();
+        assert!(
+            matches!(&field(&api, "FoodInput", "nutrients").ty, Ty::Map(inner) if **inner == Ty::Named("Nutrient".into()))
+        );
+        assert!(matches!(
+            &api.models["Tagged"].kind,
+            ModelKind::Struct {
+                additional: Some(Ty::I64),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn sized_formats_imply_ranges() {
+        let api = real_world();
+        let port = &field(&api, "Member", "port").constraints;
+        assert_eq!((port.minimum, port.maximum), (Some(0.0), Some(65535.0)));
+    }
+
+    #[test]
+    fn boolean_literal_is_a_const() {
+        let api = real_world();
+        let Ty::Named(name) = &field(&api, "LeaveResult", "result").ty else {
+            panic!()
+        };
+        assert!(matches!(
+            api.models[name].kind,
+            ModelKind::BoolConst { value: true }
+        ));
+    }
+
+    #[test]
+    fn typespec_operation_ids_lose_their_interface_prefix() {
+        let api = real_world();
+        let names: Vec<(&str, &str)> = api
+            .operations
+            .iter()
+            .map(|op| (op.group.as_str(), op.method_name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("FoodCatalogApi", "create"),
+                ("JoinedNetworksApi", "leave_network"),
+                ("MembersApi", "add")
+            ]
+        );
+    }
+
+    fn inline(yaml: &str) -> Api {
+        super::lower(&super::spec::load(yaml).unwrap())
+    }
+
+    #[test]
+    fn shortened_method_names_never_collide() {
+        let api = inline(
+            r#"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths:
+  /a: {get: {operationId: Different_otherBar, tags: [Common], responses: {"204": {description: ok}}}}
+  /b: {get: {operationId: Foo_bar, tags: [Common], responses: {"204": {description: ok}}}}
+  /c: {get: {operationId: Other_bar, tags: [Common], responses: {"204": {description: ok}}}}
+"#,
+        );
+        let names: Vec<&str> = api
+            .operations
+            .iter()
+            .map(|op| op.method_name.as_str())
+            .collect();
+        assert_eq!(names, ["other_bar", "bar", "other_bar2"]);
+    }
+
+    #[test]
+    fn explicit_bounds_narrow_but_never_widen_a_format_range() {
+        let api = inline(
+            r#"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths: {}
+components:
+  schemas:
+    S:
+      type: object
+      properties:
+        wide: {type: integer, format: uint8, minimum: -100, maximum: 1000}
+        narrow: {type: integer, format: uint8, minimum: 10, maximum: 20}
+"#,
+        );
+        let wide = &field(&api, "S", "wide").constraints;
+        assert_eq!((wide.minimum, wide.maximum), (Some(0.0), Some(255.0)));
+        let narrow = &field(&api, "S", "narrow").constraints;
+        assert_eq!((narrow.minimum, narrow.maximum), (Some(10.0), Some(20.0)));
     }
 }

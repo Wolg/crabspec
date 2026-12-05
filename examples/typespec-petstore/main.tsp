@@ -24,6 +24,14 @@ enum Versions {
 @format("uuid")
 scalar uuid extends string;
 
+/** A uint8 scalar used inside a union: its range must still be enforced there. */
+scalar generationNumber extends uint8;
+
+model Measurement {
+  @minValue(0) value: float64;
+  unit: string;
+}
+
 /** Generic paged list: TypeSpec templates become separate OpenAPI schemas. */
 model Page<T> {
   items: T[];
@@ -63,11 +71,17 @@ model Pet {
   status: PetStatus;
   size?: Size;
   @added(Versions.v2) microchipId?: string;
+  /** A typed map (`Record<T>`): its values are typed and validated. */
+  measurements?: Record<Measurement>;
+  /** Breeding generation, or -1 when unknown. */
+  generation?: generationNumber | -1;
 }
 
 model Cat extends Pet {
   kind: "cat";
   indoor: boolean;
+  /** A boolean literal type. */
+  purrs?: true;
 }
 
 model Dog extends Pet {
@@ -165,6 +179,31 @@ interface Pets {
   ): NoContentResponse | ApiError;
 
   @post @route("search") search(@body term: SearchTerm): Pet[] | ApiError;
+}
+
+/** Two structurally similar variants nesting each other: the shape that makes naive
+ * "try every variant" union decoding exponential. */
+model LeafA {
+  @minValue(0) n: int32;
+  child?: Tree;
+  a?: boolean;
+}
+
+model LeafB {
+  @minValue(0) n: int32;
+  child?: Tree;
+  b?: boolean;
+}
+
+union Tree {
+  LeafA,
+  LeafB,
+}
+
+@route("/trees")
+@tag("Trees")
+interface Trees {
+  @post plant(@body tree: Tree): NoContentResponse | ApiError;
 }
 
 @route("/notifications")

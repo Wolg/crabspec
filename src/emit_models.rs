@@ -152,6 +152,35 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 }
             }
         }
+        ModelKind::BoolConst { value } => quote! {
+            #doc
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+            pub struct #name;
+
+            impl #name {
+                pub const VALUE: bool = #value;
+            }
+
+            impl Serialize for #name {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    s.serialize_bool(Self::VALUE)
+                }
+            }
+
+            impl<'de> Deserialize<'de> for #name {
+                fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                    if bool::deserialize(d)? == Self::VALUE {
+                        Ok(#name)
+                    } else {
+                        Err(serde::de::Error::custom(format_args!("expected {}", Self::VALUE)))
+                    }
+                }
+            }
+
+            impl rt::Validate for #name {
+                fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
+            }
+        },
         ModelKind::Const { value } => quote! {
             #doc
             #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -263,7 +292,11 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             let de = by_wire.iter().map(|(wire, group)| {
                 let wrap = |v: &TaggedVariant| {
                     let vi = ident(&v.ident);
-                    if v.boxed { quote!(|v| Self::#vi(Box::new(v))) } else { quote!(Self::#vi) }
+                    if v.boxed {
+                        quote!(|v| Self::#vi(Box::new(v)))
+                    } else {
+                        quote!(Self::#vi)
+                    }
                 };
                 let (last, earlier) = group.split_last().expect("non-empty group");
                 let attempts = earlier.iter().map(|v| {
@@ -279,7 +312,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 quote! {
                     Some(#wire) => {
                         #(#attempts)*
-                        serde_json::from_value(value).map(#last_wrap).map_err(serde::de::Error::custom)
+                        rt::from_value(value).map(#last_wrap)
                     }
                 }
             });
@@ -361,16 +394,58 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     quote!(#vi(#ty),)
                 }
             });
+            // Each variant checks its own constraints (e.g. `uint8` vs the literal `-1`).
             let checks = variants.iter().map(|v| {
                 let vi = ident(&v.ident);
-                quote!(Self::#vi(v) => rt::Validate::validate_at(v, path, errors),)
+                let own = if v.boxed {
+                    quote!()
+                } else {
+                    constraint_checks(&v.ty, &v.constraints, models, &quote!(errors))
+                };
+                quote!(Self::#vi(v) => {
+                    let p = *path;
+                    #own
+                    rt::Validate::validate_at(v, &p, errors);
+                })
             });
+            // serde's `untagged` takes the first variant that parses. crabspec takes the first
+            // that parses *and* passes validation, falling back to the first that parsed so the
+            // validation errors are reported.
+            let attempts = variants.iter().map(|v| {
+                let vi = ident(&v.ident);
+                let ty = ty_tokens(&v.ty, &none);
+                let wrap = if v.boxed {
+                    quote!(Self::#vi(Box::new(v)))
+                } else {
+                    quote!(Self::#vi(v))
+                };
+                quote! {
+                    if let Ok(v) = serde_json::from_value::<#ty>(value.clone()) {
+                        let candidate = #wrap;
+                        if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                            return Ok(candidate);
+                        }
+                        parsed.get_or_insert(candidate);
+                    }
+                }
+            });
+            let no_match = format!("data did not match any variant of `{}`", m.name);
             quote! {
                 #doc
-                #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+                #[derive(Debug, Clone, PartialEq, Serialize)]
                 #[serde(untagged)]
                 pub enum #name {
                     #(#defs)*
+                }
+
+                impl<'de> Deserialize<'de> for #name {
+                    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                        let scope = rt::UnionScope::enter();
+                        let value = serde_json::Value::deserialize(d)?;
+                        let mut parsed: Option<Self> = None;
+                        #(#attempts)*
+                        parsed.ok_or_else(|| serde::de::Error::custom(#no_match))
+                    }
                 }
 
                 impl rt::Validate for #name {
@@ -478,7 +553,12 @@ pub fn constraint_checks(
         Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 if c.minimum.is_some() || c.maximum.is_some() => {
             let (min, max) = (opt_f64(c.minimum), opt_f64(c.maximum));
             let (emin, emax) = (c.exclusive_minimum, c.exclusive_maximum);
-            quote!(rt::check_number(&p, *v as f64, #min, #max, #emin, #emax, #errors);)
+            let value = match resolve(ty, models) {
+                Ty::F64 => quote!(*v),
+                Ty::I64 => quote!(*v as f64),
+                _ => quote!(f64::from(*v)),
+            };
+            quote!(rt::check_number(&p, #value, #min, #max, #emin, #emax, #errors);)
         }
         _ => quote!(),
     }

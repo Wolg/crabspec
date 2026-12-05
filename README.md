@@ -59,25 +59,29 @@ crabspec generate tsp-output/@typespec/openapi3/openapi.yaml -o src/api --module
 Then implement the generated traits:
 
 ```rust
+use api::rt::Error;
 use api::server::*;
 
-struct PetStore { /* your state */ }
+struct PetStore { db: Db }
 
 impl PetsApi for PetStore {
-    type Error = MyError; // anything that implements IntoResponse
+    type Error = Error; // or your own type: IntoResponse + From<rt::NotImplemented>
 
-    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, MyError> {
+    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
+        // `?` works on any std error: it becomes a 500 without leaking details.
         match self.db.find(request.pet_id).await? {
             Some(pet) => Ok(PetsReadResponse::Ok { etag: pet.etag(), body: pet }),
-            None => Ok(PetsReadResponse::NotFound(ApiError::not_found(request.pet_id))),
+            None => Ok(PetsReadResponse::NotFound(not_found(request.pet_id))),
         }
     }
-    // ...
+    // Operations you haven't written yet compile and answer 501 Not Implemented.
 }
 
 let app = router(Arc::new(PetStore::new()));
 axum::serve(listener, app).await?;
 ```
+
+(`Db` and `not_found` stand in for your own code.)
 
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
 
@@ -87,12 +91,17 @@ axum::serve(listener, app).await?;
   - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
   - JSON merge-patch gets `Option<Option<T>>`: absent, `null` and a value are three states.
   - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
-  - `oneOf`/`anyOf` become tagged or untagged enums. String and integer enums go on the wire correctly.
+  - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant.
+  - String, integer and boolean enums and literals go on the wire correctly. Sized formats like `uint8` and `int16` enforce their ranges.
+  - Typed maps (`additionalProperties`, or `unevaluatedProperties` in TypeSpec's 3.1 output) become `HashMap<String, T>` with their values validated.
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
   - Path, query (repeated or comma-separated arrays) and header parameters are parsed into typed fields, with defaults applied.
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
-  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name`.
+  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``.
+- **Start small:**
+  - Every operation has a default implementation that answers `501`, so a 70-operation API compiles before you've written a handler.
+  - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
 - **Typed responses:**
   - One enum per operation, with variants named after the status (`Ok`, `Created { body, location }`, `NotModified`, `NotFound(ApiError)`).
   - Response headers are fields.
@@ -118,7 +127,7 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
   - Clients.
 - **Mapped loosely:**
   - `format: uuid` and `format: date-time` are `String`.
-  - Untagged unions use the first variant that parses; `oneOf` exclusivity isn't checked, and a variant that parses but fails validation isn't retried with the next one. crabspec warns about these.
+  - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
 - **Validation not enforced yet:**
@@ -131,12 +140,16 @@ Ideas and failing specs are very welcome. A spec that breaks crabspec is the bes
 ## Development
 
 ```sh
-cargo test --workspace   # unit tests, fixture specs compiled with -D warnings, HTTP conformance tests
+cargo test --workspace   # unit tests, fixture specs linted with clippy -D warnings, HTTP conformance tests
+
+# Specs that can't be committed (unlicensed or copyleft real-world APIs) can be checked locally:
+CRABSPEC_EXTRA_SPECS=/path/to/specs cargo test --test fixtures -- --ignored
 ```
 
 - `tests/fixtures/` holds the specs that every change must keep compiling.
 - `examples/typespec-petstore` is a full service built from `main.tsp`.
+- crabspec is regularly run against real TypeSpec projects and OpenAI's API spec; shapes that broke it are reduced into `tests/fixtures/`.
 
 ## License
 
-MIT or Apache-2.0, at your option.
+[MIT](LICENSE).

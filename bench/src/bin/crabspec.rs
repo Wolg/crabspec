@@ -2,7 +2,6 @@
 #[path = "../../generated/crabspec/mod.rs"]
 mod api;
 
-use std::convert::Infallible;
 use std::sync::Arc;
 
 use api::models::Pet;
@@ -13,22 +12,22 @@ struct Api {
 }
 
 impl DefaultApi for Api {
-    type Error = Infallible;
+    type Error = api::rt::Error;
 
-    async fn find_pets(&self, request: FindPetsRequest) -> Result<FindPetsResponse, Infallible> {
+    async fn find_pets(&self, request: FindPetsRequest) -> Result<FindPetsResponse, api::rt::Error> {
         let limit = request.limit.unwrap_or(20).max(0) as usize;
         Ok(FindPetsResponse::Ok(self.pets.iter().take(limit).cloned().collect()))
     }
 
-    async fn add_pet(&self, request: AddPetRequest) -> Result<AddPetResponse, Infallible> {
+    async fn add_pet(&self, request: AddPetRequest) -> Result<AddPetResponse, api::rt::Error> {
         Ok(AddPetResponse::Ok(Pet { name: request.body.name, tag: request.body.tag, id: 42 }))
     }
 
-    async fn find_pet_by_id(&self, request: FindPetByIdRequest) -> Result<FindPetByIdResponse, Infallible> {
+    async fn find_pet_by_id(&self, request: FindPetByIdRequest) -> Result<FindPetByIdResponse, api::rt::Error> {
         Ok(FindPetByIdResponse::Ok(self.pets[(request.id as usize) % self.pets.len()].clone()))
     }
 
-    async fn delete_pet(&self, _request: DeletePetRequest) -> Result<DeletePetResponse, Infallible> {
+    async fn delete_pet(&self, _request: DeletePetRequest) -> Result<DeletePetResponse, api::rt::Error> {
         Ok(DeletePetResponse::NoContent)
     }
 }

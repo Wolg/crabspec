@@ -351,57 +351,156 @@ impl IntoResponse for PetsUploadPhotoResponse {
         }
     }
 }
-/// Operations tagged `Notifications`. Implement this trait with plain `async fn`s.
+/// Input of `POST /trees`.
+#[derive(Debug, Clone)]
+pub struct TreesPlantRequest {
+    /// Request body.
+    pub body: models::Tree,
+}
+/// Responses of `POST /trees`.
+#[derive(Debug)]
+pub enum TreesPlantResponse {
+    /// `204` There is no content to send for this request, but the headers may be useful.
+    NoContent,
+    /// `400` The server could not understand the request due to invalid syntax.
+    BadRequest(models::ApiError),
+    /// `404` The server cannot find the requested resource.
+    NotFound(models::ApiError),
+    /// `409` The request conflicts with the current state of the server.
+    Conflict(models::ApiError),
+    /// `422` Client error
+    UnprocessableEntity(models::ApiError),
+    /// `500` Server error
+    InternalServerError(models::ApiError),
+}
+impl IntoResponse for TreesPlantResponse {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
+            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
+            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
+            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            }
+            Self::InternalServerError(body) => {
+                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+            }
+        }
+    }
+}
+/** Operations of `Notifications`. Override the methods you serve with plain `async fn`s; the
+ rest answer `501 Not Implemented`.*/
 pub trait NotificationsApi: Send + Sync + 'static {
     /// Returned for failures the spec does not describe (e.g. a database outage).
-    type Error: IntoResponse + Send;
+    /// [`rt::Error`] works out of the box and accepts any error via `?`.
+    type Error: IntoResponse + Send + From<rt::NotImplemented>;
     /// `POST /notifications`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn send(
         &self,
         request: NotificationsSendRequest,
-    ) -> impl Future<Output = Result<NotificationsSendResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<NotificationsSendResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("NotificationsApi::send").into()) }
+    }
 }
-/// Operations tagged `Pets`. Implement this trait with plain `async fn`s.
+/** Operations of `Pets`. Override the methods you serve with plain `async fn`s; the
+ rest answer `501 Not Implemented`.*/
 pub trait PetsApi: Send + Sync + 'static {
     /// Returned for failures the spec does not describe (e.g. a database outage).
-    type Error: IntoResponse + Send;
+    /// [`rt::Error`] works out of the box and accepts any error via `?`.
+    type Error: IntoResponse + Send + From<rt::NotImplemented>;
     /// `GET /pets`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn list(
         &self,
         request: PetsListRequest,
-    ) -> impl Future<Output = Result<PetsListResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsListResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::list").into()) }
+    }
     /// `POST /pets`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn create(
         &self,
         request: PetsCreateRequest,
-    ) -> impl Future<Output = Result<PetsCreateResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsCreateResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::create").into()) }
+    }
     /// `POST /pets/search`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn search(
         &self,
         request: PetsSearchRequest,
-    ) -> impl Future<Output = Result<PetsSearchResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsSearchResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::search").into()) }
+    }
     /// `GET /pets/{petId}`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn read(
         &self,
         request: PetsReadRequest,
-    ) -> impl Future<Output = Result<PetsReadResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsReadResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::read").into()) }
+    }
     /// `DELETE /pets/{petId}`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn delete(
         &self,
         request: PetsDeleteRequest,
-    ) -> impl Future<Output = Result<PetsDeleteResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsDeleteResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::delete").into()) }
+    }
     /// `PATCH /pets/{petId}`
     ///
     /// JSON merge-patch: TypeSpec generates a dedicated patch shape.
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
         request: PetsUpdateRequest,
-    ) -> impl Future<Output = Result<PetsUpdateResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsUpdateResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::update").into()) }
+    }
     /// `POST /pets/{petId}/photo`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
     fn upload_photo(
         &self,
         request: PetsUploadPhotoRequest,
-    ) -> impl Future<Output = Result<PetsUploadPhotoResponse, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PetsUploadPhotoResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("PetsApi::upload_photo").into()) }
+    }
+}
+/** Operations of `Trees`. Override the methods you serve with plain `async fn`s; the
+ rest answer `501 Not Implemented`.*/
+pub trait TreesApi: Send + Sync + 'static {
+    /// Returned for failures the spec does not describe (e.g. a database outage).
+    /// [`rt::Error`] works out of the box and accepts any error via `?`.
+    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    /// `POST /trees`
+    ///
+    /// Not overriding it answers `501 Not Implemented`.
+    fn plant(
+        &self,
+        request: TreesPlantRequest,
+    ) -> impl Future<Output = Result<TreesPlantResponse, Self::Error>> + Send {
+        let _ = request;
+        async { Err(rt::NotImplemented("TreesApi::plant").into()) }
+    }
 }
 /// Routes for every operation in Pet Store.
 ///
@@ -412,7 +511,7 @@ pub trait PetsApi: Send + Sync + 'static {
 /// ```
 pub fn router<S>(service: Arc<S>) -> Router
 where
-    S: NotificationsApi + PetsApi,
+    S: NotificationsApi + PetsApi + TreesApi,
 {
     Router::new()
         .route("/notifications", axum::routing::post(notifications_send::<S>))
@@ -425,6 +524,7 @@ where
                 .patch(pets_update::<S>),
         )
         .route("/pets/{petId}/photo", axum::routing::post(pets_upload_photo::<S>))
+        .route("/trees", axum::routing::post(trees_plant::<S>))
         .with_state(service)
 }
 async fn notifications_send<S: NotificationsApi>(
@@ -493,7 +593,7 @@ fn build_pets_list(
         let p = rt::Path::Root("top");
         rt::check_number(
             &p,
-            *v as f64,
+            f64::from(*v),
             Some(1f64),
             Some(100f64),
             false,
@@ -664,4 +764,26 @@ fn build_pets_upload_photo(
         pet_id,
         body,
     })
+}
+async fn trees_plant<S: TreesApi>(
+    State(service): State<Arc<S>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let request = match build_trees_plant(&headers, body) {
+        Ok(request) => request,
+        Err(problem) => return problem.into_response(),
+    };
+    match <S as TreesApi>::plant(&service, request).await {
+        Ok(response) => response.into_response(),
+        Err(error) => error.into_response(),
+    }
+}
+fn build_trees_plant(
+    __headers: &HeaderMap,
+    __body: Bytes,
+) -> Result<TreesPlantRequest, rt::Problem> {
+    let body = rt::json_body::<models::Tree>(__headers, &__body, true)?
+        .expect("required body checked");
+    Ok(TreesPlantRequest { body })
 }

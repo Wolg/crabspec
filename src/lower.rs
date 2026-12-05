@@ -376,7 +376,8 @@ impl<'a> Lowerer<'a> {
             .enumerate()
             .map(|(i, member)| {
                 let hint = format!("{name}Variant{}", i + 1);
-                let (ty, nullable, _) = self.ty_of(member, &format!("{ptr}/{key}/{i}"), &hint, dir);
+                let (ty, nullable, constraints) =
+                    self.ty_of(member, &format!("{ptr}/{key}/{i}"), &hint, dir);
                 if nullable {
                     self.warnings.push(format!(
                         "{name}: nullable union member {} ignored null",
@@ -397,6 +398,7 @@ impl<'a> Lowerer<'a> {
                     ident: unique(&variant_name(&base), &mut idents),
                     ty,
                     boxed: false,
+                    constraints,
                 }
             })
             .collect();
@@ -471,8 +473,26 @@ impl<'a> Lowerer<'a> {
                 .collect();
             return ModelKind::IntEnum { variants };
         }
+        if values.iter().all(|v| v.is_boolean()) {
+            return match values.as_slice() {
+                [single] => ModelKind::BoolConst {
+                    value: single.as_bool().unwrap(),
+                },
+                _ => ModelKind::Alias(Ty::Bool),
+            };
+        }
+        let kinds: Vec<&str> = values
+            .iter()
+            .map(|v| match v {
+                Value::String(_) => "string",
+                Value::Number(_) => "number",
+                Value::Bool(_) => "boolean",
+                _ => "other",
+            })
+            .collect();
         self.warnings.push(format!(
-            "{name}: enum with mixed value types is generated as any JSON"
+            "{name}: enum mixes value types ({}); generated as any JSON",
+            kinds.join(", ")
         ));
         ModelKind::Alias(Ty::Json)
     }
@@ -503,7 +523,17 @@ impl<'a> Lowerer<'a> {
             if dir == Dir::Read && bool_field(&schema, "writeOnly") {
                 continue;
             }
-            let hint = format!("{name}{}", pascal(&wire));
+            // Inherited properties are named after the schema that declares them, so `Cat`
+            // and `Dog` share `PetGeneration` instead of both using `CatGeneration`.
+            let owner_ptr = prop_ptr.split("/properties/").next().unwrap_or_default();
+            let owner = match self.component_names.get(owner_ptr) {
+                Some(owner) if owner_ptr != ptr && name.ends_with("Input") => {
+                    format!("{owner}Input")
+                }
+                Some(owner) if owner_ptr != ptr => owner.clone(),
+                _ => name.to_string(),
+            };
+            let hint = format!("{owner}{}", pascal(&wire));
             let (ty, nullable, constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
             fields.push(Field {
                 ident: unique(&snake(&wire), &mut idents),
@@ -639,6 +669,7 @@ impl<'a> Lowerer<'a> {
             Some("boolean") => Ty::Bool,
             Some("integer") => match str_field(s, "format") {
                 Some("int32" | "int16" | "int8" | "uint8" | "uint16") => Ty::I32,
+                // uint32 does not fit in i32; uint64 beyond i64::MAX is not supported.
                 _ => Ty::I64,
             },
             Some("number") => match str_field(s, "format") {
@@ -937,6 +968,22 @@ pub fn constraints(s: &Value) -> Constraints {
     if let Some(v) = num("exclusiveMaximum") {
         c.maximum = Some(v);
         c.exclusive_maximum = true;
+    }
+    // Sized integer formats imply their range (TypeSpec's uint8, int16, ...), since they are
+    // stored in a wider Rust integer.
+    let range = match (str_field(s, "type"), str_field(s, "format")) {
+        (Some("integer" | "number"), Some("int8")) => Some((-128.0, 127.0)),
+        (Some("integer" | "number"), Some("int16")) => Some((-32768.0, 32767.0)),
+        (Some("integer" | "number"), Some("uint8")) => Some((0.0, 255.0)),
+        (Some("integer" | "number"), Some("uint16")) => Some((0.0, 65535.0)),
+        (Some("integer" | "number"), Some("uint32")) => Some((0.0, 4294967295.0)),
+        (Some("integer" | "number"), Some("uint64")) => Some((0.0, 9.223372036854776e18)),
+        _ => None,
+    };
+    // Intersect with explicit bounds: `uint8` with `minimum: -100` still can't go below 0.
+    if let Some((min, max)) = range {
+        c.minimum = Some(c.minimum.map_or(min, |m| m.max(min)));
+        c.maximum = Some(c.maximum.map_or(max, |m| m.min(max)));
     }
     c
 }

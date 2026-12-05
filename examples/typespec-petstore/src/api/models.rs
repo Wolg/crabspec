@@ -60,8 +60,29 @@ pub struct Cat {
         skip_serializing_if = "Option::is_none"
     )]
     pub microchip_id: Option<String>,
+    /// A typed map (`Record<T>`): its values are typed and validated.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measurements: Option<std::collections::HashMap<String, Measurement>>,
+    /// Breeding generation, or -1 when unknown.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generation: Option<PetGeneration>,
     pub kind: CatKind,
     pub indoor: bool,
+    /// A boolean literal type.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub purrs: Option<CatPurrs>,
 }
 impl rt::Validate for Cat {
     #[allow(unused_variables)]
@@ -75,7 +96,7 @@ impl rt::Validate for Cat {
             let p = rt::Path::Field(path, "age");
             rt::check_number(
                 &p,
-                *v as f64,
+                f64::from(*v),
                 Some(0f64),
                 Some(40f64),
                 false,
@@ -85,6 +106,18 @@ impl rt::Validate for Cat {
         }
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.measurements {
+            let p = rt::Path::Field(path, "measurements");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.generation {
+            let p = rt::Path::Field(path, "generation");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.purrs {
+            let p = rt::Path::Field(path, "purrs");
             rt::Validate::validate_at(v, &p, errors);
         }
     }
@@ -182,6 +215,110 @@ impl std::fmt::Display for Size {
 impl rt::Validate for Size {
     fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
 }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Measurement {
+    pub value: f64,
+    pub unit: String,
+}
+impl rt::Validate for Measurement {
+    #[allow(unused_variables)]
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        {
+            let v = &self.value;
+            let p = rt::Path::Field(path, "value");
+            rt::check_number(&p, *v, Some(0f64), None, false, false, errors);
+        }
+    }
+}
+/// Breeding generation, or -1 when unknown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PetGeneration {
+    GenerationNumber(GenerationNumber),
+    PetGenerationVariant2(PetGenerationVariant2),
+}
+impl<'de> Deserialize<'de> for PetGeneration {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let scope = rt::UnionScope::enter();
+        let value = serde_json::Value::deserialize(d)?;
+        let mut parsed: Option<Self> = None;
+        if let Ok(v) = serde_json::from_value::<GenerationNumber>(value.clone()) {
+            let candidate = Self::GenerationNumber(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        if let Ok(v) = serde_json::from_value::<PetGenerationVariant2>(value.clone()) {
+            let candidate = Self::PetGenerationVariant2(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        parsed
+            .ok_or_else(|| serde::de::Error::custom(
+                "data did not match any variant of `PetGeneration`",
+            ))
+    }
+}
+impl rt::Validate for PetGeneration {
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        match self {
+            Self::GenerationNumber(v) => {
+                let p = *path;
+                rt::check_number(
+                    &p,
+                    f64::from(*v),
+                    Some(0f64),
+                    Some(255f64),
+                    false,
+                    false,
+                    errors,
+                );
+                rt::Validate::validate_at(v, &p, errors);
+            }
+            Self::PetGenerationVariant2(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
+        }
+    }
+}
+/// A uint8 scalar used inside a union: its range must still be enforced there.
+pub type GenerationNumber = i32;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i64)]
+pub enum PetGenerationVariant2 {
+    Minus1 = -1i64,
+}
+impl Serialize for PetGenerationVariant2 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(*self as i64)
+    }
+}
+impl<'de> Deserialize<'de> for PetGenerationVariant2 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match i64::deserialize(d)? {
+            -1i64 => Ok(Self::Minus1),
+            other => {
+                Err(
+                    serde::de::Error::custom(
+                        format_args!("invalid value {other}, {}", "expected one of -1"),
+                    ),
+                )
+            }
+        }
+    }
+}
+impl std::fmt::Display for PetGenerationVariant2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", * self as i64)
+    }
+}
+impl rt::Validate for PetGenerationVariant2 {
+    fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CatKind;
 impl CatKind {
@@ -203,6 +340,29 @@ impl std::fmt::Display for CatKind {
     }
 }
 impl rt::Validate for CatKind {
+    fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
+}
+/// A boolean literal type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct CatPurrs;
+impl CatPurrs {
+    pub const VALUE: bool = true;
+}
+impl Serialize for CatPurrs {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(Self::VALUE)
+    }
+}
+impl<'de> Deserialize<'de> for CatPurrs {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if bool::deserialize(d)? == Self::VALUE {
+            Ok(CatPurrs)
+        } else {
+            Err(serde::de::Error::custom(format_args!("expected {}", Self::VALUE)))
+        }
+    }
+}
+impl rt::Validate for CatPurrs {
     fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +408,20 @@ pub struct Dog {
         skip_serializing_if = "Option::is_none"
     )]
     pub microchip_id: Option<String>,
+    /// A typed map (`Record<T>`): its values are typed and validated.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measurements: Option<std::collections::HashMap<String, Measurement>>,
+    /// Breeding generation, or -1 when unknown.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generation: Option<PetGeneration>,
     pub kind: DogKind,
     #[serde(rename = "goodBoy")]
     pub good_boy: bool,
@@ -272,7 +446,7 @@ impl rt::Validate for Dog {
             let p = rt::Path::Field(path, "age");
             rt::check_number(
                 &p,
-                *v as f64,
+                f64::from(*v),
                 Some(0f64),
                 Some(40f64),
                 false,
@@ -282,6 +456,14 @@ impl rt::Validate for Dog {
         }
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.measurements {
+            let p = rt::Path::Field(path, "measurements");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.generation {
+            let p = rt::Path::Field(path, "generation");
             rt::Validate::validate_at(v, &p, errors);
         }
         if let Some(v) = &self.best_friend {
@@ -322,6 +504,137 @@ impl rt::Validate for EmailNotification {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {}
 }
+/// Two structurally similar variants nesting each other: the shape that makes naive
+/// "try every variant" union decoding exponential.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeafA {
+    pub n: i32,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub child: Option<Box<Tree>>,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub a: Option<bool>,
+}
+impl rt::Validate for LeafA {
+    #[allow(unused_variables)]
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        {
+            let v = &self.n;
+            let p = rt::Path::Field(path, "n");
+            rt::check_number(&p, f64::from(*v), Some(0f64), None, false, false, errors);
+        }
+        if let Some(v) = &self.child {
+            let p = rt::Path::Field(path, "child");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Tree {
+    LeafA(Box<LeafA>),
+    LeafB(Box<LeafB>),
+}
+impl<'de> Deserialize<'de> for Tree {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let scope = rt::UnionScope::enter();
+        let value = serde_json::Value::deserialize(d)?;
+        let mut parsed: Option<Self> = None;
+        if let Ok(v) = serde_json::from_value::<LeafA>(value.clone()) {
+            let candidate = Self::LeafA(Box::new(v));
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        if let Ok(v) = serde_json::from_value::<LeafB>(value.clone()) {
+            let candidate = Self::LeafB(Box::new(v));
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        parsed
+            .ok_or_else(|| serde::de::Error::custom(
+                "data did not match any variant of `Tree`",
+            ))
+    }
+}
+impl rt::Validate for Tree {
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        match self {
+            Self::LeafA(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
+            Self::LeafB(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeafB {
+    pub n: i32,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub child: Option<Box<Tree>>,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub b: Option<bool>,
+}
+impl rt::Validate for LeafB {
+    #[allow(unused_variables)]
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        {
+            let v = &self.n;
+            let p = rt::Path::Field(path, "n");
+            rt::check_number(&p, f64::from(*v), Some(0f64), None, false, false, errors);
+        }
+        if let Some(v) = &self.child {
+            let p = rt::Path::Field(path, "child");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeasurementMergePatchUpdateOrCreate {
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unit: Option<String>,
+}
+impl rt::Validate for MeasurementMergePatchUpdateOrCreate {
+    #[allow(unused_variables)]
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        if let Some(v) = &self.value {
+            let p = rt::Path::Field(path, "value");
+            rt::check_number(&p, *v, Some(0f64), None, false, false, errors);
+        }
+    }
+}
 /// Named discriminated union (TypeSpec's newer style).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notification {
@@ -344,16 +657,8 @@ impl<'de> Deserialize<'de> for Notification {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string);
         match tag.as_deref() {
-            Some("email") => {
-                serde_json::from_value(value)
-                    .map(Self::EmailNotification)
-                    .map_err(serde::de::Error::custom)
-            }
-            Some("sms") => {
-                serde_json::from_value(value)
-                    .map(Self::SmsNotification)
-                    .map_err(serde::de::Error::custom)
-            }
+            Some("email") => rt::from_value(value).map(Self::EmailNotification),
+            Some("sms") => rt::from_value(value).map(Self::SmsNotification),
             Some(other) => {
                 Err(
                     serde::de::Error::custom(
@@ -447,16 +752,8 @@ impl<'de> Deserialize<'de> for Pet {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string);
         match tag.as_deref() {
-            Some("cat") => {
-                serde_json::from_value(value)
-                    .map(Self::Cat)
-                    .map_err(serde::de::Error::custom)
-            }
-            Some("dog") => {
-                serde_json::from_value(value)
-                    .map(Self::Dog)
-                    .map_err(serde::de::Error::custom)
-            }
+            Some("cat") => rt::from_value(value).map(Self::Cat),
+            Some("dog") => rt::from_value(value).map(Self::Dog),
             Some(other) => {
                 Err(
                     serde::de::Error::custom(
@@ -541,6 +838,22 @@ pub struct PetMergePatchUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub microchip_id: Option<Option<String>>,
+    /// A typed map (`Record<T>`): its values are typed and validated.
+    #[serde(
+        default,
+        deserialize_with = "rt::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measurements: Option<
+        Option<std::collections::HashMap<String, MeasurementMergePatchUpdateOrCreate>>,
+    >,
+    /// Breeding generation, or -1 when unknown.
+    #[serde(
+        default,
+        deserialize_with = "rt::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generation: Option<Option<PetMergePatchUpdateGeneration>>,
     /// Discriminator property for PetMergePatchUpdate.
     pub kind: String,
 }
@@ -555,7 +868,7 @@ impl rt::Validate for PetMergePatchUpdate {
             let p = rt::Path::Field(path, "age");
             rt::check_number(
                 &p,
-                *v as f64,
+                f64::from(*v),
                 Some(0f64),
                 Some(40f64),
                 false,
@@ -567,7 +880,104 @@ impl rt::Validate for PetMergePatchUpdate {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
         }
+        if let Some(Some(v)) = &self.measurements {
+            let p = rt::Path::Field(path, "measurements");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(Some(v)) = &self.generation {
+            let p = rt::Path::Field(path, "generation");
+            rt::Validate::validate_at(v, &p, errors);
+        }
     }
+}
+/// Breeding generation, or -1 when unknown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PetMergePatchUpdateGeneration {
+    GenerationNumber(GenerationNumber),
+    PetMergePatchUpdateGenerationVariant2(PetMergePatchUpdateGenerationVariant2),
+}
+impl<'de> Deserialize<'de> for PetMergePatchUpdateGeneration {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let scope = rt::UnionScope::enter();
+        let value = serde_json::Value::deserialize(d)?;
+        let mut parsed: Option<Self> = None;
+        if let Ok(v) = serde_json::from_value::<GenerationNumber>(value.clone()) {
+            let candidate = Self::GenerationNumber(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        if let Ok(v) = serde_json::from_value::<
+            PetMergePatchUpdateGenerationVariant2,
+        >(value.clone()) {
+            let candidate = Self::PetMergePatchUpdateGenerationVariant2(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        parsed
+            .ok_or_else(|| serde::de::Error::custom(
+                "data did not match any variant of `PetMergePatchUpdateGeneration`",
+            ))
+    }
+}
+impl rt::Validate for PetMergePatchUpdateGeneration {
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
+        match self {
+            Self::GenerationNumber(v) => {
+                let p = *path;
+                rt::check_number(
+                    &p,
+                    f64::from(*v),
+                    Some(0f64),
+                    Some(255f64),
+                    false,
+                    false,
+                    errors,
+                );
+                rt::Validate::validate_at(v, &p, errors);
+            }
+            Self::PetMergePatchUpdateGenerationVariant2(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i64)]
+pub enum PetMergePatchUpdateGenerationVariant2 {
+    Minus1 = -1i64,
+}
+impl Serialize for PetMergePatchUpdateGenerationVariant2 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(*self as i64)
+    }
+}
+impl<'de> Deserialize<'de> for PetMergePatchUpdateGenerationVariant2 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match i64::deserialize(d)? {
+            -1i64 => Ok(Self::Minus1),
+            other => {
+                Err(
+                    serde::de::Error::custom(
+                        format_args!("invalid value {other}, {}", "expected one of -1"),
+                    ),
+                )
+            }
+        }
+    }
+}
+impl std::fmt::Display for PetMergePatchUpdateGenerationVariant2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", * self as i64)
+    }
+}
+impl rt::Validate for PetMergePatchUpdateGenerationVariant2 {
+    fn validate_at(&self, _: &rt::Path<'_>, _: &mut Vec<rt::ValidationError>) {}
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchFilter {
@@ -595,17 +1005,48 @@ impl rt::Validate for SearchFilter {
     }
 }
 /// Plain untagged union of a scalar and a model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum SearchTerm {
     String(String),
     SearchFilter(SearchFilter),
 }
+impl<'de> Deserialize<'de> for SearchTerm {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let scope = rt::UnionScope::enter();
+        let value = serde_json::Value::deserialize(d)?;
+        let mut parsed: Option<Self> = None;
+        if let Ok(v) = serde_json::from_value::<String>(value.clone()) {
+            let candidate = Self::String(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        if let Ok(v) = serde_json::from_value::<SearchFilter>(value.clone()) {
+            let candidate = Self::SearchFilter(v);
+            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+            parsed.get_or_insert(candidate);
+        }
+        parsed
+            .ok_or_else(|| serde::de::Error::custom(
+                "data did not match any variant of `SearchTerm`",
+            ))
+    }
+}
 impl rt::Validate for SearchTerm {
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
         match self {
-            Self::String(v) => rt::Validate::validate_at(v, path, errors),
-            Self::SearchFilter(v) => rt::Validate::validate_at(v, path, errors),
+            Self::String(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
+            Self::SearchFilter(v) => {
+                let p = *path;
+                rt::Validate::validate_at(v, &p, errors);
+            }
         }
     }
 }
@@ -675,16 +1116,8 @@ impl<'de> Deserialize<'de> for PetInput {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string);
         match tag.as_deref() {
-            Some("cat") => {
-                serde_json::from_value(value)
-                    .map(Self::Cat)
-                    .map_err(serde::de::Error::custom)
-            }
-            Some("dog") => {
-                serde_json::from_value(value)
-                    .map(Self::Dog)
-                    .map_err(serde::de::Error::custom)
-            }
+            Some("cat") => rt::from_value(value).map(Self::Cat),
+            Some("dog") => rt::from_value(value).map(Self::Dog),
             Some(other) => {
                 Err(
                     serde::de::Error::custom(
@@ -759,8 +1192,29 @@ pub struct CatInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub microchip_id: Option<String>,
+    /// A typed map (`Record<T>`): its values are typed and validated.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measurements: Option<std::collections::HashMap<String, Measurement>>,
+    /// Breeding generation, or -1 when unknown.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generation: Option<PetGeneration>,
     pub kind: CatKind,
     pub indoor: bool,
+    /// A boolean literal type.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub purrs: Option<CatPurrs>,
 }
 impl rt::Validate for CatInput {
     #[allow(unused_variables)]
@@ -774,7 +1228,7 @@ impl rt::Validate for CatInput {
             let p = rt::Path::Field(path, "age");
             rt::check_number(
                 &p,
-                *v as f64,
+                f64::from(*v),
                 Some(0f64),
                 Some(40f64),
                 false,
@@ -784,6 +1238,18 @@ impl rt::Validate for CatInput {
         }
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.measurements {
+            let p = rt::Path::Field(path, "measurements");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.generation {
+            let p = rt::Path::Field(path, "generation");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.purrs {
+            let p = rt::Path::Field(path, "purrs");
             rt::Validate::validate_at(v, &p, errors);
         }
     }
@@ -854,6 +1320,20 @@ pub struct DogInput {
         skip_serializing_if = "Option::is_none"
     )]
     pub microchip_id: Option<String>,
+    /// A typed map (`Record<T>`): its values are typed and validated.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub measurements: Option<std::collections::HashMap<String, Measurement>>,
+    /// Breeding generation, or -1 when unknown.
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub generation: Option<PetGeneration>,
     pub kind: DogKind,
     #[serde(rename = "goodBoy")]
     pub good_boy: bool,
@@ -878,7 +1358,7 @@ impl rt::Validate for DogInput {
             let p = rt::Path::Field(path, "age");
             rt::check_number(
                 &p,
-                *v as f64,
+                f64::from(*v),
                 Some(0f64),
                 Some(40f64),
                 false,
@@ -888,6 +1368,14 @@ impl rt::Validate for DogInput {
         }
         if let Some(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.measurements {
+            let p = rt::Path::Field(path, "measurements");
+            rt::Validate::validate_at(v, &p, errors);
+        }
+        if let Some(v) = &self.generation {
+            let p = rt::Path::Field(path, "generation");
             rt::Validate::validate_at(v, &p, errors);
         }
         if let Some(v) = &self.best_friend {

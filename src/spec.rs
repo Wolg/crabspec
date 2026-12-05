@@ -8,7 +8,7 @@ use serde_json::Value;
 
 pub fn load(text: &str) -> Result<Value> {
     let trimmed = text.trim_start();
-    let value: Value = if trimmed.starts_with('{') {
+    let mut value: Value = if trimmed.starts_with('{') {
         serde_json::from_str(text).context("parsing JSON")?
     } else {
         serde_saphyr::from_str(text).context("parsing YAML")?
@@ -20,7 +20,75 @@ pub fn load(text: &str) -> Result<Value> {
     if !(version.starts_with("3.0") || version.starts_with("3.1")) {
         bail!("unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1");
     }
+    normalize(&mut value);
     Ok(value)
+}
+
+/// Rewrites equivalent spellings into the one the rest of crabspec reads.
+///
+/// `unevaluatedProperties` (JSON Schema 2020-12, used by OpenAPI 3.1 and by TypeSpec for
+/// `Record<T>` and `...Record<T>`) means the same as `additionalProperties` for the object
+/// schemas crabspec generates, so it is renamed when `additionalProperties` is absent.
+///
+/// Only Schema Objects are rewritten: a property or component that happens to be *named*
+/// `unevaluatedProperties`, and example or default values, are left alone.
+fn normalize(doc: &mut Value) {
+    if let Some(Value::Object(schemas)) = doc.pointer_mut("/components/schemas") {
+        schemas.values_mut().for_each(normalize_schema);
+    }
+    find_schemas(doc);
+}
+
+/// Walks the non-schema parts of the document (paths, parameters, media types, headers) and
+/// normalizes every `schema` found there.
+fn find_schemas(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match key.as_str() {
+                    "schema" => normalize_schema(child),
+                    // Values, not structure: never rewrite them. Component schemas are
+                    // handled by `normalize`.
+                    "example" | "examples" | "default" | "schemas" => {}
+                    _ => find_schemas(child),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(find_schemas),
+        _ => {}
+    }
+}
+
+fn normalize_schema(schema: &mut Value) {
+    let Value::Object(map) = schema else { return };
+    if !map.contains_key("additionalProperties")
+        && let Some(extra) = map.remove("unevaluatedProperties") {
+            map.insert("additionalProperties".into(), extra);
+        }
+    for (key, child) in map.iter_mut() {
+        match key.as_str() {
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas" => {
+                if let Value::Object(named) = child {
+                    named.values_mut().for_each(normalize_schema);
+                }
+            }
+            "items"
+            | "additionalProperties"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "contains"
+            | "propertyNames"
+            | "unevaluatedItems" => normalize_schema(child),
+            "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                if let Value::Array(members) = child {
+                    members.iter_mut().for_each(normalize_schema);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Escapes one JSON pointer segment.
@@ -144,6 +212,50 @@ pub fn bool_field(schema: &Value, key: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn normalize_only_touches_schema_objects() {
+        let mut doc = json!({
+            "openapi": "3.1.0",
+            "components": {"schemas": {
+                "unevaluatedProperties": {"type": "string"},
+                "Bag": {
+                    "type": "object",
+                    "required": ["unevaluatedProperties"],
+                    "properties": {
+                        "unevaluatedProperties": {"type": "string"},
+                        "map": {"type": "object", "unevaluatedProperties": {"type": "integer"}}
+                    },
+                    "example": {"unevaluatedProperties": 1}
+                }
+            }},
+            "paths": {"/x": {"get": {"parameters": [{"name": "q", "in": "query",
+                "schema": {"type": "object", "unevaluatedProperties": {"type": "string"}}}]}}}
+        });
+        normalize(&mut doc);
+        let bag = &doc["components"]["schemas"]["Bag"];
+        assert!(
+            doc["components"]["schemas"]
+                .get("unevaluatedProperties")
+                .is_some(),
+            "component names stay"
+        );
+        assert!(
+            bag["properties"].get("unevaluatedProperties").is_some(),
+            "property names stay"
+        );
+        assert_eq!(
+            bag["example"],
+            json!({"unevaluatedProperties": 1}),
+            "examples stay"
+        );
+        assert_eq!(
+            bag["properties"]["map"]["additionalProperties"],
+            json!({"type": "integer"})
+        );
+        let q = &doc["paths"]["/x"]["get"]["parameters"][0]["schema"];
+        assert_eq!(q["additionalProperties"], json!({"type": "string"}));
+    }
 
     #[test]
     fn strip_null_variants() {

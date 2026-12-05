@@ -6,5 +6,5 @@ pub mod rt;
 #[allow(dead_code, clippy::large_enum_variant, clippy::too_many_arguments)]
 pub mod models;
 
-#[allow(dead_code)]
+#[allow(dead_code, clippy::large_enum_variant)]
 pub mod server;

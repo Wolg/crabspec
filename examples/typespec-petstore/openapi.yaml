@@ -4,6 +4,7 @@ info:
   version: '2026-06-01'
 tags:
   - name: Pets
+  - name: Trees
   - name: Notifications
 paths:
   /notifications:
@@ -470,6 +471,51 @@ paths:
             encoding:
               photo:
                 contentType: '*/*'
+  /trees:
+    post:
+      operationId: Trees_plant
+      parameters: []
+      responses:
+        '204':
+          description: There is no content to send for this request, but the headers may be useful.
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      tags:
+        - Trees
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tree'
 components:
   schemas:
     ApiError:
@@ -498,6 +544,11 @@ components:
             - cat
         indoor:
           type: boolean
+        purrs:
+          type: boolean
+          enum:
+            - true
+          description: A boolean literal type.
       allOf:
         - $ref: '#/components/schemas/Pet'
     Dog:
@@ -527,6 +578,56 @@ components:
         address:
           type: string
         subject:
+          type: string
+    LeafA:
+      type: object
+      required:
+        - 'n'
+      properties:
+        'n':
+          type: integer
+          format: int32
+          minimum: 0
+        child:
+          $ref: '#/components/schemas/Tree'
+        a:
+          type: boolean
+      description: |-
+        Two structurally similar variants nesting each other: the shape that makes naive
+        "try every variant" union decoding exponential.
+    LeafB:
+      type: object
+      required:
+        - 'n'
+      properties:
+        'n':
+          type: integer
+          format: int32
+          minimum: 0
+        child:
+          $ref: '#/components/schemas/Tree'
+        b:
+          type: boolean
+    Measurement:
+      type: object
+      required:
+        - value
+        - unit
+      properties:
+        value:
+          type: number
+          format: double
+          minimum: 0
+        unit:
+          type: string
+    MeasurementMergePatchUpdateOrCreate:
+      type: object
+      properties:
+        value:
+          type: number
+          format: double
+          minimum: 0
+        unit:
           type: string
     Notification:
       type: object
@@ -620,6 +721,18 @@ components:
           $ref: '#/components/schemas/Size'
         microchipId:
           type: string
+        measurements:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Measurement'
+          description: 'A typed map (`Record<T>`): its values are typed and validated.'
+        generation:
+          anyOf:
+            - $ref: '#/components/schemas/generationNumber'
+            - type: number
+              enum:
+                - -1
+          description: Breeding generation, or -1 when unknown.
         kind:
           type: string
           description: Discriminator property for Pet.
@@ -670,6 +783,22 @@ components:
           anyOf:
             - type: string
             - type: 'null'
+        measurements:
+          anyOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/MeasurementMergePatchUpdateOrCreate'
+            - type: 'null'
+          description: 'A typed map (`Record<T>`): its values are typed and validated.'
+        generation:
+          anyOf:
+            - anyOf:
+                - $ref: '#/components/schemas/generationNumber'
+                - type: number
+                  enum:
+                    - -1
+            - type: 'null'
+          description: Breeding generation, or -1 when unknown.
         kind:
           type: string
           description: Discriminator property for PetMergePatchUpdate.
@@ -719,11 +848,19 @@ components:
       properties:
         phone:
           type: string
+    Tree:
+      anyOf:
+        - $ref: '#/components/schemas/LeafA'
+        - $ref: '#/components/schemas/LeafB'
     Versions:
       type: string
       enum:
         - '2026-01-01'
         - '2026-06-01'
+    generationNumber:
+      type: integer
+      format: uint8
+      description: 'A uint8 scalar used inside a union: its range must still be enforced there.'
     uuid:
       type: string
       format: uuid

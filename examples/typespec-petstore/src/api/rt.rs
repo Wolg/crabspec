@@ -182,6 +182,44 @@ pub fn serialize_tagged<S: Serializer, T: Serialize>(s: S, tag: &str, value: &st
     json.serialize(s)
 }
 
+/// Untagged unions decode each variant from a buffered value, so a union nested inside a
+/// union is decoded again for every outer attempt. Trying *every* variant (to find one that
+/// also validates) is therefore limited to the outermost levels; deeper ones take the first
+/// variant that parses, as serde does. This bounds the extra work for crafted, deeply nested
+/// bodies to a small constant factor instead of 2^depth.
+const MAX_EXPLORE_DEPTH: u32 = 3;
+
+thread_local! {
+    static UNION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks entry into an untagged union's decoding; the depth is restored on drop.
+pub struct UnionScope {
+    explore: bool,
+}
+
+impl UnionScope {
+    pub fn enter() -> Self {
+        let depth = UNION_DEPTH.with(|d| {
+            let depth = d.get();
+            d.set(depth + 1);
+            depth
+        });
+        UnionScope { explore: depth < MAX_EXPLORE_DEPTH }
+    }
+
+    /// Whether to keep looking for a variant that validates after one has parsed.
+    pub fn explore(&self) -> bool {
+        self.explore
+    }
+}
+
+impl Drop for UnionScope {
+    fn drop(&mut self) {
+        UNION_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 // ------------------------------------------------------------------------------ http
 
 /// The error body crabspec sends when a request does not match the spec.
@@ -203,6 +241,50 @@ impl Problem {
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         json(self.status, &self)
+    }
+}
+
+/// What an operation you have not implemented yet returns: `501 Not Implemented`.
+#[derive(Debug, Clone, Copy)]
+pub struct NotImplemented(pub &'static str);
+
+/// A ready-made `type Error` for the generated traits.
+///
+/// Any `std::error::Error` converts into it with `?` (answering 500, with the details kept out
+/// of the response), and unimplemented operations answer 501.
+#[derive(Debug)]
+pub struct Error {
+    status: StatusCode,
+    title: String,
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+}
+
+impl Error {
+    pub fn new(status: StatusCode, title: impl Into<String>) -> Self {
+        Error { status, title: title.into(), source: None }
+    }
+
+    /// The underlying error, if this came from `?`. Log it in a layer; it is never sent.
+    pub fn source(&self) -> Option<&(dyn std::error::Error + Send + Sync)> {
+        self.source.as_deref()
+    }
+}
+
+impl From<NotImplemented> for Error {
+    fn from(e: NotImplemented) -> Self {
+        Error::new(StatusCode::NOT_IMPLEMENTED, format!("{} is not implemented", e.0))
+    }
+}
+
+impl<E: std::error::Error + Send + Sync + 'static> From<E> for Error {
+    fn from(e: E) -> Self {
+        Error { status: StatusCode::INTERNAL_SERVER_ERROR, title: "internal server error".into(), source: Some(Box::new(e)) }
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        Problem::new(self.status, self.title).into_response()
     }
 }
 
@@ -275,14 +357,116 @@ pub fn missing(location: &str, name: &str) -> Problem {
 
 /// Parses a parameter whose type is a string on the wire (strings, string enums).
 pub fn parse_string<T: DeserializeOwned>(location: &str, name: &str, raw: &str) -> Result<T, Problem> {
-    serde_json::from_value(serde_json::Value::String(raw.to_string()))
-        .map_err(|e| Problem::new(StatusCode::BAD_REQUEST, format!("invalid {location} parameter `{name}`: {e}")))
+    serde_json::from_value(serde_json::Value::String(raw.to_string())).map_err(|e| {
+        Problem::new(StatusCode::BAD_REQUEST, format!("invalid {location} parameter `{name}`: {}", readable(&e)))
+    })
 }
 
 /// Parses a parameter whose type is a JSON scalar (numbers, booleans, integer enums).
 pub fn parse_scalar<T: DeserializeOwned>(location: &str, name: &str, raw: &str) -> Result<T, Problem> {
-    serde_json::from_str(raw)
-        .map_err(|e| Problem::new(StatusCode::BAD_REQUEST, format!("invalid {location} parameter `{name}`: {e}")))
+    serde_json::from_str(raw).map_err(|e| {
+        let expected = match std::any::type_name::<T>() {
+            "i32" | "i64" => "an integer".to_string(),
+            "f32" | "f64" => "a number".to_string(),
+            "bool" => "`true` or `false`".to_string(),
+            _ => readable(&e),
+        };
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            format!("invalid {location} parameter `{name}`: expected {expected}, got `{raw}`"),
+        )
+    })
+}
+
+/// serde_json messages end in " at line 1 column 7", which means nothing to an API client.
+fn without_position(e: &serde_json::Error) -> String {
+    let message = e.to_string();
+    match message.rfind(" at line ") {
+        Some(i) => message[..i].to_string(),
+        None => message,
+    }
+}
+
+/// Marks an error message that carries the path where it happened inside a union, so the
+/// outer path can be joined to it. Never shown to clients as is.
+///
+/// Encoded as `\u{1}{byte length of path}:{path}{message}`: length-prefixed, so paths may
+/// contain any character (map keys such as `"a: b"` included).
+const NESTED: char = '\u{1}';
+
+fn nest(path: &str, message: &str) -> String {
+    format!("{NESTED}{}:{path}{message}", path.len())
+}
+
+/// Splits a [`nest`]ed message into its path and message.
+fn split_nested(message: &str) -> (Option<&str>, &str) {
+    let parsed = message.strip_prefix(NESTED).and_then(|rest| {
+        let (len, rest) = rest.split_once(':')?;
+        let len: usize = len.parse().ok()?;
+        (rest.is_char_boundary(len) && len <= rest.len()).then(|| rest.split_at(len))
+    });
+    match parsed {
+        Some((path, message)) => (Some(path), message),
+        None => (None, message),
+    }
+}
+
+/// A serde_json error as a client-facing message: no parser positions, and a nested union
+/// path (if any) spelled out as `path: message`.
+fn readable(e: &serde_json::Error) -> String {
+    let message = without_position(e);
+    match split_nested(&message) {
+        (Some(path), inner) => format!("{path}: {inner}"),
+        (None, inner) => inner.to_string(),
+    }
+}
+
+/// `outer` and `inner` are serde_path_to_error paths (`.` is the root).
+fn join_paths(outer: &str, inner: Option<&str>) -> String {
+    match (outer, inner) {
+        (".", None) => ".".into(),
+        (".", Some(inner)) => inner.into(),
+        (outer, None) => outer.into(),
+        (outer, Some(inner)) if inner.starts_with('[') => format!("{outer}{inner}"),
+        (outer, Some(inner)) => format!("{outer}.{inner}"),
+    }
+}
+
+/// Deserializes a buffered union variant, keeping the path of any error inside it.
+pub fn from_value<T: DeserializeOwned, E: serde::de::Error>(value: serde_json::Value) -> Result<T, E> {
+    serde_path_to_error::deserialize(value).map_err(|e| {
+        let message = e.inner().to_string();
+        let (inner, message) = split_nested(&message);
+        let path = join_paths(&e.path().to_string(), inner);
+        if path == "." {
+            E::custom(message)
+        } else {
+            E::custom(nest(&path, message))
+        }
+    })
+}
+
+/// Builds the error for a body that failed to deserialize. Only on this failure path is the
+/// body parsed a second time, with path tracking, to say where the problem is.
+fn body_error<T: DeserializeOwned>(bytes: &Bytes, e: serde_json::Error) -> Problem {
+    if e.classify() != serde_json::error::Category::Data {
+        return Problem::new(StatusCode::BAD_REQUEST, format!("request body is not valid JSON: {}", without_position(&e)));
+    }
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    let (path, message) = match serde_path_to_error::deserialize::<_, T>(&mut deserializer) {
+        Err(located) => {
+            let message = without_position(located.inner());
+            let (inner, message) = split_nested(&message);
+            (join_paths(&located.path().to_string(), inner), message.to_string())
+        }
+        Ok(_) => (".".to_string(), without_position(&e)),
+    };
+    let mut problem = Problem::new(StatusCode::UNPROCESSABLE_ENTITY, "request body does not match the schema");
+    problem.errors.push(ValidationError {
+        path: if path == "." { "body".to_string() } else { format!("body.{path}") },
+        message,
+    });
+    problem
 }
 
 pub fn check_params(errors: Vec<ValidationError>) -> Result<(), Problem> {
@@ -313,13 +497,7 @@ pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &By
             ));
         }
     }
-    let value: T = serde_json::from_slice(bytes).map_err(|e| {
-        let status = match e.classify() {
-            serde_json::error::Category::Data => StatusCode::UNPROCESSABLE_ENTITY,
-            _ => StatusCode::BAD_REQUEST,
-        };
-        Problem::new(status, format!("invalid request body: {e}"))
-    })?;
+    let value: T = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
     let mut errors = Vec::new();
     value.validate_at(&Path::Root("body"), &mut errors);
     if !errors.is_empty() {

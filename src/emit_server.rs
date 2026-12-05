@@ -238,10 +238,12 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
             quote!(if let Some(v) = &#var { rt::set_header(&mut response, #wire, #value); })
         }
     });
-    let mutability = (!r.headers.is_empty()).then(|| quote!(mut));
+    if r.headers.is_empty() {
+        return quote!(Self::#name { #status_bind #body_bind } => #build,);
+    }
     quote! {
         Self::#name { #status_bind #body_bind #(#header_binds,)* } => {
-            let #mutability response = #build;
+            let mut response = #build;
             #(#sets)*
             response
         }
@@ -259,20 +261,27 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
             doc = format!("{doc}\n\n{d}");
         }
         let doc = doc_attr(&Some(doc));
+        let label = format!("{group}::{}", op.method_name);
         quote! {
             #doc
-            fn #method(&self, request: #request) -> impl Future<Output = Result<#response, Self::Error>> + Send;
+            ///
+            /// Not overriding it answers `501 Not Implemented`.
+            fn #method(&self, request: #request) -> impl Future<Output = Result<#response, Self::Error>> + Send {
+                let _ = request;
+                async { Err(rt::NotImplemented(#label).into()) }
+            }
         }
     });
     let doc = format!(
-        " Operations tagged `{}`. Implement this trait with plain `async fn`s.",
+        " Operations of `{}`. Override the methods you serve with plain `async fn`s; the\n rest answer `501 Not Implemented`.",
         group.trim_end_matches("Api")
     );
     quote! {
         #[doc = #doc]
         pub trait #name: Send + Sync + 'static {
             /// Returned for failures the spec does not describe (e.g. a database outage).
-            type Error: IntoResponse + Send;
+            /// [`rt::Error`] works out of the box and accepts any error via `?`.
+            type Error: IntoResponse + Send + From<rt::NotImplemented>;
 
             #(#methods)*
         }

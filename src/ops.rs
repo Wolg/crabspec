@@ -16,7 +16,7 @@ const METHODS: &[&str] = &[
 pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
     let mut operations = Vec::new();
     let mut prefixes = HashSet::new();
-    let mut method_names: HashSet<(String, String)> = HashSet::new();
+    let mut method_names: std::collections::HashMap<String, HashSet<String>> = Default::default();
     let Some(paths) = doc.get("paths").and_then(Value::as_object) else {
         return operations;
     };
@@ -40,13 +40,20 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
                 .get("tags")
                 .and_then(|t| t.get(0))
                 .and_then(Value::as_str);
+            let (interface, short) = split_interface(&op_id);
             let group = format!(
                 "{}Api",
-                tag.map(type_name).unwrap_or_else(|| "Default".into())
+                tag.or(interface)
+                    .map(type_name)
+                    .unwrap_or_else(|| "Default".into())
             );
 
-            let mut method_name = op_id.clone();
-            if let Some(tag) = tag {
+            // TypeSpec names operations `Interface_operation`; the interface is already the
+            // trait (or the tag), so the method is just `operation`.
+            let mut method_name = short.to_string();
+            if interface.is_none()
+                && let Some(tag) = tag
+            {
                 for sep in ["_", "."] {
                     let prefix = format!("{tag}{sep}");
                     if method_name.len() > prefix.len()
@@ -58,11 +65,15 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
                     }
                 }
             }
-            let mut method_name = snake(&method_name);
-            if !method_names.insert((group.clone(), method_name.clone())) {
-                method_name = snake(&op_id);
-                method_names.insert((group.clone(), method_name.clone()));
-            }
+            // Short name first, then the full operation id, then a numbered suffix: a trait
+            // can never end up with two methods of the same name.
+            let taken = method_names.entry(group.clone()).or_default();
+            let short_name = snake(&method_name);
+            let method_name = if taken.insert(short_name.clone()) {
+                short_name
+            } else {
+                unique(&snake(&op_id), taken)
+            };
             let type_prefix = unique(&pascal(&op_id), &mut prefixes);
 
             let params = lower_params(l, doc, &shared_params, op, &op_ptr, &item_ptr, &type_prefix);
@@ -89,6 +100,21 @@ pub fn lower_operations(l: &mut Lowerer, doc: &Value) -> Vec<Operation> {
         }
     }
     operations
+}
+
+/// Splits a TypeSpec-style operation id, `Interface_operation` (a PascalCase interface, then
+/// a camelCase operation), into its two parts. Other ids are returned whole.
+fn split_interface(op_id: &str) -> (Option<&str>, &str) {
+    if let Some((interface, operation)) = op_id.split_once('_') {
+        let pascal = interface.starts_with(|c: char| c.is_ascii_uppercase())
+            && interface.chars().all(|c| c.is_ascii_alphanumeric());
+        let camel = operation.starts_with(|c: char| c.is_ascii_lowercase())
+            && operation.chars().all(|c| c.is_ascii_alphanumeric());
+        if pascal && camel {
+            return (Some(interface), operation);
+        }
+    }
+    (None, op_id)
 }
 
 /// Follows a `$ref` to a reusable component (parameter, request body, response, header).

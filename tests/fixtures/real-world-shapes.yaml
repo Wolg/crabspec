@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: Real-world shapes
+  version: 1.0.0
+  description: >-
+    Reduced from real TypeSpec projects (a network controller API and a nutrition tracker).
+    Covers 3.1 typed maps, sized integer formats inside unions, boolean literals, and
+    TypeSpec `Interface_operation` ids under human-readable tags.
+paths:
+  /foods:
+    post:
+      operationId: FoodsApi_create
+      tags: [Food catalog]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/FoodInput'}}}
+      responses: {"204": {description: ok}}
+  /networks/{id}/leave:
+    delete:
+      operationId: NetworkMembership_leaveNetwork
+      tags: [Joined Networks]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: ok
+          content: {application/json: {schema: {$ref: '#/components/schemas/LeaveResult'}}}
+  /members:
+    post:
+      operationId: Members_add
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Member'}}}
+      responses: {"204": {description: ok}}
+components:
+  schemas:
+    FoodInput:
+      type: object
+      required: [nutrients]
+      properties:
+        nutrients:
+          type: object
+          unevaluatedProperties: {$ref: '#/components/schemas/Nutrient'}
+    Tagged:
+      type: object
+      properties: {name: {type: string}}
+      unevaluatedProperties: {type: integer}
+    Nutrient:
+      type: object
+      required: [amount]
+      properties: {amount: {type: number, minimum: 0}}
+    LeaveResult:
+      type: object
+      required: [result]
+      properties:
+        result: {type: boolean, enum: [true]}
+    VersionDigit: {type: integer, format: uint8, minimum: 0}
+    Member:
+      type: object
+      required: [vMajor]
+      properties:
+        vMajor:
+          anyOf:
+            - $ref: '#/components/schemas/VersionDigit'
+            - {type: number, enum: [-1]}
+        port: {type: integer, format: uint16}

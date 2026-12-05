@@ -10,7 +10,6 @@
 pub mod api;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -18,6 +17,7 @@ use api::models::{
     ApiError, Cat, CatInput, Dog, DogInput, Notification, Owner, OwnerInput, Pet, PetInput,
     PetMergePatchUpdate, PetsListOkBody, SearchTerm,
 };
+use api::rt::Error;
 use api::server::*;
 
 /// Runs `$body` with `$p` bound to the `Cat` or `Dog` inside a `Pet`: both share the base fields.
@@ -69,8 +69,11 @@ impl State {
             status: input.status,
             size: input.size,
             microchip_id: input.microchip_id,
+            measurements: input.measurements,
+            generation: input.generation,
             kind: input.kind,
             indoor: input.indoor,
+            purrs: input.purrs,
         }
     }
 
@@ -89,6 +92,8 @@ impl State {
             status: input.status,
             size: input.size,
             microchip_id: input.microchip_id,
+            measurements: input.measurements,
+            generation: input.generation,
             kind: input.kind,
             good_boy: input.good_boy,
             best_friend,
@@ -112,9 +117,9 @@ fn merge<T>(target: &mut Option<T>, patch: Option<Option<T>>) {
 }
 
 impl PetsApi for PetStore {
-    type Error = Infallible;
+    type Error = Error;
 
-    async fn list(&self, request: PetsListRequest) -> Result<PetsListResponse, Infallible> {
+    async fn list(&self, request: PetsListRequest) -> Result<PetsListResponse, Error> {
         let state = self.state.lock().unwrap();
         let matching: Vec<Pet> = state
             .pets
@@ -140,7 +145,7 @@ impl PetsApi for PetStore {
         })
     }
 
-    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, Infallible> {
+    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
         let state = self.state.lock().unwrap();
         let Some(pet) = state.pets.get(&request.pet_id) else {
             return Ok(PetsReadResponse::NotFound(not_found(request.pet_id)));
@@ -152,7 +157,7 @@ impl PetsApi for PetStore {
         Ok(PetsReadResponse::Ok { body: pet.clone(), etag })
     }
 
-    async fn create(&self, request: PetsCreateRequest) -> Result<PetsCreateResponse, Infallible> {
+    async fn create(&self, request: PetsCreateRequest) -> Result<PetsCreateResponse, Error> {
         let mut state = self.state.lock().unwrap();
         let id = state.next_id();
         let pet: Pet = match request.body {
@@ -163,12 +168,12 @@ impl PetsApi for PetStore {
         Ok(PetsCreateResponse::Created { body: pet, location: format!("/pets/{id}") })
     }
 
-    async fn update(&self, request: PetsUpdateRequest) -> Result<PetsUpdateResponse, Infallible> {
+    async fn update(&self, request: PetsUpdateRequest) -> Result<PetsUpdateResponse, Error> {
         let mut state = self.state.lock().unwrap();
         let Some(pet) = state.pets.get_mut(&request.pet_id) else {
             return Ok(PetsUpdateResponse::NotFound(not_found(request.pet_id)));
         };
-        let PetMergePatchUpdate { name, nickname, age, tags, owner: _, status, size, microchip_id, kind } = request.body;
+        let PetMergePatchUpdate { name, nickname, age, tags, owner: _, status, size, microchip_id, kind, measurements: _, generation: _ } = request.body;
         let current_kind = each!(pet, p => p.kind.to_string());
         if kind != current_kind {
             return Ok(PetsUpdateResponse::Conflict(ApiError {
@@ -189,7 +194,7 @@ impl PetsApi for PetStore {
         Ok(PetsUpdateResponse::Ok(pet.clone()))
     }
 
-    async fn delete(&self, request: PetsDeleteRequest) -> Result<PetsDeleteResponse, Infallible> {
+    async fn delete(&self, request: PetsDeleteRequest) -> Result<PetsDeleteResponse, Error> {
         let removed = self.state.lock().unwrap().pets.remove(&request.pet_id);
         Ok(match removed {
             Some(_) => PetsDeleteResponse::NoContent,
@@ -197,16 +202,9 @@ impl PetsApi for PetStore {
         })
     }
 
-    async fn upload_photo(&self, request: PetsUploadPhotoRequest) -> Result<PetsUploadPhotoResponse, Infallible> {
-        let exists = self.state.lock().unwrap().pets.contains_key(&request.pet_id);
-        Ok(if exists {
-            PetsUploadPhotoResponse::NoContent
-        } else {
-            PetsUploadPhotoResponse::NotFound(not_found(request.pet_id))
-        })
-    }
+    // `upload_photo` is not overridden: the generated default answers 501 Not Implemented.
 
-    async fn search(&self, request: PetsSearchRequest) -> Result<PetsSearchResponse, Infallible> {
+    async fn search(&self, request: PetsSearchRequest) -> Result<PetsSearchResponse, Error> {
         let (text, statuses) = match request.body {
             SearchTerm::String(text) => (text, None),
             SearchTerm::SearchFilter(filter) => (filter.text, filter.statuses),
@@ -224,15 +222,21 @@ impl PetsApi for PetStore {
 }
 
 impl NotificationsApi for PetStore {
-    type Error = Infallible;
+    type Error = Error;
 
-    async fn send(&self, request: NotificationsSendRequest) -> Result<NotificationsSendResponse, Infallible> {
+    async fn send(&self, request: NotificationsSendRequest) -> Result<NotificationsSendResponse, Error> {
         match request.body {
             Notification::EmailNotification(email) => println!("email to {}: {}", email.address, email.subject),
             Notification::SmsNotification(sms) => println!("sms to {}", sms.phone),
         }
         Ok(NotificationsSendResponse::Accepted)
     }
+}
+
+/// Nothing implemented yet: every `TreesApi` operation answers 501, but requests are still
+/// parsed and validated against the spec first.
+impl TreesApi for PetStore {
+    type Error = Error;
 }
 
 pub fn app() -> axum::Router {
