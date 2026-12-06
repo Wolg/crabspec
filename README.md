@@ -54,6 +54,8 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 
 ## Quick start
 
+The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
+
 ```sh
 cargo install --path .          # crates.io release coming soon
 crabspec generate openapi.yaml -o my-api            # a whole crate
@@ -81,6 +83,8 @@ With TypeSpec:
 npx tsp compile .               # main.tsp -> tsp-output/.../openapi.yaml
 crabspec generate tsp-output/@typespec/openapi3/openapi.yaml -o src/api --module
 ```
+
+In a [Laravel for Rust](https://github.com/laravel/rust) app, mount the generated router with one route: see [Inside Laravel for Rust](#inside-laravel-for-rust).
 
 Then implement the generated traits (or fill in the scaffolded stubs):
 
@@ -136,14 +140,14 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 
 - **Types that mean what the spec says:**
   - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
-  - JSON merge-patch gets `Option<Option<T>>`: absent, `null` and a value are three states.
+  - Optional nullable fields get `Option<Option<T>>`: absent, `null` and a value are three states, as JSON merge-patch needs.
   - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
   - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant.
   - String, integer and boolean enums and literals go on the wire correctly. Sized formats like `uint8` and `int16` enforce their ranges.
   - Typed maps (`additionalProperties`, or `unevaluatedProperties` in TypeSpec's 3.1 output) become `HashMap<String, T>` with their values validated.
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
-  - Path, query (repeated or comma-separated arrays), header and cookie parameters are parsed into typed fields, with defaults applied.
+  - Path, query (arrays as repeated keys or comma-separated, per `explode`), header and cookie parameters are parsed into typed fields, with defaults applied.
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
@@ -189,6 +193,7 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
 - **Validation not enforced yet:**
   - Constraints directly on a request body's root schema.
+  - `multipleOf`, `uniqueItems` and `additionalProperties: false`.
   - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected.
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.
