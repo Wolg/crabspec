@@ -1,5 +1,7 @@
 # 🦀 crabspec
 
+[![CI](https://github.com/Wolg/crabspec/actions/workflows/ci.yml/badge.svg)](https://github.com/Wolg/crabspec/actions/workflows/ci.yml)
+
 **Spec in. Fast, correct Rust out.**
 
 crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. You implement one plain `async fn` per operation. crabspec generates the routing, parsing, validation and typed responses.

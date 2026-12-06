@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 1280px; height: 640px; }
+  body {
+    background: radial-gradient(circle at 85% 15%, #3b1d12 0%, #160d0a 45%, #0b0807 100%);
+    color: #f6efe9; font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    display: flex; flex-direction: column; justify-content: center; padding: 0 96px; box-sizing: border-box;
+  }
+  .brand { display: flex; align-items: center; gap: 28px; }
+  .crab { font-size: 120px; line-height: 1; }
+  h1 { font-size: 112px; margin: 0; letter-spacing: -3px; font-weight: 800; }
+  h1 span { color: #ff6b3d; }
+  .tagline { font-size: 44px; margin: 28px 0 44px; color: #e9ddd3; font-weight: 600; }
+  .stats { display: flex; gap: 22px; }
+  .stat { flex: 1; }
+  .stat { border: 2px solid #ff6b3d55; background: #ff6b3d14; border-radius: 18px; padding: 18px 26px; }
+  .stat b { display: block; font-size: 34px; color: #ff8a62; white-space: nowrap; margin-bottom: 6px; }
+  .stat small { font-size: 21px; color: #cdbfb3; white-space: nowrap; }
+  .flow { position: absolute; right: 96px; top: 64px; font: 26px ui-monospace, "SF Mono", Menlo, monospace; color: #b8a89b; }
+</style></head><body>
+  <div class="flow">openapi.yaml · main.tsp → axum</div>
+  <div class="brand"><div class="crab">🦀</div><h1>crab<span>spec</span></h1></div>
+  <div class="tagline">Spec in. Fast, correct Rust out.</div>
+  <div class="stats">
+    <div class="stat"><b>2.6× less CPU</b><small>than OpenAPI Generator</small></div>
+    <div class="stat"><b>Typed, validated</b><small>unions, patterns, formats</small></div>
+    <div class="stat"><b>Secure by default</b><small>auth from the spec</small></div>
+  </div>
+</body></html>
