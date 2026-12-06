@@ -6,9 +6,9 @@
 
 crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. You implement one plain `async fn` per operation. crabspec generates the routing, parsing, validation and typed responses.
 
-> **Save CPUs. Sam needs them for GPUs.**
+> **Sam wants $7 trillion for compute. Start by not wasting yours.**
 >
-> On the same spec, OpenAPI Generator's `rust-axum` server burns **2.6× the CPU** per request.
+> On the same spec, OpenAPI Generator's `rust-axum` server burns **2.6× the CPU** per request: crabspec uses 62% less.
 > crabspec's generated server runs level with hand-written Axum.
 
 ## Benchmark
