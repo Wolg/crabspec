@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Only crabspec's own sources: generated code is formatted by prettyplease and checked
+      # by `examples_are_up_to_date` instead.
+      - name: Format
+        run: cargo fmt -p crabspec --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Includes the fixture tests, which generate a crate per spec and run clippy on it with
+      # -D warnings, and the check that the examples' generated code is up to date.
+      - name: Tests
+        run: cargo test --workspace
