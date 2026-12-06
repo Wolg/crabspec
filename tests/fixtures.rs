@@ -28,16 +28,37 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path) {
         &crabspec::Options {
             crate_name,
             module_only: false,
+            command: None,
         },
     )
     .unwrap();
 
     let out = work_dir().join(fixture);
+    // Start from a clean `src/`: files from an earlier layout would otherwise linger. (The
+    // shared target directory, which keeps builds cached, lives elsewhere.)
+    let _ = std::fs::remove_dir_all(out.join("src"));
     for (relative, contents) in &output.files {
         let path = out.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
     }
+    // The scaffold must compile against the generated code too, for every spec shape.
+    let handlers = crabspec::scaffold(
+        &spec,
+        &crabspec::ScaffoldOptions {
+            api_path: "crate".into(),
+        },
+        "crabspec scaffold spec.yaml -o src/handlers --api crate",
+    )
+    .unwrap();
+    for file in &handlers {
+        let path = out.join("src/handlers").join(&file.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &file.contents).unwrap();
+    }
+    let lib = out.join("src/lib.rs");
+    let with_handlers = std::fs::read_to_string(&lib).unwrap() + "\npub mod handlers;\n";
+    std::fs::write(&lib, with_handlers).unwrap();
     let result = Command::new(env!("CARGO"))
         .args(["clippy", "--quiet", "--", "-D", "warnings"])
         .current_dir(&out)
@@ -149,6 +170,8 @@ fn examples_are_up_to_date() {
             &crabspec::Options {
                 crate_name: "api".into(),
                 module_only: true,
+                // What the CLI records when run from the example's directory.
+                command: Some("crabspec generate openapi.yaml -o src/api --module".into()),
             },
         )
         .unwrap();
@@ -156,7 +179,7 @@ fn examples_are_up_to_date() {
             let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
             assert!(
                 on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: run\n  cargo run -- generate examples/{name}/openapi.yaml -o examples/{name}/src/api --module"
+                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run -p crabspec -- generate openapi.yaml -o src/api --module"
             );
         }
     }

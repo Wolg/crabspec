@@ -4,12 +4,21 @@
 
 **Spec in. Fast, correct Rust out.**
 
-crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. You implement one plain `async fn` per operation. crabspec generates the routing, parsing, validation and typed responses.
+crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. The spec is the contract: crabspec generates the routing, parsing, validation and typed responses, and you (or your coding agent) write one plain `async fn` per operation.
 
 > **Sam wants $7 trillion for compute. Start by not wasting yours.**
 >
 > On the same spec, OpenAPI Generator's `rust-axum` server burns **2.6× the CPU** per request: crabspec uses 62% less.
 > crabspec's generated server runs level with hand-written Axum.
+
+## Built for coding agents
+
+**Save CPUs and tokens.** An agent that hand-writes routing, parsing and validation burns tokens and adds bugs. With crabspec that code is generated: deterministic, reviewed once, and free to regenerate. The agent writes business logic only.
+
+- **Stubs for every operation.** `crabspec scaffold` writes `impl PetsApi for App` with every method in place, each carrying the spec's description. The agent fills in bodies.
+- **The compiler keeps it honest.** A status the spec doesn't define, a missing field or a wrong type doesn't compile. Input that breaks the constraints crabspec enforces (types, lengths, ranges, patterns, formats) is rejected before the handler runs (anything crabspec can't enforce is listed in `AGENTS.md`). A server with secured operations doesn't compile until the auth checks exist.
+- **Small files with a map.** One file per tag and one per schema. A generated `AGENTS.md` (and a `CLAUDE.md` that imports it) lists every operation with its trait and file, says what not to edit, and gives the command that regenerates it.
+- **A tight loop when the spec changes.** Regenerate, then run `crabspec scaffold` again: it lists the methods the spec added, and `cargo build` points at every signature that changed.
 
 ## Benchmark
 
@@ -49,6 +58,21 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 cargo install --path .          # crates.io release coming soon
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
+crabspec scaffold openapi.yaml -o src/handlers      # stubs you own, written once
+```
+
+The generated module, and the handlers you own:
+
+```
+src/api/                 generated: don't edit, regenerate from the spec
+  AGENTS.md, CLAUDE.md   the map for coding agents
+  server/mod.rs          router(), the Security trait
+  server/pets.rs         PetsApi trait, request and response types, handlers
+  models/pet.rs          one file per schema
+  rt.rs                  runtime: validation, errors, auth helpers
+src/handlers/            yours: crabspec scaffold writes these once, never again
+  mod.rs                 App (your state), router(app), impl Security
+  pets.rs                impl PetsApi for App
 ```
 
 With TypeSpec:
@@ -58,7 +82,7 @@ npx tsp compile .               # main.tsp -> tsp-output/.../openapi.yaml
 crabspec generate tsp-output/@typespec/openapi3/openapi.yaml -o src/api --module
 ```
 
-Then implement the generated traits:
+Then implement the generated traits (or fill in the scaffolded stubs):
 
 ```rust
 use api::rt::Error;
@@ -130,6 +154,7 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
   - Authentication runs before the request body is read.
 - **Start small:**
   - Every operation has a default implementation that answers `501`, so a 70-operation API compiles before you've written a handler.
+  - `crabspec scaffold` writes the handler files you own: a stub per operation, written once and never overwritten.
   - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
 - **Typed responses:**
   - One enum per operation, with variants named after the status (`Ok`, `Created { body, location }`, `NotModified`, `NotFound(ApiError)`).
@@ -140,8 +165,9 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
   - No `async_trait` and no boxing of futures.
 - **Safe to regenerate:**
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
+  - Files for tags or schemas removed from the spec are deleted on regeneration (only if they still carry the marker).
   - `crabspec generate --check` fails CI when the generated code is stale.
-- **Small, readable output.** It's formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns.
+- **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns.
 
 ## Status
 

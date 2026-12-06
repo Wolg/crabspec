@@ -1,4 +1,4 @@
-//! Emits `server.rs`: request/response types, one trait per tag, handlers and the router.
+//! Emits `server/`: request/response types, one trait per tag, handlers and the router.
 
 use heck::ToShoutySnakeCase;
 use indexmap::IndexMap;
@@ -13,46 +13,112 @@ fn models_prefix() -> TokenStream {
     quote!(models::)
 }
 
-pub fn server_file(api: &Api) -> TokenStream {
+/// Names that tag modules must not take: they are already used in `server/mod.rs`.
+const RESERVED_MODULES: &[&str] = &[
+    "rt",
+    "models",
+    "server",
+    "patterns",
+    "serde",
+    "serde_json",
+    "regex",
+    "axum",
+    "std",
+    "core",
+    "alloc",
+];
+
+/// The module (and file) each tag's operations go in, keyed by trait name.
+pub fn tag_modules(api: &Api) -> IndexMap<&str, String> {
+    let mut taken = std::collections::HashSet::new();
+    let mut modules = IndexMap::new();
+    for op in &api.operations {
+        if !modules.contains_key(op.group.as_str()) {
+            let base = op
+                .group
+                .strip_suffix("Api")
+                .filter(|b| !b.is_empty())
+                .unwrap_or(&op.group);
+            modules.insert(
+                op.group.as_str(),
+                crate::naming::module_name(base, RESERVED_MODULES, &mut taken),
+            );
+        }
+    }
+    modules
+}
+
+/// `server/mod.rs` (security items and the router), then one `server/<tag>.rs` per tag
+/// holding that tag's request and response types, its trait and its handlers.
+pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
     let mut groups: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
     for op in &api.operations {
         groups.entry(op.group.as_str()).or_default().push(op);
     }
-    let types = api.operations.iter().map(|op| op_types(op, &api.models));
-    let traits = groups.iter().map(|(group, ops)| group_trait(group, ops));
-    let handlers = api
-        .operations
-        .iter()
-        .map(|op| handler(op, &api.models, &api.security_schemes));
-    let router = router(api, &groups);
+    let modules = tag_modules(api);
+    let router = router(api, &groups, &modules);
     let security = security_items(api);
-    quote! {
-        #![allow(unused_imports)]
+    let module_items = groups.keys().map(|group| {
+        let module = format_ident!("{}", modules[group]);
+        quote! {
+            mod #module;
+            pub use #module::*;
+        }
+    });
+    let mut files = vec![(
+        "mod.rs".to_string(),
+        quote! {
+            //! The HTTP layer: [`router`], plus one module per tag with its `*Api` trait,
+            //! request and response types, and handlers.
+            #![allow(unused_imports)]
 
-        use std::future::Future;
-        use std::sync::Arc;
+            use std::future::Future;
+            use std::sync::Arc;
 
-        use axum::Router;
-        use axum::body::{Body, Bytes};
-        use axum::extract::{Query, State};
-        use axum::http::{HeaderMap, StatusCode};
-        use axum::response::{IntoResponse, Response};
+            use axum::Router;
+            use axum::body::{Body, Bytes};
+            use axum::extract::{Query, State};
+            use axum::http::{HeaderMap, StatusCode};
+            use axum::response::{IntoResponse, Response};
 
-        use super::{models, rt};
+            use super::{models, rt};
 
-        #security
-        #(#types)*
-        #(#traits)*
-        #router
-        #(#handlers)*
+            #(#module_items)*
+            #security
+            #router
+        },
+    )];
+    for (group, ops) in &groups {
+        let types = ops.iter().map(|op| op_types(op, &api.models));
+        let group_trait = group_trait(group, ops);
+        let handlers = ops
+            .iter()
+            .map(|op| handler(op, &api.models, &api.security_schemes));
+        let doc = format!(
+            " `{group}`: request and response types, the trait to implement, and its handlers."
+        );
+        files.push((
+            format!("{}.rs", modules[group]),
+            quote! {
+                #![doc = #doc]
+                #![allow(unused_imports)]
+
+                use super::*;
+
+                #(#types)*
+                #group_trait
+                #(#handlers)*
+            },
+        ));
     }
+    files
 }
 
-fn request_name(op: &Operation) -> proc_macro2::Ident {
+pub(crate) fn request_name(op: &Operation) -> proc_macro2::Ident {
     format_ident!("{}Request", op.type_prefix)
 }
 
-fn response_name(op: &Operation) -> proc_macro2::Ident {
+pub(crate) fn response_name(op: &Operation) -> proc_macro2::Ident {
     format_ident!("{}Response", op.type_prefix)
 }
 
@@ -320,7 +386,11 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
     }
 }
 
-fn router(api: &Api, groups: &IndexMap<&str, Vec<&Operation>>) -> TokenStream {
+fn router(
+    api: &Api,
+    groups: &IndexMap<&str, Vec<&Operation>>,
+    modules: &IndexMap<&str, String>,
+) -> TokenStream {
     let bounds = groups.keys().map(|g| ident(g));
     let mut by_path: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
     for op in &api.operations {
@@ -330,7 +400,9 @@ fn router(api: &Api, groups: &IndexMap<&str, Vec<&Operation>>) -> TokenStream {
         let mut chain = TokenStream::new();
         for (i, op) in ops.iter().enumerate() {
             let method = format_ident!("{}", op.http_method);
+            let module = format_ident!("{}", modules[op.group.as_str()]);
             let handler = format_ident!("handle_{}", snake(&op.type_prefix));
+            let handler = quote!(#module::#handler);
             if i == 0 {
                 chain = quote!(axum::routing::#method(#handler::<S>));
             } else {
@@ -547,7 +619,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     };
 
     quote! {
-        async fn #handler<S: #group>(#(#extractors),*) -> Response {
+        pub(super) async fn #handler<S: #group>(#(#extractors),*) -> Response {
             #auth_step
             let request = match #build(#(#build_args),*) {
                 Ok(request) => request,

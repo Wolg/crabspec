@@ -112,6 +112,20 @@ pub fn ident(s: &str) -> Ident {
     }
 }
 
+/// A module (and file) name for `base`: snake case, never a keyword or one of `reserved`
+/// (those get a trailing `_`), and unique within `taken`.
+pub fn module_name(
+    base: &str,
+    reserved: &[&str],
+    taken: &mut std::collections::HashSet<String>,
+) -> String {
+    let mut name = snake(base);
+    if KEYWORDS.contains(&name.as_str()) || reserved.contains(&name.as_str()) {
+        name.push('_');
+    }
+    unique(&name, taken)
+}
+
 /// Picks `base`, or `base2`, `base3`, ... if taken.
 pub fn unique(base: &str, taken: &mut std::collections::HashSet<String>) -> String {
     if taken.insert(base.to_string()) {

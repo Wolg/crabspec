@@ -71,19 +71,70 @@ pub fn is_stringish(ty: &Ty, models: &Models) -> bool {
     }
 }
 
-pub fn models_file(api: &Api) -> TokenStream {
-    let models = api.models.values().map(|m| model(m, &api.models));
+/// Module names a model can't take: they are already used in `models/mod.rs`, or are crates
+/// the generated code names by path.
+const RESERVED_MODULES: &[&str] = &[
+    "rt",
+    "patterns",
+    "models",
+    "server",
+    "serde",
+    "serde_json",
+    "regex",
+    "axum",
+    "std",
+    "core",
+    "alloc",
+];
+
+/// `models/mod.rs` (the compiled patterns and re-exports), then one `models/<model>.rs` per
+/// model. Every model is re-exported, so paths stay `models::Pet`.
+pub fn models_files(api: &Api) -> Vec<(String, TokenStream)> {
+    let mut taken = std::collections::HashSet::new();
+    let files: Vec<(String, TokenStream)> = api
+        .models
+        .values()
+        .map(|m| {
+            let module = crate::naming::module_name(&m.name, RESERVED_MODULES, &mut taken);
+            let tokens = model(m, &api.models);
+            (module, tokens)
+        })
+        .collect();
     let patterns = patterns_module(api);
-    quote! {
-        // A spec without schemas leaves these unused.
-        #![allow(unused_imports)]
+    let modules = files.iter().map(|(module, _)| {
+        let module = quote::format_ident!("{module}");
+        quote! {
+            mod #module;
+            pub use #module::*;
+        }
+    });
+    let mut out = vec![(
+        "mod.rs".to_string(),
+        quote! {
+            //! Every schema in the spec, one file each, all re-exported here.
+            // A spec without schemas leaves these unused.
+            #![allow(unused_imports)]
 
-        use serde::{Deserialize, Serialize};
-        use super::rt;
+            use serde::{Deserialize, Serialize};
+            use super::rt;
 
-        #patterns
-        #(#models)*
-    }
+            #patterns
+            #(#modules)*
+        },
+    )];
+    out.extend(files.into_iter().map(|(module, tokens)| {
+        (
+            format!("{module}.rs"),
+            quote! {
+                #![allow(unused_imports)]
+
+                use super::*;
+
+                #tokens
+            },
+        )
+    }));
+    out
 }
 
 /// Every constraint in the API (models, union variants, parameters).
