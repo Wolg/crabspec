@@ -128,6 +128,10 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
 
+### Inside Laravel for Rust
+
+[Laravel for Rust](https://github.com/laravel/rust) is built on Axum, so a crabspec API mounts into a Laravel app with one catch-all route: Laravel serves the app and its middleware, and crabspec owns the API's routing, validation and types. See [`examples/laravel`](examples/laravel), tested in CI against Laravel's own test client.
+
 ## What you get
 
 - **Types that mean what the spec says:**
@@ -200,6 +204,7 @@ CRABSPEC_EXTRA_SPECS=/path/to/specs cargo test --test fixtures -- --ignored
 
 - `tests/fixtures/` holds the specs that every change must keep compiling.
 - `examples/typespec-petstore` is a full service built from `main.tsp`.
+- `examples/laravel` serves a crabspec API from a Laravel for Rust app (outside the workspace: `cd examples/laravel && cargo test`).
 - crabspec is regularly run against real TypeSpec projects and OpenAI's API spec; shapes that broke it are reduced into `tests/fixtures/`.
 
 ## License

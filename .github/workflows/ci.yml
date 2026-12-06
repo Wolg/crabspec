@@ -40,3 +40,27 @@ jobs:
       # -D warnings, and the check that the examples' generated code is up to date.
       - name: Tests
         run: cargo test --workspace
+
+  # The Laravel for Rust example builds on its own (it's outside the workspace, with a large
+  # dependency tree), so a Laravel release that breaks the integration shows up here.
+  laravel:
+    name: Laravel example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/laravel
+
+      - name: Clippy
+        working-directory: examples/laravel
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: examples/laravel
+        run: cargo test

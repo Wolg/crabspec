@@ -160,7 +160,7 @@ fn constraints_next_to_an_enum_ref_are_validated() {
 /// Each example's checked-in generated code must match what the generator produces today.
 #[test]
 fn examples_are_up_to_date() {
-    for name in ["typespec-petstore", "secured"] {
+    for name in ["typespec-petstore", "secured", "laravel"] {
         let example = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
             .join(name);
@@ -179,7 +179,7 @@ fn examples_are_up_to_date() {
             let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
             assert!(
                 on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run -p crabspec -- generate openapi.yaml -o src/api --module"
+                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate openapi.yaml -o src/api --module"
             );
         }
     }

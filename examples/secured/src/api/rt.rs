@@ -93,24 +93,31 @@ fn push(errors: &mut Vec<ValidationError>, path: &Path<'_>, message: String) {
     errors.push(ValidationError { path: path.to_string(), message });
 }
 
+/// `1 character`, `2 characters`.
+fn count(n: u64, unit: &str) -> String {
+    if n == 1 { format!("1 {unit}") } else { format!("{n} {unit}s") }
+}
+
 /// Length in characters (not bytes), as JSON Schema defines it.
 pub fn check_length(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
     let len = len as u64;
     if let Some(min) = min.filter(|min| len < *min) {
-        push(errors, path, format!("must be at least {min} characters long"));
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must be at least {} long", count(min, "character")) };
+        push(errors, path, message);
     }
     if let Some(max) = max.filter(|max| len > *max) {
-        push(errors, path, format!("must be at most {max} characters long"));
+        push(errors, path, format!("must be at most {} long", count(max, "character")));
     }
 }
 
 pub fn check_items(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
     let len = len as u64;
     if let Some(min) = min.filter(|min| len < *min) {
-        push(errors, path, format!("must have at least {min} items"));
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must have at least {}", count(min, "item")) };
+        push(errors, path, message);
     }
     if let Some(max) = max.filter(|max| len > *max) {
-        push(errors, path, format!("must have at most {max} items"));
+        push(errors, path, format!("must have at most {}", count(max, "item")));
     }
 }
 
