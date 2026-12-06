@@ -41,7 +41,7 @@ We ran real specs through OpenAPI Generator's `rust-axum`:
 | `"Tom <3"` as a name | Rejected as "XSS" | It's a name |
 | Handler signature | `async_trait`, plus `&Method, &Host, &CookieJar` on every call | `async fn list(&self, request: PetsListRequest)` |
 
-Every row on the right has a test in [`examples/typespec-petstore/tests/conformance.rs`](examples/typespec-petstore/tests/conformance.rs).
+The behavior rows have regression tests in [`examples/typespec-petstore/tests/conformance.rs`](examples/typespec-petstore/tests/conformance.rs); the full-spec rows come from local runs against those specs.
 
 ## Quick start
 
@@ -141,7 +141,7 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 - **Safe to regenerate:**
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
   - `crabspec generate --check` fails CI when the generated code is stale.
-- **Small, readable output.** It's formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde` and `serde_json`.
+- **Small, readable output.** It's formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns.
 
 ## Status
 
