@@ -17,7 +17,7 @@ use api::models::{
     ApiError, Cat, CatInput, Dog, DogInput, Notification, Owner, OwnerInput, Pet, PetInput,
     PetMergePatchUpdate, PetsListOkBody, SearchTerm,
 };
-use api::rt::Error;
+use api::rt::{Ctx, Error, NotImplemented};
 use api::server::*;
 
 /// Runs `$body` with `$p` bound to the `Cat` or `Dog` inside a `Pet`: both share the base fields.
@@ -113,17 +113,10 @@ fn etag(pet: &Pet) -> String {
     format!("\"{}\"", each!(pet, p => p.id))
 }
 
-/// Applies a JSON merge patch: absent leaves a field alone, `null` removes it.
-fn merge<T>(target: &mut Option<T>, patch: Option<Option<T>>) {
-    if let Some(value) = patch {
-        *target = value;
-    }
-}
-
 impl PetsApi for PetStore {
     type Error = Error;
 
-    async fn list(&self, request: PetsListRequest) -> Result<PetsListResponse, Error> {
+    async fn list(&self, _ctx: Ctx, request: PetsListRequest) -> Result<PetsListResponse, Error> {
         let state = self.state.lock().unwrap();
         let matching: Vec<Pet> = state
             .pets
@@ -144,25 +137,27 @@ impl PetsApi for PetStore {
             .skip(request.skip.unwrap_or(0).max(0) as usize)
             .take(request.top as usize)
             .collect();
-        Ok(PetsListResponse::Ok {
-            body: PetsListOkBody { items, next_link: None },
-            x_total_count: Some(total),
-        })
+        Ok(PetsListResponse::ok(PetsListOkBody { items, next_link: None }).with_x_total_count(total))
     }
 
-    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
+    async fn read(&self, ctx: Ctx, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
+        // A header the spec doesn't declare, added through the context.
+        ctx.add_response_header(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
+        // Repeated headers are all sent.
+        ctx.add_response_header(axum::http::header::SET_COOKIE, axum::http::HeaderValue::from_static("seen=1"));
+        ctx.add_response_header(axum::http::header::SET_COOKIE, axum::http::HeaderValue::from_static("theme=dark"));
         let state = self.state.lock().unwrap();
         let Some(pet) = state.pets.get(&request.pet_id) else {
-            return Ok(PetsReadResponse::NotFound(not_found(request.pet_id)));
+            return Ok(PetsReadResponse::not_found(not_found(request.pet_id)));
         };
         let etag = etag(pet);
         if request.if_none_match.as_deref() == Some(etag.as_str()) {
-            return Ok(PetsReadResponse::NotModified);
+            return Ok(PetsReadResponse::not_modified());
         }
-        Ok(PetsReadResponse::Ok { body: pet.clone(), etag })
+        Ok(PetsReadResponse::ok(pet.clone(), etag))
     }
 
-    async fn create(&self, request: PetsCreateRequest) -> Result<PetsCreateResponse, Error> {
+    async fn create(&self, _ctx: Ctx, request: PetsCreateRequest) -> Result<PetsCreateResponse, Error> {
         let mut state = self.state.lock().unwrap();
         let id = state.next_id();
         let pet: Pet = match request.body {
@@ -170,46 +165,50 @@ impl PetsApi for PetStore {
             PetInput::Dog(dog) => state.dog(dog, id).into(),
         };
         state.pets.insert(id, pet.clone());
-        Ok(PetsCreateResponse::Created { body: pet, location: format!("/pets/{id}") })
+        Ok(PetsCreateResponse::created(pet, format!("/pets/{id}")))
     }
 
-    async fn update(&self, request: PetsUpdateRequest) -> Result<PetsUpdateResponse, Error> {
+    async fn update(&self, _ctx: Ctx, request: PetsUpdateRequest) -> Result<PetsUpdateResponse, Error> {
         let mut state = self.state.lock().unwrap();
         let Some(pet) = state.pets.get_mut(&request.pet_id) else {
-            return Ok(PetsUpdateResponse::NotFound(not_found(request.pet_id)));
+            return Ok(PetsUpdateResponse::not_found(not_found(request.pet_id)));
         };
         let PetMergePatchUpdate { name, nickname, age, tags, owner: _, status, size, microchip_id, kind, measurements: _, generation: _, birth_date: _, previous_chips: _ } = request.body;
         let current_kind = each!(pet, p => p.kind.to_string());
         if kind != current_kind {
-            return Ok(PetsUpdateResponse::Conflict(ApiError {
+            return Ok(PetsUpdateResponse::conflict(ApiError {
                 code: "kind_mismatch".into(),
                 message: format!("pet {} is a {current_kind}, not a {kind}", request.pet_id),
                 details: None,
             }));
         }
+        // JSON merge patch: a value replaces, `null` clears, a missing key leaves it alone.
         each!(pet, p => {
             if let Some(name) = name { p.name = name; }
             if let Some(status) = status { p.status = status; }
-            if let Some(nickname) = nickname { p.nickname = nickname.map(Some); }
-            merge(&mut p.age, age);
-            merge(&mut p.tags, tags);
-            merge(&mut p.size, size);
-            merge(&mut p.microchip_id, microchip_id);
+            nickname.merge(&mut p.nickname);
+            age.patch(&mut p.age);
+            tags.patch(&mut p.tags);
+            size.patch(&mut p.size);
+            microchip_id.patch(&mut p.microchip_id);
         });
-        Ok(PetsUpdateResponse::Ok(pet.clone()))
+        Ok(PetsUpdateResponse::ok(pet.clone()))
     }
 
-    async fn delete(&self, request: PetsDeleteRequest) -> Result<PetsDeleteResponse, Error> {
+    async fn delete(&self, _ctx: Ctx, request: PetsDeleteRequest) -> Result<PetsDeleteResponse, Error> {
         let removed = self.state.lock().unwrap().pets.remove(&request.pet_id);
         Ok(match removed {
-            Some(_) => PetsDeleteResponse::NoContent,
-            None => PetsDeleteResponse::NotFound(not_found(request.pet_id)),
+            Some(_) => PetsDeleteResponse::no_content(),
+            None => PetsDeleteResponse::not_found(not_found(request.pet_id)),
         })
     }
 
-    // `upload_photo` is not overridden: the generated default answers 501 Not Implemented.
+    /// Not served yet: answers 501, after the request has been parsed and validated.
+    async fn upload_photo(&self, _ctx: Ctx, _request: PetsUploadPhotoRequest) -> Result<PetsUploadPhotoResponse, Error> {
+        Err(NotImplemented("PetsApi::upload_photo").into())
+    }
 
-    async fn search(&self, request: PetsSearchRequest) -> Result<PetsSearchResponse, Error> {
+    async fn search(&self, _ctx: Ctx, request: PetsSearchRequest) -> Result<PetsSearchResponse, Error> {
         let (text, statuses) = match request.body {
             SearchTerm::String(text) => (text, None),
             SearchTerm::SearchFilter(filter) => (filter.text, filter.statuses),
@@ -222,26 +221,30 @@ impl PetsApi for PetStore {
             .filter(|pet| statuses.as_ref().is_none_or(|s| s.contains(&each!(pet, p => p.status))))
             .cloned()
             .collect();
-        Ok(PetsSearchResponse::Ok(hits))
+        Ok(PetsSearchResponse::ok(hits))
     }
 }
 
 impl NotificationsApi for PetStore {
     type Error = Error;
 
-    async fn send(&self, request: NotificationsSendRequest) -> Result<NotificationsSendResponse, Error> {
+    async fn send(&self, _ctx: Ctx, request: NotificationsSendRequest) -> Result<NotificationsSendResponse, Error> {
         match request.body {
             Notification::EmailNotification(email) => println!("email to {}: {}", email.address, email.subject),
             Notification::SmsNotification(sms) => println!("sms to {}", sms.phone),
         }
-        Ok(NotificationsSendResponse::Accepted)
+        Ok(NotificationsSendResponse::accepted())
     }
 }
 
-/// Nothing implemented yet: every `TreesApi` operation answers 501, but requests are still
-/// parsed and validated against the spec first.
+/// Nothing implemented yet: `plant` answers 501, but requests are still parsed and validated
+/// against the spec first.
 impl TreesApi for PetStore {
     type Error = Error;
+
+    async fn plant(&self, _ctx: Ctx, _request: TreesPlantRequest) -> Result<TreesPlantResponse, Error> {
+        Err(NotImplemented("TreesApi::plant").into())
+    }
 }
 
 pub fn app() -> axum::Router {

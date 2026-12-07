@@ -12,19 +12,11 @@ pub struct OwnerMergePatchUpdateOrCreate {
         skip_serializing_if = "Option::is_none"
     )]
     pub name: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub email: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub email: rt::Presence<String>,
     /// Required but nullable: the key must be present, the value may be null.
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub phone: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub phone: rt::Presence<String>,
 }
 impl Serialize for OwnerMergePatchUpdateOrCreate {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

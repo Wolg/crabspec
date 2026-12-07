@@ -95,16 +95,17 @@ use api::server::*;
 struct PetStore { db: Db }
 
 impl PetsApi for PetStore {
-    type Error = Error; // or your own type: IntoResponse + From<rt::NotImplemented>
+    type Error = Error; // or your own type implementing IntoResponse
 
-    async fn read(&self, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
+    async fn read(&self, ctx: Ctx, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
         // `?` works on any std error: it becomes a 500 without leaking details.
         match self.db.find(request.pet_id).await? {
-            Some(pet) => Ok(PetsReadResponse::Ok { etag: pet.etag(), body: pet }),
-            None => Ok(PetsReadResponse::NotFound(not_found(request.pet_id))),
+            Some(pet) => Ok(PetsReadResponse::ok(pet.clone(), pet.etag())),
+            None => Ok(PetsReadResponse::not_found(not_found(request.pet_id))),
         }
     }
-    // Operations you haven't written yet compile and answer 501 Not Implemented.
+    // Every operation needs a method: one the spec adds is a compile error until handled.
+    // `crabspec scaffold` writes stubs that answer 501 until you fill them in.
 }
 
 let app = router(Arc::new(PetStore::new()));
@@ -125,9 +126,9 @@ impl Security for PetStore {
     }
 }
 
-// ...and handlers get the caller:
-async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse, Error> {
-    let user = &request.auth;
+// ...and handlers get the caller in `ctx`:
+async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsReadResponse, Error> {
+    let user = &ctx.auth;
 ```
 
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
@@ -140,7 +141,7 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 
 - **Types that mean what the spec says:**
   - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
-  - Optional nullable fields get `Option<Option<T>>`: absent, `null` and a value are three states, as JSON merge-patch needs.
+  - Optional nullable fields are `Presence<T>` (`Absent`, `Null`, `Value`): three states, as JSON merge-patch needs.
   - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
   - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant.
   - String, integer and boolean enums and literals go on the wire correctly. Sized formats like `uint8` and `int16` enforce their ranges.
@@ -156,16 +157,16 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
   - The methods have no defaults: a server with a secured operation can't compile until the check is written.
-  - The caller arrives typed: `request.auth: User`, or `Option<User>` where the spec allows anonymous access.
+  - The caller arrives typed in `ctx.auth`: `User`, or `Option<User>` where the spec allows anonymous access. `ctx.parts` has the raw request (headers, extensions).
   - Alternatives are tried in order, schemes required together must all pass, and required scopes are passed to your check.
   - A bad credential is `401` (with `WWW-Authenticate`) and missing scopes are `403`. A bad token never quietly falls back to anonymous access.
   - Authentication runs before the request body is read.
 - **Start small:**
-  - Every operation has a default implementation that answers `501`, so a 70-operation API compiles before you've written a handler.
+  - `crabspec scaffold` writes a stub for every operation that answers `501`, so a 70-operation API compiles before you've written a handler, and the compiler lists any operation the spec adds later.
   - `crabspec scaffold` writes the handler files you own: a stub per operation, written once and never overwritten.
   - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
 - **Typed responses:**
-  - One enum per operation, with variants named after the status (`Ok`, `Created { body, location }`, `NotModified`, `NotFound(ApiError)`).
+  - One enum per operation, with variants named after the status, built with constructors (`ok(body)`, `created(body, location)`, `not_found(err)`, `.with_etag(..)` for optional headers) that keep compiling when the spec adds an optional header.
   - Response headers are fields.
   - Range responses (`4XX`) check the status class.
 - **No overhead:**

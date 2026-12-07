@@ -10,7 +10,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use crate::emit_models::doc_attr;
-use crate::emit_server::{request_name, response_name, tag_modules};
+use crate::emit_server::{ctx_ty, request_name, response_name, tag_modules};
 use crate::ir::{Api, KeyLocation, Operation, SchemeKind};
 use crate::naming::ident;
 
@@ -98,11 +98,7 @@ pub fn files(api: &Api, options: &ScaffoldOptions) -> anyhow::Result<Vec<Scaffol
         let methods = ops.iter().map(|op| {
             let method = ident(&op.method_name);
             let request = request_name(op);
-            let request = if op.security.is_some() {
-                quote!(#request<Self::Principal>)
-            } else {
-                quote!(#request)
-            };
+            let ctx = ctx_ty(op, quote!(Self::Principal));
             let response = response_name(op);
             let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);
             if let Some(d) = &op.doc {
@@ -113,8 +109,8 @@ pub fn files(api: &Api, options: &ScaffoldOptions) -> anyhow::Result<Vec<Scaffol
             let label = format!("{group}::{}", op.method_name);
             quote! {
                 #doc
-                async fn #method(&self, request: #request) -> Result<#response, Self::Error> {
-                    let _ = request;
+                async fn #method(&self, ctx: #ctx, request: #request) -> Result<#response, Self::Error> {
+                    let _ = (ctx, request);
                     Err(rt::NotImplemented(#label).into())
                 }
             }
@@ -202,7 +198,7 @@ fn security_impl(api: &Api, api_path: &syn::Path) -> (TokenStream, TokenStream) 
         use #api_path::server::Security;
     };
     let body = quote! {
-        /// Who is calling: secured operations receive it as `request.auth`.
+        /// Who is calling: secured operations receive it as `ctx.auth`.
         #[derive(Debug, Clone)]
         pub struct User {
             pub id: String,
@@ -221,7 +217,7 @@ fn security_impl(api: &Api, api_path: &syn::Path) -> (TokenStream, TokenStream) 
 pub fn agent_files(api: &Api, options: &ScaffoldOptions, command: &str) -> (String, String) {
     let api_path = &options.api_path;
     let security = if has_security(api) {
-        "\n- `mod.rs` also implements `Security`: one method per scheme in the spec. Until you write them, every credential is rejected: operations that require authentication answer 401, while operations that also allow anonymous access still serve anonymous callers (`request.auth` is `None`). The `User` you return arrives in handlers as `request.auth`.\n"
+        "\n- `mod.rs` also implements `Security`: one method per scheme in the spec. Until you write them, every credential is rejected: operations that require authentication answer 401, while operations that also allow anonymous access still serve anonymous callers (`ctx.auth` is `None`). The `User` you return arrives in handlers as `ctx.auth`.\n"
     } else {
         "\n"
     };

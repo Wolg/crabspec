@@ -12,10 +12,10 @@ pub mod api;
 use std::sync::Arc;
 
 use api::models::Caller;
-use api::rt::{self, AuthError, Error};
+use api::rt::{self, AuthError, Ctx, Error, NotImplemented};
 use api::server::*;
 
-/// Who is calling. Every secured operation receives it as `request.auth`.
+/// Who is calling. Every secured operation receives it as `ctx.auth`.
 #[derive(Debug, Clone)]
 pub struct User {
     pub name: String,
@@ -86,34 +86,64 @@ fn caller(user: &User) -> Caller {
 impl DefaultApi for Service {
     type Error = Error;
 
-    async fn health(&self, _request: HealthRequest) -> Result<HealthResponse, Error> {
-        Ok(HealthResponse::NoContent)
+    async fn health(&self, _ctx: Ctx, _request: HealthRequest) -> Result<HealthResponse, Error> {
+        Ok(HealthResponse::no_content())
     }
 
-    async fn me(&self, request: MeRequest<User>) -> Result<MeResponse, Error> {
-        Ok(MeResponse::Ok(caller(&request.auth)))
+    async fn me(&self, ctx: Ctx<User>, _request: MeRequest) -> Result<MeResponse, Error> {
+        Ok(MeResponse::ok(caller(&ctx.auth)))
     }
 
-    async fn feed(&self, request: FeedRequest<User>) -> Result<FeedResponse, Error> {
-        let name = request.auth.map(|u| u.name).unwrap_or_else(|| "anonymous".into());
-        Ok(FeedResponse::Ok(Caller { name }))
+    async fn feed(&self, ctx: Ctx<Option<User>>, _request: FeedRequest) -> Result<FeedResponse, Error> {
+        let name = ctx.auth.map(|u| u.name).unwrap_or_else(|| "anonymous".into());
+        Ok(FeedResponse::ok(Caller { name }))
     }
 
-    async fn upload(&self, request: UploadRequest<User>) -> Result<UploadResponse, Error> {
-        Ok(UploadResponse::Ok(caller(&request.auth)))
+    async fn upload(&self, ctx: Ctx<User>, _request: UploadRequest) -> Result<UploadResponse, Error> {
+        Ok(UploadResponse::ok(caller(&ctx.auth)))
     }
 
-    async fn partner(&self, request: PartnerRequest<User>) -> Result<PartnerResponse, Error> {
-        Ok(PartnerResponse::Ok(caller(&request.auth)))
+    async fn partner(&self, ctx: Ctx<User>, _request: PartnerRequest) -> Result<PartnerResponse, Error> {
+        Ok(PartnerResponse::ok(caller(&ctx.auth)))
     }
 
-    async fn combo(&self, request: ComboRequest<User>) -> Result<ComboResponse, Error> {
-        let name = request.auth.map(|u| u.name).unwrap_or_else(|| "anonymous".into());
-        Ok(ComboResponse::Ok(Caller { name }))
+    async fn combo(&self, ctx: Ctx<Option<User>>, _request: ComboRequest) -> Result<ComboResponse, Error> {
+        let name = ctx.auth.map(|u| u.name).unwrap_or_else(|| "anonymous".into());
+        Ok(ComboResponse::ok(Caller { name }))
     }
 
-    // `admin_stats` and `tls_only` are left to the generated 501 default: authentication
-    // still runs first, so callers get 401/403 before they ever see the 501.
+    // Not served yet. Authentication still runs first, so callers get 401/403 before the 501.
+    async fn admin_stats(&self, _ctx: Ctx<User>, _request: AdminStatsRequest) -> Result<AdminStatsResponse, Error> {
+        Err(NotImplemented("admin_stats").into())
+    }
+
+    async fn tls_only(&self, _ctx: Ctx<User>, _request: TlsOnlyRequest) -> Result<TlsOnlyResponse, Error> {
+        Err(NotImplemented("tls_only").into())
+    }
+
+    async fn self_(&self, _ctx: Ctx<User>, _request: SelfRequest) -> Result<SelfResponse, Error> {
+        Err(NotImplemented("self").into())
+    }
+
+    async fn authenticate_feed(&self, _ctx: Ctx<User>, _request: AuthenticateFeedRequest) -> Result<AuthenticateFeedResponse, Error> {
+        Err(NotImplemented("authenticate_feed").into())
+    }
+
+    async fn build_me(&self, _ctx: Ctx<User>, _request: BuildMeRequest) -> Result<BuildMeResponse, Error> {
+        Err(NotImplemented("build_me").into())
+    }
+
+    async fn partial_undeclared(&self, _ctx: Ctx<Option<User>>, _request: PartialUndeclaredRequest) -> Result<PartialUndeclaredResponse, Error> {
+        Err(NotImplemented("partial_undeclared").into())
+    }
+
+    async fn cookie_optional(&self, _ctx: Ctx<Option<User>>, _request: CookieOptionalRequest) -> Result<CookieOptionalResponse, Error> {
+        Err(NotImplemented("cookie_optional").into())
+    }
+
+    async fn reports(&self, _ctx: Ctx<User>, _request: ReportsRequest) -> Result<ReportsResponse, Error> {
+        Err(NotImplemented("reports").into())
+    }
 }
 
 pub fn app() -> axum::Router {

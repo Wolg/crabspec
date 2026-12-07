@@ -26,9 +26,9 @@ Required and nullable are separate in the spec, and crabspec keeps all four comb
 | required | `T` | rejected | rejected |
 | required, nullable | `Option<T>` | rejected | `None` |
 | optional | `Option<T>` | `None` | rejected |
-| optional, nullable | `Option<Option<T>>` | `None` | `Some(None)` |
+| optional, nullable | `rt::Presence<T>` | `Absent` | `Null` |
 
-The optional nullable case keeps "absent" and `null` apart (a value is `Some(Some(v))`), which is what JSON merge-patch bodies need.
+The optional nullable case keeps "absent" and `null` apart (a value is `Presence::Value(v)`), which is what JSON merge-patch bodies need. `value()`, `into_value()`, `patch(&mut Option<T>)` and `merge(&mut Presence<T>)` cover the usual cases.
 
 `additionalProperties` (or `unevaluatedProperties`, which TypeSpec emits for 3.1) with a schema:
 

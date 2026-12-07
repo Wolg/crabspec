@@ -35,6 +35,42 @@ pub enum PetsListResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl PetsListResponse {
+    /// The `200` response.
+    pub fn ok(body: models::PetsListOkBody) -> Self {
+        Self::Ok {
+            body,
+            x_total_count: None,
+        }
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+    /// Sets the optional `x-total-count` header on the responses that declare it; on others it does nothing.
+    pub fn with_x_total_count(mut self, value: i32) -> Self {
+        if let Self::Ok { x_total_count: slot, .. } = &mut self {
+            *slot = Some(value);
+        }
+        self
+    }
+}
 impl IntoResponse for PetsListResponse {
     fn into_response(self) -> Response {
         match self {
@@ -83,6 +119,32 @@ pub enum PetsCreateResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl PetsCreateResponse {
+    /// The `201` response.
+    pub fn created(body: models::Pet, location: String) -> Self {
+        Self::Created { body, location }
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+}
 impl IntoResponse for PetsCreateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -128,6 +190,32 @@ pub enum PetsSearchResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl PetsSearchResponse {
+    /// The `200` response.
+    pub fn ok(body: Vec<models::Pet>) -> Self {
+        Self::Ok(body)
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+}
 impl IntoResponse for PetsSearchResponse {
     fn into_response(self) -> Response {
         match self {
@@ -171,6 +259,36 @@ pub enum PetsReadResponse {
     UnprocessableEntity(models::ApiError),
     /// `500` Server error
     InternalServerError(models::ApiError),
+}
+impl PetsReadResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Pet, etag: String) -> Self {
+        Self::Ok { body, etag }
+    }
+    /// The `304` response.
+    pub fn not_modified() -> Self {
+        Self::NotModified
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
 }
 impl IntoResponse for PetsReadResponse {
     fn into_response(self) -> Response {
@@ -217,6 +335,32 @@ pub enum PetsDeleteResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl PetsDeleteResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+}
 impl IntoResponse for PetsDeleteResponse {
     fn into_response(self) -> Response {
         match self {
@@ -255,6 +399,32 @@ pub enum PetsUpdateResponse {
     UnprocessableEntity(models::ApiError),
     /// `500` Server error
     InternalServerError(models::ApiError),
+}
+impl PetsUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Pet) -> Self {
+        Self::Ok(body)
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
 }
 impl IntoResponse for PetsUpdateResponse {
     fn into_response(self) -> Response {
@@ -295,6 +465,32 @@ pub enum PetsUploadPhotoResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl PetsUploadPhotoResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+}
 impl IntoResponse for PetsUploadPhotoResponse {
     fn into_response(self) -> Response {
         match self {
@@ -311,98 +507,78 @@ impl IntoResponse for PetsUploadPhotoResponse {
         }
     }
 }
-/** Operations of `Pets`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Pets`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait PetsApi: Send + Sync + 'static {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /pets`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn list(
         &self,
+        ctx: rt::Ctx,
         request: PetsListRequest,
-    ) -> impl Future<Output = Result<PetsListResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::list").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsListResponse, Self::Error>> + Send;
     /// `POST /pets`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn create(
         &self,
+        ctx: rt::Ctx,
         request: PetsCreateRequest,
-    ) -> impl Future<Output = Result<PetsCreateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::create").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsCreateResponse, Self::Error>> + Send;
     /// `POST /pets/search`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn search(
         &self,
+        ctx: rt::Ctx,
         request: PetsSearchRequest,
-    ) -> impl Future<Output = Result<PetsSearchResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::search").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsSearchResponse, Self::Error>> + Send;
     /// `GET /pets/{petId}`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn read(
         &self,
+        ctx: rt::Ctx,
         request: PetsReadRequest,
-    ) -> impl Future<Output = Result<PetsReadResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::read").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsReadResponse, Self::Error>> + Send;
     /// `DELETE /pets/{petId}`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn delete(
         &self,
+        ctx: rt::Ctx,
         request: PetsDeleteRequest,
-    ) -> impl Future<Output = Result<PetsDeleteResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::delete").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsDeleteResponse, Self::Error>> + Send;
     /// `PATCH /pets/{petId}`
     ///
     /// JSON merge-patch: TypeSpec generates a dedicated patch shape.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
+        ctx: rt::Ctx,
         request: PetsUpdateRequest,
-    ) -> impl Future<Output = Result<PetsUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::update").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsUpdateResponse, Self::Error>> + Send;
     /// `POST /pets/{petId}/photo`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn upload_photo(
         &self,
+        ctx: rt::Ctx,
         request: PetsUploadPhotoRequest,
-    ) -> impl Future<Output = Result<PetsUploadPhotoResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("PetsApi::upload_photo").into()) }
-    }
+    ) -> impl Future<Output = Result<PetsUploadPhotoResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_pets_list<S: PetsApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_pets_list(&query, &headers) {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
+    let request = match build_pets_list(&query, &parts.headers) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::list(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::list(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_list(
     __query: &[(String, String)],
@@ -474,17 +650,25 @@ fn build_pets_list(
 }
 pub(super) async fn handle_pets_create<S: PetsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_pets_create(&headers, body) {
+    let (parts, body) = request.into_parts();
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_pets_create(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::create(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::create(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_create(
     __headers: &HeaderMap,
@@ -496,17 +680,25 @@ fn build_pets_create(
 }
 pub(super) async fn handle_pets_search<S: PetsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_pets_search(&headers, body) {
+    let (parts, body) = request.into_parts();
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_pets_search(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::search(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::search(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_search(
     __headers: &HeaderMap,
@@ -518,17 +710,29 @@ fn build_pets_search(
 }
 pub(super) async fn handle_pets_read<S: PetsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_pets_read(&path, &headers) {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
+    let request = match build_pets_read(&path, &parts.headers) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::read(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::read(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_read(
     __path: &[(String, String)],
@@ -552,16 +756,29 @@ fn build_pets_read(
 }
 pub(super) async fn handle_pets_delete<S: PetsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
+    request: axum::extract::Request,
 ) -> Response {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
     let request = match build_pets_delete(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::delete(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::delete(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_delete(
     __path: &[(String, String)],
@@ -574,18 +791,33 @@ fn build_pets_delete(
 }
 pub(super) async fn handle_pets_update<S: PetsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_pets_update(&path, &headers, body) {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_pets_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_update(
     __path: &[(String, String)],
@@ -602,17 +834,33 @@ fn build_pets_update(
 }
 pub(super) async fn handle_pets_upload_photo<S: PetsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
     let request = match build_pets_upload_photo(&path, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as PetsApi>::upload_photo(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as PetsApi>::upload_photo(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_pets_upload_photo(
     __path: &[(String, String)],

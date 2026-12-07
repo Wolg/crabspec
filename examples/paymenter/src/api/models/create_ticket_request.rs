@@ -7,12 +7,8 @@ use super::*;
 pub struct CreateTicketRequest {
     pub subject: String,
     pub user_id: i64,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub department: Option<Option<CreateTicketRequestDepartment>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub department: rt::Presence<CreateTicketRequestDepartment>,
     pub priority: CreateTicketRequestPriority,
     pub status: CreateTicketRequestStatus,
 }

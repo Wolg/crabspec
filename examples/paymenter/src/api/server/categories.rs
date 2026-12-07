@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/categories`.
 #[derive(Debug, Clone)]
-pub struct CategoriesIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CategoriesIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `name`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `products.plans.prices`, `parent`, `parentCount`, `parentExists`, `children`, `childrenCount`, `childrenExists`. You can include multiple options by separating them with a comma.
@@ -30,6 +28,20 @@ pub enum CategoriesIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CategoriesIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CategoriesIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CategoriesIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -43,9 +55,7 @@ impl IntoResponse for CategoriesIndexResponse {
 }
 /// Input of `GET /v1/admin/categories/{category}`.
 #[derive(Debug, Clone)]
-pub struct CategoriesShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CategoriesShowRequest {
     /// The category ID
     pub category: i64,
     /// Available includes are `products.plans.prices`, `parent`, `parentCount`, `parentExists`, `children`, `childrenCount`, `childrenExists`. You can include multiple options by separating them with a comma.
@@ -63,6 +73,24 @@ pub enum CategoriesShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CategoriesShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CategoriesShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CategoriesShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -75,54 +103,54 @@ impl IntoResponse for CategoriesShowResponse {
         }
     }
 }
-/** Operations of `Categories`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Categories`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait CategoriesApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/categories`
     ///
     /// List Categories
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: CategoriesIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CategoriesIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CategoriesApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CategoriesIndexRequest,
+    ) -> impl Future<Output = Result<CategoriesIndexResponse, Self::Error>> + Send;
     /// `GET /v1/admin/categories/{category}`
     ///
     /// Show a specific category
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: CategoriesShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CategoriesShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CategoriesApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CategoriesShowRequest,
+    ) -> impl Future<Output = Result<CategoriesShowResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_categories_index<S: CategoriesApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_categories_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_categories_index(&*service, &parts.headers, &[]).await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_categories_index(auth, &query) {
+    let request = match build_categories_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CategoriesApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CategoriesApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_categories_index<S: Security>(
     service: &S,
@@ -155,10 +183,9 @@ async fn authenticate_categories_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_categories_index<P>(
-    auth: P,
+fn build_categories_index(
     __query: &[(String, String)],
-) -> Result<CategoriesIndexRequest<P>, rt::Problem> {
+) -> Result<CategoriesIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -191,7 +218,6 @@ fn build_categories_index<P>(
         None => None,
     };
     Ok(CategoriesIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -203,22 +229,36 @@ fn build_categories_index<P>(
 }
 pub(super) async fn handle_categories_show<S: CategoriesApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_categories_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_categories_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_categories_show(auth, &path, &query) {
+    let request = match build_categories_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CategoriesApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CategoriesApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_categories_show<S: Security>(
     service: &S,
@@ -251,11 +291,10 @@ async fn authenticate_categories_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_categories_show<P>(
-    auth: P,
+fn build_categories_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<CategoriesShowRequest<P>, rt::Problem> {
+) -> Result<CategoriesShowRequest, rt::Problem> {
     let category: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "category", raw)?,
         None => return Err(rt::missing("path", "category")),
@@ -265,7 +304,6 @@ fn build_categories_show<P>(
         None => None,
     };
     Ok(CategoriesShowRequest {
-        auth,
         category,
         include,
     })

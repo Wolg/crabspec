@@ -61,7 +61,7 @@ This writes the files you own, once:
 
 Add `pub mod handlers;` next to `pub mod api;`.
 
-Every stub answers `501 Not Implemented`, so the server compiles and runs before you write any logic.
+Every stub answers `501 Not Implemented`, so the server compiles and runs before you write any logic. The trait requires every method, so when the spec later adds an operation, `cargo build` points at it.
 
 ## 3. Fill in a handler
 
@@ -69,10 +69,10 @@ Every stub answers `501 Not Implemented`, so the server compiles and runs before
 impl TodosApi for App {
     type Error = rt::Error;
 
-    async fn read(&self, request: ReadRequest) -> Result<ReadResponse, Self::Error> {
+    async fn read(&self, _ctx: Ctx, request: ReadRequest) -> Result<ReadResponse, Self::Error> {
         Ok(match self.db.find(request.id).await? {
-            Some(todo) => ReadResponse::Ok(todo),
-            None => ReadResponse::NotFound(NotFound { message: "no such todo".into() }),
+            Some(todo) => ReadResponse::ok(todo),
+            None => ReadResponse::not_found(NotFound { message: "no such todo".into() }),
         })
     }
 }

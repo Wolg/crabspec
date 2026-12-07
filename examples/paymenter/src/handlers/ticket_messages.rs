@@ -16,9 +16,10 @@ impl TicketMessagesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: TicketMessagesIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketMessagesIndexRequest,
     ) -> Result<TicketMessagesIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketMessagesApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl TicketMessagesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: TicketMessagesStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketMessagesStoreRequest,
     ) -> Result<TicketMessagesStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketMessagesApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl TicketMessagesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: TicketMessagesShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketMessagesShowRequest,
     ) -> Result<TicketMessagesShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketMessagesApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl TicketMessagesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: TicketMessagesDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketMessagesDestroyRequest,
     ) -> Result<TicketMessagesDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketMessagesApi::destroy").into())
     }
 }

@@ -9,18 +9,10 @@ pub struct CreateInvoiceItemRequest {
     pub description: String,
     pub price: f64,
     pub quantity: i64,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reference_type: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reference_id: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub reference_type: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub reference_id: rt::Presence<i64>,
 }
 impl Serialize for CreateInvoiceItemRequest {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -50,7 +42,7 @@ impl rt::Validate for CreateInvoiceItemRequest {
             let p = rt::Path::Field(path, "quantity");
             rt::check_integer(&p, *v, Some(1), None, false, false, errors);
         }
-        if let Some(Some(v)) = &self.reference_type {
+        if let rt::Presence::Value(v) = &self.reference_type {
             let p = rt::Path::Field(path, "reference_type");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
         }

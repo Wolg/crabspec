@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/products`.
 #[derive(Debug, Clone)]
-pub struct ProductsIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct ProductsIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `name`, `sort`, `stock`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `category`, `categoryCount`, `categoryExists`, `plans.prices`, `services`, `servicesCount`, `servicesExists`. You can include multiple options by separating them with a comma.
@@ -33,6 +31,20 @@ pub enum ProductsIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl ProductsIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::ProductsIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for ProductsIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -46,9 +58,7 @@ impl IntoResponse for ProductsIndexResponse {
 }
 /// Input of `GET /v1/admin/products/{product}`.
 #[derive(Debug, Clone)]
-pub struct ProductsShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct ProductsShowRequest {
     /// The product ID
     pub product: i64,
     /// Available includes are `category`, `categoryCount`, `categoryExists`, `plans.prices`, `services`, `servicesCount`, `servicesExists`. You can include multiple options by separating them with a comma.
@@ -66,6 +76,24 @@ pub enum ProductsShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl ProductsShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::ProductsShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for ProductsShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -78,54 +106,53 @@ impl IntoResponse for ProductsShowResponse {
         }
     }
 }
-/** Operations of `Products`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Products`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait ProductsApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/products`
     ///
     /// List Products
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: ProductsIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<ProductsIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("ProductsApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: ProductsIndexRequest,
+    ) -> impl Future<Output = Result<ProductsIndexResponse, Self::Error>> + Send;
     /// `GET /v1/admin/products/{product}`
     ///
     /// Show a specific product
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: ProductsShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<ProductsShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("ProductsApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: ProductsShowRequest,
+    ) -> impl Future<Output = Result<ProductsShowResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_products_index<S: ProductsApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_products_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_products_index(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_products_index(auth, &query) {
+    let request = match build_products_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as ProductsApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as ProductsApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_products_index<S: Security>(
     service: &S,
@@ -158,10 +185,9 @@ async fn authenticate_products_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_products_index<P>(
-    auth: P,
+fn build_products_index(
     __query: &[(String, String)],
-) -> Result<ProductsIndexRequest<P>, rt::Problem> {
+) -> Result<ProductsIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -216,7 +242,6 @@ fn build_products_index<P>(
         None => None,
     };
     Ok(ProductsIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -231,22 +256,36 @@ fn build_products_index<P>(
 }
 pub(super) async fn handle_products_show<S: ProductsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_products_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_products_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_products_show(auth, &path, &query) {
+    let request = match build_products_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as ProductsApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as ProductsApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_products_show<S: Security>(
     service: &S,
@@ -279,11 +318,10 @@ async fn authenticate_products_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_products_show<P>(
-    auth: P,
+fn build_products_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<ProductsShowRequest<P>, rt::Problem> {
+) -> Result<ProductsShowRequest, rt::Problem> {
     let product: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "product", raw)?,
         None => return Err(rt::missing("path", "product")),
@@ -293,7 +331,6 @@ fn build_products_show<P>(
         None => None,
     };
     Ok(ProductsShowRequest {
-        auth,
         product,
         include,
     })

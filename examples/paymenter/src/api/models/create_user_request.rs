@@ -5,32 +5,16 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct CreateUserRequest {
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub first_name: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub last_name: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub first_name: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub last_name: rt::Presence<String>,
     pub email: String,
     pub password: String,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub email_verified_at: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub role_id: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub email_verified_at: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub role_id: rt::Presence<i64>,
 }
 impl Serialize for CreateUserRequest {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -45,11 +29,11 @@ impl<'de> Deserialize<'de> for CreateUserRequest {
 impl rt::Validate for CreateUserRequest {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
-        if let Some(Some(v)) = &self.first_name {
+        if let rt::Presence::Value(v) = &self.first_name {
             let p = rt::Path::Field(path, "first_name");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
         }
-        if let Some(Some(v)) = &self.last_name {
+        if let rt::Presence::Value(v) = &self.last_name {
             let p = rt::Path::Field(path, "last_name");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
         }
@@ -63,7 +47,7 @@ impl rt::Validate for CreateUserRequest {
             let p = rt::Path::Field(path, "password");
             rt::check_length(&p, v.chars().count(), Some(8u64), None, errors);
         }
-        if let Some(Some(v)) = &self.email_verified_at {
+        if let rt::Presence::Value(v) = &self.email_verified_at {
             let p = rt::Path::Field(path, "email_verified_at");
             rt::check_format(&p, v, rt::Format::DateTime, errors);
         }

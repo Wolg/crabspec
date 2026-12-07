@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/credits`.
 #[derive(Debug, Clone)]
-pub struct CreditsIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CreditsIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `currency_code`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `user`, `userCount`, `userExists`. You can include multiple options by separating them with a comma.
@@ -30,6 +28,20 @@ pub enum CreditsIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CreditsIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CreditsIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CreditsIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -43,9 +55,7 @@ impl IntoResponse for CreditsIndexResponse {
 }
 /// Input of `POST /v1/admin/credits`.
 #[derive(Debug, Clone)]
-pub struct CreditsStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CreditsStoreRequest {
     /// Request body.
     pub body: models::CreateCreditRequest,
 }
@@ -58,6 +68,20 @@ pub enum CreditsStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl CreditsStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CreditsStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for CreditsStoreResponse {
     fn into_response(self) -> Response {
@@ -72,9 +96,7 @@ impl IntoResponse for CreditsStoreResponse {
 }
 /// Input of `GET /v1/admin/credits/{credit}`.
 #[derive(Debug, Clone)]
-pub struct CreditsShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CreditsShowRequest {
     /// The credit ID
     pub credit: i64,
     /// Available includes are `user`, `userCount`, `userExists`. You can include multiple options by separating them with a comma.
@@ -92,6 +114,24 @@ pub enum CreditsShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CreditsShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CreditsShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CreditsShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -106,9 +146,7 @@ impl IntoResponse for CreditsShowResponse {
 }
 /// Input of `PUT /v1/admin/credits/{credit}`.
 #[derive(Debug, Clone)]
-pub struct CreditsUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CreditsUpdateRequest {
     /// The credit ID
     pub credit: i64,
     /// Request body.
@@ -126,6 +164,24 @@ pub enum CreditsUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CreditsUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::CreditsUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CreditsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -140,9 +196,7 @@ impl IntoResponse for CreditsUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/credits/{credit}`.
 #[derive(Debug, Clone)]
-pub struct CreditsDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct CreditsDestroyRequest {
     /// The credit ID
     pub credit: i64,
 }
@@ -158,6 +212,24 @@ pub enum CreditsDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl CreditsDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for CreditsDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -170,90 +242,77 @@ impl IntoResponse for CreditsDestroyResponse {
         }
     }
 }
-/** Operations of `Credits`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Credits`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait CreditsApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/credits`
     ///
     /// List Credits
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: CreditsIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CreditsIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CreditsApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsIndexRequest,
+    ) -> impl Future<Output = Result<CreditsIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/credits`
     ///
     /// Create a new credit
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: CreditsStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CreditsStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CreditsApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsStoreRequest,
+    ) -> impl Future<Output = Result<CreditsStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/credits/{credit}`
     ///
     /// Show a specific credit
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: CreditsShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CreditsShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CreditsApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsShowRequest,
+    ) -> impl Future<Output = Result<CreditsShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/credits/{credit}`
     ///
     /// Update a specific credit
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: CreditsUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CreditsUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CreditsApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsUpdateRequest,
+    ) -> impl Future<Output = Result<CreditsUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/credits/{credit}`
     ///
     /// Delete a specific credit
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: CreditsDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CreditsDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("CreditsApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsDestroyRequest,
+    ) -> impl Future<Output = Result<CreditsDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_credits_index<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_credits_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_credits_index(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_credits_index(auth, &query) {
+    let request = match build_credits_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CreditsApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CreditsApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_credits_index<S: Security>(
     service: &S,
@@ -286,10 +345,9 @@ async fn authenticate_credits_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_credits_index<P>(
-    auth: P,
+fn build_credits_index(
     __query: &[(String, String)],
-) -> Result<CreditsIndexRequest<P>, rt::Problem> {
+) -> Result<CreditsIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -324,7 +382,6 @@ fn build_credits_index<P>(
         None => None,
     };
     Ok(CreditsIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -336,25 +393,28 @@ fn build_credits_index<P>(
 }
 pub(super) async fn handle_credits_store<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_credits_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_credits_store(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_credits_store(auth, &headers, body) {
+    let request = match build_credits_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CreditsApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CreditsApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_credits_store<S: Security>(
     service: &S,
@@ -387,33 +447,46 @@ async fn authenticate_credits_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_credits_store<P>(
-    auth: P,
+fn build_credits_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<CreditsStoreRequest<P>, rt::Problem> {
+) -> Result<CreditsStoreRequest, rt::Problem> {
     let body = rt::json_body::<models::CreateCreditRequest>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(CreditsStoreRequest { auth, body })
+    Ok(CreditsStoreRequest { body })
 }
 pub(super) async fn handle_credits_show<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_credits_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_credits_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_credits_show(auth, &path, &query) {
+    let request = match build_credits_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CreditsApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CreditsApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_credits_show<S: Security>(
     service: &S,
@@ -446,11 +519,10 @@ async fn authenticate_credits_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_credits_show<P>(
-    auth: P,
+fn build_credits_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<CreditsShowRequest<P>, rt::Problem> {
+) -> Result<CreditsShowRequest, rt::Problem> {
     let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
@@ -460,33 +532,42 @@ fn build_credits_show<P>(
         None => None,
     };
     Ok(CreditsShowRequest {
-        auth,
         credit,
         include,
     })
 }
 pub(super) async fn handle_credits_update<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_credits_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_credits_update(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_credits_update(auth, &path, &headers, body) {
+    let request = match build_credits_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CreditsApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CreditsApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_credits_update<S: Security>(
     service: &S,
@@ -519,40 +600,49 @@ async fn authenticate_credits_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_credits_update<P>(
-    auth: P,
+fn build_credits_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<CreditsUpdateRequest<P>, rt::Problem> {
+) -> Result<CreditsUpdateRequest, rt::Problem> {
     let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
     };
     let body = rt::json_body::<models::UpdateCreditRequest>(__headers, &__body, false)?;
     Ok(CreditsUpdateRequest {
-        auth,
         credit,
         body,
     })
 }
 pub(super) async fn handle_credits_destroy<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_credits_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_credits_destroy(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_credits_destroy(auth, &path) {
+    let request = match build_credits_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as CreditsApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as CreditsApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_credits_destroy<S: Security>(
     service: &S,
@@ -585,16 +675,12 @@ async fn authenticate_credits_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_credits_destroy<P>(
-    auth: P,
+fn build_credits_destroy(
     __path: &[(String, String)],
-) -> Result<CreditsDestroyRequest<P>, rt::Problem> {
+) -> Result<CreditsDestroyRequest, rt::Problem> {
     let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
     };
-    Ok(CreditsDestroyRequest {
-        auth,
-        credit,
-    })
+    Ok(CreditsDestroyRequest { credit })
 }

@@ -12,6 +12,12 @@ pub enum HealthResponse {
     /// `204` ok
     NoContent,
 }
+impl HealthResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+}
 impl IntoResponse for HealthResponse {
     fn into_response(self) -> Response {
         match self {
@@ -21,15 +27,18 @@ impl IntoResponse for HealthResponse {
 }
 /// Input of `GET /me`.
 #[derive(Debug, Clone)]
-pub struct MeRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct MeRequest {}
 /// Responses of `GET /me`.
 #[derive(Debug)]
 pub enum MeResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl MeResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for MeResponse {
     fn into_response(self) -> Response {
@@ -40,15 +49,18 @@ impl IntoResponse for MeResponse {
 }
 /// Input of `GET /admin/stats`.
 #[derive(Debug, Clone)]
-pub struct AdminStatsRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct AdminStatsRequest {}
 /// Responses of `GET /admin/stats`.
 #[derive(Debug)]
 pub enum AdminStatsResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl AdminStatsResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for AdminStatsResponse {
     fn into_response(self) -> Response {
@@ -59,15 +71,18 @@ impl IntoResponse for AdminStatsResponse {
 }
 /// Input of `GET /feed`.
 #[derive(Debug, Clone)]
-pub struct FeedRequest<P> {
-    /// Who is calling: `None` when the request carried no credentials (the spec allows it).
-    pub auth: Option<P>,
-}
+pub struct FeedRequest {}
 /// Responses of `GET /feed`.
 #[derive(Debug)]
 pub enum FeedResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl FeedResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for FeedResponse {
     fn into_response(self) -> Response {
@@ -78,9 +93,7 @@ impl IntoResponse for FeedResponse {
 }
 /// Input of `POST /uploads`.
 #[derive(Debug, Clone)]
-pub struct UploadRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UploadRequest {
     /// Request body.
     pub body: models::UploadBody,
 }
@@ -89,6 +102,12 @@ pub struct UploadRequest<P> {
 pub enum UploadResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl UploadResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for UploadResponse {
     fn into_response(self) -> Response {
@@ -99,15 +118,18 @@ impl IntoResponse for UploadResponse {
 }
 /// Input of `GET /partner`.
 #[derive(Debug, Clone)]
-pub struct PartnerRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct PartnerRequest {}
 /// Responses of `GET /partner`.
 #[derive(Debug)]
 pub enum PartnerResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl PartnerResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for PartnerResponse {
     fn into_response(self) -> Response {
@@ -118,15 +140,18 @@ impl IntoResponse for PartnerResponse {
 }
 /// Input of `GET /tls`.
 #[derive(Debug, Clone)]
-pub struct TlsOnlyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct TlsOnlyRequest {}
 /// Responses of `GET /tls`.
 #[derive(Debug)]
 pub enum TlsOnlyResponse {
     /// `204` ok
     NoContent,
+}
+impl TlsOnlyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for TlsOnlyResponse {
     fn into_response(self) -> Response {
@@ -137,15 +162,18 @@ impl IntoResponse for TlsOnlyResponse {
 }
 /// Input of `GET /combo`.
 #[derive(Debug, Clone)]
-pub struct ComboRequest<P> {
-    /// Who is calling: `None` when the request carried no credentials (the spec allows it).
-    pub auth: Option<P>,
-}
+pub struct ComboRequest {}
 /// Responses of `GET /combo`.
 #[derive(Debug)]
 pub enum ComboResponse {
     /// `200` ok
     Ok(models::Caller),
+}
+impl ComboResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Caller) -> Self {
+        Self::Ok(body)
+    }
 }
 impl IntoResponse for ComboResponse {
     fn into_response(self) -> Response {
@@ -156,15 +184,18 @@ impl IntoResponse for ComboResponse {
 }
 /// Input of `GET /self`.
 #[derive(Debug, Clone)]
-pub struct SelfRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct SelfRequest {}
 /// Responses of `GET /self`.
 #[derive(Debug)]
 pub enum SelfResponse {
     /// `204` ok
     NoContent,
+}
+impl SelfResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for SelfResponse {
     fn into_response(self) -> Response {
@@ -175,15 +206,18 @@ impl IntoResponse for SelfResponse {
 }
 /// Input of `GET /authenticate-feed`.
 #[derive(Debug, Clone)]
-pub struct AuthenticateFeedRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct AuthenticateFeedRequest {}
 /// Responses of `GET /authenticate-feed`.
 #[derive(Debug)]
 pub enum AuthenticateFeedResponse {
     /// `204` ok
     NoContent,
+}
+impl AuthenticateFeedResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for AuthenticateFeedResponse {
     fn into_response(self) -> Response {
@@ -194,15 +228,18 @@ impl IntoResponse for AuthenticateFeedResponse {
 }
 /// Input of `GET /build-me`.
 #[derive(Debug, Clone)]
-pub struct BuildMeRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct BuildMeRequest {}
 /// Responses of `GET /build-me`.
 #[derive(Debug)]
 pub enum BuildMeResponse {
     /// `204` ok
     NoContent,
+}
+impl BuildMeResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for BuildMeResponse {
     fn into_response(self) -> Response {
@@ -213,15 +250,18 @@ impl IntoResponse for BuildMeResponse {
 }
 /// Input of `GET /partial-undeclared`.
 #[derive(Debug, Clone)]
-pub struct PartialUndeclaredRequest<P> {
-    /// Who is calling: `None` when the request carried no credentials (the spec allows it).
-    pub auth: Option<P>,
-}
+pub struct PartialUndeclaredRequest {}
 /// Responses of `GET /partial-undeclared`.
 #[derive(Debug)]
 pub enum PartialUndeclaredResponse {
     /// `204` ok
     NoContent,
+}
+impl PartialUndeclaredResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for PartialUndeclaredResponse {
     fn into_response(self) -> Response {
@@ -232,15 +272,18 @@ impl IntoResponse for PartialUndeclaredResponse {
 }
 /// Input of `GET /cookie-optional`.
 #[derive(Debug, Clone)]
-pub struct CookieOptionalRequest<P> {
-    /// Who is calling: `None` when the request carried no credentials (the spec allows it).
-    pub auth: Option<P>,
-}
+pub struct CookieOptionalRequest {}
 /// Responses of `GET /cookie-optional`.
 #[derive(Debug)]
 pub enum CookieOptionalResponse {
     /// `204` ok
     NoContent,
+}
+impl CookieOptionalResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for CookieOptionalResponse {
     fn into_response(self) -> Response {
@@ -251,15 +294,18 @@ impl IntoResponse for CookieOptionalResponse {
 }
 /// Input of `GET /reports`.
 #[derive(Debug, Clone)]
-pub struct ReportsRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
-}
+pub struct ReportsRequest {}
 /// Responses of `GET /reports`.
 #[derive(Debug)]
 pub enum ReportsResponse {
     /// `204` ok
     NoContent,
+}
+impl ReportsResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
 }
 impl IntoResponse for ReportsResponse {
     fn into_response(self) -> Response {
@@ -268,212 +314,166 @@ impl IntoResponse for ReportsResponse {
         }
     }
 }
-/** Operations of `Default`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Default`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait DefaultApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /health`
     ///
     /// Opts out of the global requirement.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn health(
         &self,
+        ctx: rt::Ctx,
         request: HealthRequest,
-    ) -> impl Future<Output = Result<HealthResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::health").into()) }
-    }
+    ) -> impl Future<Output = Result<HealthResponse, Self::Error>> + Send;
     /// `GET /me`
     ///
     /// Inherits the global bearer requirement.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn me(
         &self,
-        request: MeRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<MeResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::me").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: MeRequest,
+    ) -> impl Future<Output = Result<MeResponse, Self::Error>> + Send;
     /// `GET /admin/stats`
     ///
     /// OAuth2 token with a scope.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn admin_stats(
         &self,
-        request: AdminStatsRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AdminStatsResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::admin_stats").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AdminStatsRequest,
+    ) -> impl Future<Output = Result<AdminStatsResponse, Self::Error>> + Send;
     /// `GET /feed`
     ///
     /// Anonymous, or a bearer token.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn feed(
         &self,
-        request: FeedRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<FeedResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::feed").into()) }
-    }
+        ctx: rt::Ctx<Option<Self::Principal>>,
+        request: FeedRequest,
+    ) -> impl Future<Output = Result<FeedResponse, Self::Error>> + Send;
     /// `POST /uploads`
     ///
     /// Any one of four schemes; the body must not be read before authentication.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn upload(
         &self,
-        request: UploadRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UploadResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::upload").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UploadRequest,
+    ) -> impl Future<Output = Result<UploadResponse, Self::Error>> + Send;
     /// `GET /partner`
     ///
     /// Two schemes required together.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn partner(
         &self,
-        request: PartnerRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<PartnerResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::partner").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: PartnerRequest,
+    ) -> impl Future<Output = Result<PartnerResponse, Self::Error>> + Send;
     /// `GET /tls`
     ///
     /// mutualTLS can't be checked from the request, so this never passes.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn tls_only(
         &self,
-        request: TlsOnlyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TlsOnlyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::tls_only").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TlsOnlyRequest,
+    ) -> impl Future<Output = Result<TlsOnlyResponse, Self::Error>> + Send;
     /// `GET /combo`
     ///
     /// Anonymous, or a bearer token and an API key together.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn combo(
         &self,
-        request: ComboRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<ComboResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::combo").into()) }
-    }
+        ctx: rt::Ctx<Option<Self::Principal>>,
+        request: ComboRequest,
+    ) -> impl Future<Output = Result<ComboResponse, Self::Error>> + Send;
     /// `GET /self`
     ///
     /// Names that collide with generated code (`Operation::Self`).
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn self_(
         &self,
-        request: SelfRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<SelfResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::self_").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: SelfRequest,
+    ) -> impl Future<Output = Result<SelfResponse, Self::Error>> + Send;
     /// `GET /authenticate-feed`
     ///
     /// Would collide with `feed`'s authentication helper.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn authenticate_feed(
         &self,
-        request: AuthenticateFeedRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AuthenticateFeedResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::authenticate_feed").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AuthenticateFeedRequest,
+    ) -> impl Future<Output = Result<AuthenticateFeedResponse, Self::Error>> + Send;
     /// `GET /build-me`
     ///
     /// Would collide with `me`'s request builder.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn build_me(
         &self,
-        request: BuildMeRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<BuildMeResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::build_me").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: BuildMeRequest,
+    ) -> impl Future<Output = Result<BuildMeResponse, Self::Error>> + Send;
     /// `GET /partial-undeclared`
     ///
     /// An alternative naming an undeclared scheme, or anonymous.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn partial_undeclared(
         &self,
-        request: PartialUndeclaredRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<PartialUndeclaredResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::partial_undeclared").into()) }
-    }
+        ctx: rt::Ctx<Option<Self::Principal>>,
+        request: PartialUndeclaredRequest,
+    ) -> impl Future<Output = Result<PartialUndeclaredResponse, Self::Error>> + Send;
     /// `GET /cookie-optional`
     ///
     /// A session cookie, or anonymous.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn cookie_optional(
         &self,
-        request: CookieOptionalRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<CookieOptionalResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::cookie_optional").into()) }
-    }
+        ctx: rt::Ctx<Option<Self::Principal>>,
+        request: CookieOptionalRequest,
+    ) -> impl Future<Output = Result<CookieOptionalResponse, Self::Error>> + Send;
     /// `GET /reports`
     ///
     /// Either of two scopes.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn reports(
         &self,
-        request: ReportsRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<ReportsResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("DefaultApi::reports").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: ReportsRequest,
+    ) -> impl Future<Output = Result<ReportsResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_health<S: DefaultApi>(
     State(service): State<Arc<S>>,
+    request: axum::extract::Request,
 ) -> Response {
+    let (parts, _) = request.into_parts();
+    let auth = ();
     let request = match build_health() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::health(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::health(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_health() -> Result<HealthRequest, rt::Problem> {
     Ok(HealthRequest {})
 }
 pub(super) async fn handle_me<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_me(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_me(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_me(auth) {
+    let request = match build_me() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::me(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::me(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_me<S: Security>(
     service: &S,
@@ -504,25 +504,29 @@ async fn authenticate_me<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_me<P>(auth: P) -> Result<MeRequest<P>, rt::Problem> {
-    Ok(MeRequest { auth })
+fn build_me() -> Result<MeRequest, rt::Problem> {
+    Ok(MeRequest {})
 }
 pub(super) async fn handle_admin_stats<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_admin_stats(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_admin_stats(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_admin_stats(auth) {
+    let request = match build_admin_stats() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::admin_stats(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::admin_stats(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_admin_stats<S: Security>(
     service: &S,
@@ -555,25 +559,29 @@ async fn authenticate_admin_stats<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_admin_stats<P>(auth: P) -> Result<AdminStatsRequest<P>, rt::Problem> {
-    Ok(AdminStatsRequest { auth })
+fn build_admin_stats() -> Result<AdminStatsRequest, rt::Problem> {
+    Ok(AdminStatsRequest {})
 }
 pub(super) async fn handle_feed<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_feed(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_feed(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_feed(auth) {
+    let request = match build_feed() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::feed(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::feed(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_feed<S: Security>(
     service: &S,
@@ -609,31 +617,37 @@ async fn authenticate_feed<S: Security>(
     }
     Ok(None)
 }
-fn build_feed<P>(auth: Option<P>) -> Result<FeedRequest<P>, rt::Problem> {
-    Ok(FeedRequest { auth })
+fn build_feed() -> Result<FeedRequest, rt::Problem> {
+    Ok(FeedRequest {})
 }
 pub(super) async fn handle_upload<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_upload(&*service, &headers, &query).await {
+    let (parts, body) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_upload(&*service, &parts.headers, &query).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_upload(auth, &headers, body) {
+    let request = match build_upload(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::upload(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::upload(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_upload<S: Security>(
     service: &S,
@@ -731,31 +745,34 @@ async fn authenticate_upload<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_upload<P>(
-    auth: P,
+fn build_upload(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<UploadRequest<P>, rt::Problem> {
+) -> Result<UploadRequest, rt::Problem> {
     let body = rt::json_body::<models::UploadBody>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(UploadRequest { auth, body })
+    Ok(UploadRequest { body })
 }
 pub(super) async fn handle_partner<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_partner(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_partner(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_partner(auth) {
+    let request = match build_partner() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::partner(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::partner(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_partner<S: Security>(
     service: &S,
@@ -810,25 +827,29 @@ async fn authenticate_partner<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_partner<P>(auth: P) -> Result<PartnerRequest<P>, rt::Problem> {
-    Ok(PartnerRequest { auth })
+fn build_partner() -> Result<PartnerRequest, rt::Problem> {
+    Ok(PartnerRequest {})
 }
 pub(super) async fn handle_tls_only<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tls_only(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_tls_only(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_tls_only(auth) {
+    let request = match build_tls_only() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::tls_only(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::tls_only(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tls_only<S: Security>(
     service: &S,
@@ -839,25 +860,29 @@ async fn authenticate_tls_only<S: Security>(
     let _ = service;
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tls_only<P>(auth: P) -> Result<TlsOnlyRequest<P>, rt::Problem> {
-    Ok(TlsOnlyRequest { auth })
+fn build_tls_only() -> Result<TlsOnlyRequest, rt::Problem> {
+    Ok(TlsOnlyRequest {})
 }
 pub(super) async fn handle_combo<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_combo(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_combo(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_combo(auth) {
+    let request = match build_combo() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::combo(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::combo(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_combo<S: Security>(
     service: &S,
@@ -911,25 +936,29 @@ async fn authenticate_combo<S: Security>(
     }
     Ok(None)
 }
-fn build_combo<P>(auth: Option<P>) -> Result<ComboRequest<P>, rt::Problem> {
-    Ok(ComboRequest { auth })
+fn build_combo() -> Result<ComboRequest, rt::Problem> {
+    Ok(ComboRequest {})
 }
 pub(super) async fn handle_self_<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_self_(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_self_(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_self_(auth) {
+    let request = match build_self_() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::self_(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::self_(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_self_<S: Security>(
     service: &S,
@@ -962,25 +991,32 @@ async fn authenticate_self_<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_self_<P>(auth: P) -> Result<SelfRequest<P>, rt::Problem> {
-    Ok(SelfRequest { auth })
+fn build_self_() -> Result<SelfRequest, rt::Problem> {
+    Ok(SelfRequest {})
 }
 pub(super) async fn handle_authenticate_feed<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_authenticate_feed(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_authenticate_feed(&*service, &parts.headers, &[]).await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_authenticate_feed(auth) {
+    let request = match build_authenticate_feed() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::authenticate_feed(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::authenticate_feed(&service, ctx, request)
+        .await
+    {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_authenticate_feed<S: Security>(
     service: &S,
@@ -1013,27 +1049,29 @@ async fn authenticate_authenticate_feed<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_authenticate_feed<P>(
-    auth: P,
-) -> Result<AuthenticateFeedRequest<P>, rt::Problem> {
-    Ok(AuthenticateFeedRequest { auth })
+fn build_authenticate_feed() -> Result<AuthenticateFeedRequest, rt::Problem> {
+    Ok(AuthenticateFeedRequest {})
 }
 pub(super) async fn handle_build_me<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_build_me(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_build_me(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_build_me(auth) {
+    let request = match build_build_me() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::build_me(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::build_me(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_build_me<S: Security>(
     service: &S,
@@ -1066,25 +1104,33 @@ async fn authenticate_build_me<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_build_me<P>(auth: P) -> Result<BuildMeRequest<P>, rt::Problem> {
-    Ok(BuildMeRequest { auth })
+fn build_build_me() -> Result<BuildMeRequest, rt::Problem> {
+    Ok(BuildMeRequest {})
 }
 pub(super) async fn handle_partial_undeclared<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_partial_undeclared(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_partial_undeclared(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_partial_undeclared(auth) {
+    let request = match build_partial_undeclared() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::partial_undeclared(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::partial_undeclared(&service, ctx, request)
+        .await
+    {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_partial_undeclared<S: Security>(
     service: &S,
@@ -1098,27 +1144,30 @@ async fn authenticate_partial_undeclared<S: Security>(
     }
     Ok(None)
 }
-fn build_partial_undeclared<P>(
-    auth: Option<P>,
-) -> Result<PartialUndeclaredRequest<P>, rt::Problem> {
-    Ok(PartialUndeclaredRequest { auth })
+fn build_partial_undeclared() -> Result<PartialUndeclaredRequest, rt::Problem> {
+    Ok(PartialUndeclaredRequest {})
 }
 pub(super) async fn handle_cookie_optional<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_cookie_optional(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_cookie_optional(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_cookie_optional(auth) {
+    let request = match build_cookie_optional() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::cookie_optional(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::cookie_optional(&service, ctx, request).await
+    {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_cookie_optional<S: Security>(
     service: &S,
@@ -1156,27 +1205,29 @@ async fn authenticate_cookie_optional<S: Security>(
     }
     Ok(None)
 }
-fn build_cookie_optional<P>(
-    auth: Option<P>,
-) -> Result<CookieOptionalRequest<P>, rt::Problem> {
-    Ok(CookieOptionalRequest { auth })
+fn build_cookie_optional() -> Result<CookieOptionalRequest, rt::Problem> {
+    Ok(CookieOptionalRequest {})
 }
 pub(super) async fn handle_reports<S: DefaultApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_reports(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let auth = match authenticate_reports(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_reports(auth) {
+    let request = match build_reports() {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as DefaultApi>::reports(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as DefaultApi>::reports(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_reports<S: Security>(
     service: &S,
@@ -1228,6 +1279,6 @@ async fn authenticate_reports<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_reports<P>(auth: P) -> Result<ReportsRequest<P>, rt::Problem> {
-    Ok(ReportsRequest { auth })
+fn build_reports() -> Result<ReportsRequest, rt::Problem> {
+    Ok(ReportsRequest {})
 }

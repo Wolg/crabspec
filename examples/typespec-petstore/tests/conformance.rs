@@ -544,6 +544,27 @@ async fn deeply_nested_union_body_is_answered_quickly() {
 }
 
 #[tokio::test]
+async fn undeclared_response_headers_come_from_the_context() {
+    let app = typespec_petstore::app();
+    let created = post(&app, "/pets", json!({"kind": "cat", "name": "Tom", "status": "available", "indoor": true})).await;
+    let reply = get(&app, &format!("/pets/{}", created.body["id"])).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.headers["cache-control"], "no-cache");
+    let cookies: Vec<_> = reply.headers.get_all("set-cookie").iter().collect();
+    assert_eq!(cookies, ["seen=1", "theme=dark"]);
+    // Also on responses that aren't 200.
+    assert_eq!(get(&app, "/pets/999").await.headers["cache-control"], "no-cache");
+}
+
+#[tokio::test]
+async fn axums_body_limit_applies() {
+    let app = typespec_petstore::app().layer(axum::extract::DefaultBodyLimit::max(16));
+    let reply = post(&app, "/pets", json!({"kind": "cat", "name": "a name long enough", "status": "available", "indoor": true})).await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(reply.body["title"].is_string(), "a JSON problem: {}", reply.body);
+}
+
+#[tokio::test]
 async fn malformed_leaf_under_nested_unions_is_answered_quickly() {
     let app = typespec_petstore::app();
     // Under the nesting limit, but the leaf parses as no variant: every level fails, and

@@ -16,9 +16,10 @@ impl CategoriesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: CategoriesIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CategoriesIndexRequest,
     ) -> Result<CategoriesIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CategoriesApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl CategoriesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: CategoriesShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CategoriesShowRequest,
     ) -> Result<CategoriesShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CategoriesApi::show").into())
     }
 }

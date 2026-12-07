@@ -73,7 +73,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     );
     let _ = writeln!(
         w,
-        "- Write methods as plain `async fn`. Return a variant of the operation's `*Response` enum; the status code, headers and JSON are handled for you."
+        "- Write methods as plain `async fn(&self, ctx, request)`: `request` is the typed input, `ctx.auth` the caller, `ctx.parts` the raw request (headers, extensions). Build responses with the `*Response` constructors (`ReadResponse::ok(body)`, `.with_etag(..)`); the status code, headers and JSON are handled for you."
     );
     let _ = writeln!(
         w,
@@ -85,12 +85,12 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     );
     let _ = writeln!(
         w,
-        "- Methods you don't implement answer `501 Not Implemented`, so the server compiles at every step."
+        "- Every trait method must be implemented: an operation added to the spec is a compile error until it has a handler. `crabspec scaffold` writes stubs that answer `501 Not Implemented` until filled in."
     );
     if secured {
         let _ = writeln!(
             w,
-            "- Secured operations need the `Security` trait. crabspec extracts each credential; your methods decide who it belongs to and return `rt::AuthError::Invalid` (401) or `Forbidden` (403). The caller arrives as `request.auth`."
+            "- Secured operations need the `Security` trait. crabspec extracts each credential; your methods decide who it belongs to and return `rt::AuthError::Invalid` (401) or `Forbidden` (403). The caller arrives as `ctx.auth`."
         );
     }
     let _ = writeln!(

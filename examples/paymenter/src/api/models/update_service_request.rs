@@ -35,18 +35,10 @@ pub struct UpdateServiceRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub status: Option<UpdateServiceRequestStatus>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub expires_at: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub suspend_hold_until: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub expires_at: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub suspend_hold_until: rt::Presence<String>,
     #[serde(
         default,
         deserialize_with = "rt::non_null",
@@ -59,24 +51,12 @@ pub struct UpdateServiceRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub price: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub coupon_id: Option<Option<i64>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub subscription_id: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub order_id: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub coupon_id: rt::Presence<i64>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub subscription_id: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub order_id: rt::Presence<i64>,
 }
 impl Serialize for UpdateServiceRequest {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -95,11 +75,11 @@ impl rt::Validate for UpdateServiceRequest {
             let p = rt::Path::Field(path, "quantity");
             rt::check_integer(&p, *v, Some(1), None, false, false, errors);
         }
-        if let Some(Some(v)) = &self.expires_at {
+        if let rt::Presence::Value(v) = &self.expires_at {
             let p = rt::Path::Field(path, "expires_at");
             rt::check_format(&p, v, rt::Format::DateTime, errors);
         }
-        if let Some(Some(v)) = &self.suspend_hold_until {
+        if let rt::Presence::Value(v) = &self.suspend_hold_until {
             let p = rt::Path::Field(path, "suspend_hold_until");
             rt::check_format(&p, v, rt::Format::DateTime, errors);
         }
@@ -107,7 +87,7 @@ impl rt::Validate for UpdateServiceRequest {
             let p = rt::Path::Field(path, "price");
             rt::check_number(&p, *v, Some(0f64), None, false, false, errors);
         }
-        if let Some(Some(v)) = &self.subscription_id {
+        if let rt::Presence::Value(v) = &self.subscription_id {
             let p = rt::Path::Field(path, "subscription_id");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
         }

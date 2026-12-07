@@ -77,7 +77,7 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
 
             use axum::Router;
             use axum::body::{Body, Bytes};
-            use axum::extract::{Query, State};
+            use axum::extract::{FromRequestParts, Query, State};
             use axum::http::{HeaderMap, StatusCode};
             use axum::response::{IntoResponse, Response};
 
@@ -112,6 +112,16 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
         ));
     }
     files
+}
+
+/// The `ctx` argument's type: the caller is `principal` when authentication is required,
+/// `Option<principal>` when anonymous access is allowed, and `()` without security.
+pub(crate) fn ctx_ty(op: &Operation, principal: TokenStream) -> TokenStream {
+    match &op.security {
+        Some(security) if security.anonymous => quote!(rt::Ctx<Option<#principal>>),
+        Some(_) => quote!(rt::Ctx<#principal>),
+        None => quote!(rt::Ctx),
+    }
 }
 
 pub(crate) fn request_name(op: &Operation) -> proc_macro2::Ident {
@@ -163,24 +173,9 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
         quote!(#[doc = #doc] pub body: #ty,)
     });
     let request_doc = format!(" Input of `{} {}`.", op.http_method.to_uppercase(), op.path);
-    let (generics, auth_field) = match &op.security {
-        Some(security) => {
-            let ty = if security.anonymous {
-                quote!(Option<P>)
-            } else {
-                quote!(P)
-            };
-            let doc = if security.anonymous {
-                " Who is calling: `None` when the request carried no credentials (the spec allows it)."
-            } else {
-                " Who is calling, as returned by your [`Security`] implementation."
-            };
-            (quote!(<P>), quote!(#[doc = #doc] pub auth: #ty,))
-        }
-        None => (quote!(), quote!()),
-    };
 
     let variants = op.responses.iter().map(response_variant);
+    let constructors = response_constructors(op);
     let arms = op.responses.iter().map(|r| response_arm(r, models));
     let response_doc = format!(
         " Responses of `{} {}`.",
@@ -190,8 +185,7 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
     quote! {
         #[doc = #request_doc]
         #[derive(Debug, Clone)]
-        pub struct #request #generics {
-            #auth_field
+        pub struct #request {
             #(#fields)*
             #body
         }
@@ -202,6 +196,8 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
             #(#variants)*
         }
 
+        #constructors
+
         impl IntoResponse for #response {
             fn into_response(self) -> Response {
                 match self {
@@ -209,6 +205,160 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
                 }
             }
         }
+    }
+}
+
+/// `impl Response { fn ok(body) -> Self, ..., fn with_etag(self, value) -> Self }`: one
+/// constructor per variant (status if it's a range or `default`, then the body, then
+/// required headers), and a setter per optional header. Code built on these keeps compiling
+/// when the spec adds an optional header, which changes the variant's shape.
+fn response_constructors(op: &Operation) -> TokenStream {
+    let response = response_name(op);
+    let constructors = op.responses.iter().map(|r| {
+        let variant = ident(&r.variant);
+        let method = ident(&snake(&r.variant));
+        let fixed = matches!(r.status, Status::Code(_));
+        let mut params = Vec::new();
+        let mut fields = Vec::new();
+        if !fixed {
+            params.push(quote!(status: StatusCode));
+            fields.push(quote!(status));
+        }
+        if let Some(body) = &r.body {
+            let ty = response_body_ty(body);
+            params.push(quote!(body: #ty));
+            fields.push(quote!(body));
+        }
+        for h in &r.headers {
+            let name = ident(&h.ident);
+            if h.required {
+                let ty = header_ty(h);
+                params.push(quote!(#name: #ty));
+                fields.push(quote!(#name));
+            } else {
+                fields.push(quote!(#name: None));
+            }
+        }
+        let value = if fixed && r.headers.is_empty() {
+            match &r.body {
+                Some(_) => quote!(Self::#variant(body)),
+                None => quote!(Self::#variant),
+            }
+        } else {
+            quote!(Self::#variant { #(#fields),* })
+        };
+        let doc = format!(" The `{}` response.", status_label(&r.status));
+        quote! {
+            #[doc = #doc]
+            pub fn #method(#(#params),*) -> Self {
+                #value
+            }
+        }
+    });
+    // Setters for optional headers. A header declared with one type gets one setter,
+    // `with_<header>`, that sets it on every response declaring it. A header declared with
+    // different types on different responses gets one setter per response instead,
+    // `with_<header>_for_<response>`, so no setter's type depends on response order.
+    // Method names are unique across the impl (`X-Foo` and `X_Foo` can't both be `with_x_foo`).
+    struct Target {
+        variant: proc_macro2::Ident,
+        variant_name: String,
+        field: proc_macro2::Ident,
+        ty: TokenStream,
+    }
+    let mut by_wire: IndexMap<String, Vec<Target>> = IndexMap::new();
+    for r in &op.responses {
+        for h in r.headers.iter().filter(|h| !h.required) {
+            by_wire
+                .entry(h.wire.to_ascii_lowercase())
+                .or_default()
+                .push(Target {
+                    variant: ident(&r.variant),
+                    variant_name: r.variant.clone(),
+                    field: ident(&h.ident),
+                    ty: ty_tokens(&h.ty, &models_prefix()),
+                });
+        }
+    }
+    let mut taken: std::collections::HashSet<String> =
+        op.responses.iter().map(|r| snake(&r.variant)).collect();
+    let all = op.responses.len();
+    let mut setters = Vec::new();
+    for (wire, targets) in &by_wire {
+        let same_type = targets
+            .iter()
+            .all(|t| t.ty.to_string() == targets[0].ty.to_string());
+        let groups: Vec<(String, Vec<&Target>)> = if same_type {
+            vec![(format!("with_{}", snake(wire)), targets.iter().collect())]
+        } else {
+            targets
+                .iter()
+                .map(|t| {
+                    (
+                        format!("with_{}_for_{}", snake(wire), snake(&t.variant_name)),
+                        vec![t],
+                    )
+                })
+                .collect()
+        };
+        for (name, group) in groups {
+            let method = format_ident!("{}", crate::naming::unique(&name, &mut taken));
+            let ty = &group[0].ty;
+            let patterns = group.iter().map(|t| {
+                let (variant, field) = (&t.variant, &t.field);
+                quote!(Self::#variant { #field: slot, .. })
+            });
+            // When every response has the header the pattern always matches: a plain `let`
+            // (an or-pattern in a `let` needs parentheses; a single pattern mustn't have them).
+            let set = if group.len() == all {
+                let pattern = if group.len() > 1 {
+                    quote!((#(#patterns)|*))
+                } else {
+                    quote!(#(#patterns)*)
+                };
+                quote! {
+                    let #pattern = &mut self;
+                    *slot = Some(value);
+                }
+            } else {
+                quote! {
+                    if let #(#patterns)|* = &mut self {
+                        *slot = Some(value);
+                    }
+                }
+            };
+            let doc = if same_type {
+                format!(
+                    " Sets the optional `{wire}` header on the responses that declare it; on others it does nothing."
+                )
+            } else {
+                format!(
+                    " Sets the optional `{wire}` header on the `{}` response; on others it does nothing.",
+                    group[0].variant_name
+                )
+            };
+            setters.push(quote! {
+                #[doc = #doc]
+                pub fn #method(mut self, value: #ty) -> Self {
+                    #set
+                    self
+                }
+            });
+        }
+    }
+    quote! {
+        impl #response {
+            #(#constructors)*
+            #(#setters)*
+        }
+    }
+}
+
+fn status_label(status: &Status) -> String {
+    match status {
+        Status::Code(code) => code.to_string(),
+        Status::Range(class) => format!("{class}XX"),
+        Status::Default => "default".to_string(),
     }
 }
 
@@ -344,29 +494,20 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
     let methods = ops.iter().map(|op| {
         let method = ident(&op.method_name);
         let request = request_name(op);
-        let request = match op.security {
-            Some(_) => quote!(#request<Self::Principal>),
-            None => quote!(#request),
-        };
+        let ctx = ctx_ty(op, quote!(Self::Principal));
         let response = response_name(op);
         let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);
         if let Some(d) = &op.doc {
             doc = format!("{doc}\n\n{d}");
         }
         let doc = doc_attr(&Some(doc));
-        let label = format!("{group}::{}", op.method_name);
         quote! {
             #doc
-            ///
-            /// Not overriding it answers `501 Not Implemented`.
-            fn #method(&self, request: #request) -> impl Future<Output = Result<#response, Self::Error>> + Send {
-                let _ = request;
-                async { Err(rt::NotImplemented(#label).into()) }
-            }
+            fn #method(&self, ctx: #ctx, request: #request) -> impl Future<Output = Result<#response, Self::Error>> + Send;
         }
     });
     let doc = format!(
-        " Operations of `{}`. Override the methods you serve with plain `async fn`s; the\n rest answer `501 Not Implemented`.",
+        " Operations of `{}`. Implement every method with a plain `async fn`; `crabspec\n scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.",
         group.trim_end_matches("Api")
     );
     let supertraits = if secured {
@@ -379,7 +520,7 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
         pub trait #name: #supertraits {
             /// Returned for failures the spec does not describe (e.g. a database outage).
             /// [`rt::Error`] works out of the box and accepts any error via `?`.
-            type Error: IntoResponse + Send + From<rt::NotImplemented>;
+            type Error: IntoResponse + Send;
 
             #(#methods)*
         }
@@ -473,7 +614,6 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     let uses_headers = has(ParamLocation::Header) || has(ParamLocation::Cookie) || json_body;
     let uses_body = op.body.is_some();
 
-    let secured = op.security.is_some();
     let auth_uses_query = op.security.as_ref().is_some_and(|s| {
         s.alternatives
             .iter()
@@ -492,45 +632,48 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             })
     });
 
-    let mut extractors = vec![quote!(State(service): State<Arc<S>>)];
     let mut build_args = Vec::new();
     let mut build_params = Vec::new();
-    if secured {
-        build_args.push(quote!(auth));
-        let ty = if op.security.as_ref().is_some_and(|s| s.anonymous) {
-            quote!(Option<P>)
-        } else {
-            quote!(P)
-        };
-        build_params.push(quote!(auth: #ty));
-    }
+    // The handler takes the whole request: its parts end up in `ctx.parts` for the handler.
+    let path_step = uses_path.then(|| {
+        quote! {
+            let path = match axum::extract::Path::<Vec<(String, String)>>::from_request_parts(&mut parts, &()).await {
+                Ok(axum::extract::Path(path)) => path,
+                Err(rejection) => return rejection.into_response(),
+            };
+        }
+    });
+    let query_step = (uses_query || auth_uses_query).then(|| {
+        quote! {
+            let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+                Ok(Query(query)) => query,
+                Err(rejection) => return rejection.into_response(),
+            };
+        }
+    });
     if uses_path {
-        extractors
-            .push(quote!(axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>));
         build_args.push(quote!(&path));
         build_params.push(quote!(__path: &[(String, String)]));
-    }
-    if uses_query || auth_uses_query {
-        extractors.push(quote!(Query(query): Query<Vec<(String, String)>>));
     }
     if uses_query {
         build_args.push(quote!(&query));
         build_params.push(quote!(__query: &[(String, String)]));
     }
-    if uses_headers || secured {
-        extractors.push(quote!(headers: HeaderMap));
-    }
     if uses_headers {
-        build_args.push(quote!(&headers));
+        build_args.push(quote!(&parts.headers));
         build_params.push(quote!(__headers: &HeaderMap));
     }
-    if uses_body {
-        // Secured operations take the raw body and read it only after authentication.
-        if secured {
-            extractors.push(quote!(body: Body));
-        } else {
-            extractors.push(quote!(body: Bytes));
+    // The body is read after authentication, so an unauthenticated client can't make the
+    // server read a large one.
+    let read_body = uses_body.then(|| {
+        quote! {
+            let body = match rt::read_body(&parts, body).await {
+                Ok(body) => body,
+                Err(problem) => return problem.into_response(),
+            };
         }
+    });
+    if uses_body {
         build_args.push(quote!(body));
         build_params.push(quote!(__body: Bytes));
     }
@@ -581,13 +724,6 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     });
     let field_names = op.params.iter().map(|p| ident(&p.ident));
     let body_field = uses_body.then(|| quote!(body,));
-    let auth_field = secured.then(|| quote!(auth,));
-    let generics = if secured { quote!(<P>) } else { quote!() };
-    let request_ty = if secured {
-        quote!(#request<P>)
-    } else {
-        quote!(#request)
-    };
 
     let authenticate = op.security.as_ref().map(|security| {
         let authenticate = format_ident!("authenticate_{}", snake(&op.type_prefix));
@@ -597,50 +733,54 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             quote!(&[])
         };
         let function = authenticate_fn(op, security, schemes, &authenticate);
-        let read_body = uses_body.then(|| {
-            quote! {
-                let body = match rt::read_body(body).await {
-                    Ok(body) => body,
-                    Err(problem) => return problem.into_response(),
-                };
-            }
-        });
         (
             quote! {
-                let auth = match #authenticate(&*service, &headers, #query_arg).await {
+                let auth = match #authenticate(&*service, &parts.headers, #query_arg).await {
                     Ok(auth) => auth,
                     Err(response) => return response,
                 };
-                #read_body
             },
             function,
         )
     });
     let (auth_step, auth_fn) = match authenticate {
         Some((step, function)) => (step, function),
-        None => (quote!(), quote!()),
+        None => (quote!(let auth = ();), quote!()),
+    };
+    let body_binding = if uses_body { quote!(body) } else { quote!(_) };
+    let parts_binding = if uses_path {
+        quote!(mut parts)
+    } else {
+        quote!(parts)
     };
 
     quote! {
-        pub(super) async fn #handler<S: #group>(#(#extractors),*) -> Response {
+        pub(super) async fn #handler<S: #group>(State(service): State<Arc<S>>, request: axum::extract::Request) -> Response {
+            let (#parts_binding, #body_binding) = request.into_parts();
+            #path_step
+            #query_step
             #auth_step
+            #read_body
             let request = match #build(#(#build_args),*) {
                 Ok(request) => request,
                 Err(problem) => return problem.into_response(),
             };
-            match <S as #group>::#method(&service, request).await {
+            let ctx = rt::Ctx::new(auth, parts);
+            let extra_headers = ctx.response_headers();
+            let response = match <S as #group>::#method(&service, ctx, request).await {
                 Ok(response) => response.into_response(),
                 Err(error) => error.into_response(),
-            }
+            };
+            rt::with_extra_headers(response, &extra_headers)
         }
 
         #auth_fn
 
-        fn #build #generics(#(#build_params),*) -> Result<#request_ty, rt::Problem> {
+        fn #build(#(#build_params),*) -> Result<#request, rt::Problem> {
             #(#parses)*
             #check_block
             #body_parse
-            Ok(#request { #auth_field #(#field_names,)* #body_field })
+            Ok(#request { #(#field_names,)* #body_field })
         }
     }
 }
@@ -948,7 +1088,7 @@ fn security_items(api: &Api) -> TokenStream {
         /// before the request body is read.
         pub trait Security: Send + Sync + 'static {
             /// Your caller type (a user, claims, a service account), handed to every secured
-            /// operation as `request.auth`.
+            /// operation as `ctx.auth`.
             type Principal: Clone + Send + Sync + 'static;
 
             #(#methods)*

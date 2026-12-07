@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/tickets`.
 #[derive(Debug, Clone)]
-pub struct TicketsIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct TicketsIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `currency_code`, `status`, `priority`, `department`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `messages`, `messagesCount`, `messagesExists`, `user`, `userCount`, `userExists`, `assigned_to`, `assigned_toCount`, `assigned_toExists`. You can include multiple options by separating them with a comma.
@@ -33,6 +31,20 @@ pub enum TicketsIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl TicketsIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::TicketsIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for TicketsIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -46,9 +58,7 @@ impl IntoResponse for TicketsIndexResponse {
 }
 /// Input of `POST /v1/admin/tickets`.
 #[derive(Debug, Clone)]
-pub struct TicketsStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct TicketsStoreRequest {
     /// Request body.
     pub body: models::CreateTicketRequest,
 }
@@ -61,6 +71,20 @@ pub enum TicketsStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl TicketsStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::TicketsStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for TicketsStoreResponse {
     fn into_response(self) -> Response {
@@ -75,9 +99,7 @@ impl IntoResponse for TicketsStoreResponse {
 }
 /// Input of `GET /v1/admin/tickets/{ticket}`.
 #[derive(Debug, Clone)]
-pub struct TicketsShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct TicketsShowRequest {
     /// The ticket ID
     pub ticket: i64,
     /// Available includes are `messages`, `messagesCount`, `messagesExists`, `user`, `userCount`, `userExists`, `assigned_to`, `assigned_toCount`, `assigned_toExists`. You can include multiple options by separating them with a comma.
@@ -95,6 +117,24 @@ pub enum TicketsShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl TicketsShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::TicketsShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for TicketsShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -109,9 +149,7 @@ impl IntoResponse for TicketsShowResponse {
 }
 /// Input of `PUT /v1/admin/tickets/{ticket}`.
 #[derive(Debug, Clone)]
-pub struct TicketsUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct TicketsUpdateRequest {
     /// The ticket ID
     pub ticket: i64,
     /// Request body.
@@ -129,6 +167,24 @@ pub enum TicketsUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl TicketsUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::TicketsUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for TicketsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -143,9 +199,7 @@ impl IntoResponse for TicketsUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/tickets/{ticket}`.
 #[derive(Debug, Clone)]
-pub struct TicketsDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct TicketsDestroyRequest {
     /// The ticket ID
     pub ticket: i64,
 }
@@ -161,6 +215,24 @@ pub enum TicketsDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl TicketsDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for TicketsDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -173,90 +245,77 @@ impl IntoResponse for TicketsDestroyResponse {
         }
     }
 }
-/** Operations of `Tickets`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Tickets`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait TicketsApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/tickets`
     ///
     /// List Tickets
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: TicketsIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TicketsIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TicketsApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsIndexRequest,
+    ) -> impl Future<Output = Result<TicketsIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/tickets`
     ///
     /// Create a new ticket
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: TicketsStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TicketsStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TicketsApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsStoreRequest,
+    ) -> impl Future<Output = Result<TicketsStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/tickets/{ticket}`
     ///
     /// Show a specific ticket
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: TicketsShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TicketsShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TicketsApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsShowRequest,
+    ) -> impl Future<Output = Result<TicketsShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/tickets/{ticket}`
     ///
     /// Update a specific ticket
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: TicketsUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TicketsUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TicketsApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsUpdateRequest,
+    ) -> impl Future<Output = Result<TicketsUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/tickets/{ticket}`
     ///
     /// Delete a specific ticket
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: TicketsDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<TicketsDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TicketsApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsDestroyRequest,
+    ) -> impl Future<Output = Result<TicketsDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_tickets_index<S: TicketsApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tickets_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_tickets_index(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_tickets_index(auth, &query) {
+    let request = match build_tickets_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TicketsApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TicketsApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tickets_index<S: Security>(
     service: &S,
@@ -289,10 +348,9 @@ async fn authenticate_tickets_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tickets_index<P>(
-    auth: P,
+fn build_tickets_index(
     __query: &[(String, String)],
-) -> Result<TicketsIndexRequest<P>, rt::Problem> {
+) -> Result<TicketsIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -344,7 +402,6 @@ fn build_tickets_index<P>(
         None => None,
     };
     Ok(TicketsIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -359,25 +416,28 @@ fn build_tickets_index<P>(
 }
 pub(super) async fn handle_tickets_store<S: TicketsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tickets_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_tickets_store(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_tickets_store(auth, &headers, body) {
+    let request = match build_tickets_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TicketsApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TicketsApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tickets_store<S: Security>(
     service: &S,
@@ -410,33 +470,46 @@ async fn authenticate_tickets_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tickets_store<P>(
-    auth: P,
+fn build_tickets_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<TicketsStoreRequest<P>, rt::Problem> {
+) -> Result<TicketsStoreRequest, rt::Problem> {
     let body = rt::json_body::<models::CreateTicketRequest>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(TicketsStoreRequest { auth, body })
+    Ok(TicketsStoreRequest { body })
 }
 pub(super) async fn handle_tickets_show<S: TicketsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tickets_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_tickets_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_tickets_show(auth, &path, &query) {
+    let request = match build_tickets_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TicketsApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TicketsApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tickets_show<S: Security>(
     service: &S,
@@ -469,11 +542,10 @@ async fn authenticate_tickets_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tickets_show<P>(
-    auth: P,
+fn build_tickets_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<TicketsShowRequest<P>, rt::Problem> {
+) -> Result<TicketsShowRequest, rt::Problem> {
     let ticket: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "ticket", raw)?,
         None => return Err(rt::missing("path", "ticket")),
@@ -483,33 +555,42 @@ fn build_tickets_show<P>(
         None => None,
     };
     Ok(TicketsShowRequest {
-        auth,
         ticket,
         include,
     })
 }
 pub(super) async fn handle_tickets_update<S: TicketsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tickets_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_tickets_update(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_tickets_update(auth, &path, &headers, body) {
+    let request = match build_tickets_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TicketsApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TicketsApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tickets_update<S: Security>(
     service: &S,
@@ -542,40 +623,49 @@ async fn authenticate_tickets_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tickets_update<P>(
-    auth: P,
+fn build_tickets_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<TicketsUpdateRequest<P>, rt::Problem> {
+) -> Result<TicketsUpdateRequest, rt::Problem> {
     let ticket: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "ticket", raw)?,
         None => return Err(rt::missing("path", "ticket")),
     };
     let body = rt::json_body::<models::UpdateTicketRequest>(__headers, &__body, false)?;
     Ok(TicketsUpdateRequest {
-        auth,
         ticket,
         body,
     })
 }
 pub(super) async fn handle_tickets_destroy<S: TicketsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_tickets_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_tickets_destroy(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_tickets_destroy(auth, &path) {
+    let request = match build_tickets_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TicketsApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TicketsApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_tickets_destroy<S: Security>(
     service: &S,
@@ -608,16 +698,12 @@ async fn authenticate_tickets_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_tickets_destroy<P>(
-    auth: P,
+fn build_tickets_destroy(
     __path: &[(String, String)],
-) -> Result<TicketsDestroyRequest<P>, rt::Problem> {
+) -> Result<TicketsDestroyRequest, rt::Problem> {
     let ticket: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "ticket", raw)?,
         None => return Err(rt::missing("path", "ticket")),
     };
-    Ok(TicketsDestroyRequest {
-        auth,
-        ticket,
-    })
+    Ok(TicketsDestroyRequest { ticket })
 }

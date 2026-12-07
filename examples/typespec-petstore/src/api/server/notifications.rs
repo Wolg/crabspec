@@ -25,6 +25,32 @@ pub enum NotificationsSendResponse {
     /// `500` Server error
     InternalServerError(models::ApiError),
 }
+impl NotificationsSendResponse {
+    /// The `202` response.
+    pub fn accepted() -> Self {
+        Self::Accepted
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ApiError) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `409` response.
+    pub fn conflict(body: models::ApiError) -> Self {
+        Self::Conflict(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `500` response.
+    pub fn internal_server_error(body: models::ApiError) -> Self {
+        Self::InternalServerError(body)
+    }
+}
 impl IntoResponse for NotificationsSendResponse {
     fn into_response(self) -> Response {
         match self {
@@ -41,36 +67,40 @@ impl IntoResponse for NotificationsSendResponse {
         }
     }
 }
-/** Operations of `Notifications`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Notifications`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait NotificationsApi: Send + Sync + 'static {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `POST /notifications`
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn send(
         &self,
+        ctx: rt::Ctx,
         request: NotificationsSendRequest,
-    ) -> impl Future<Output = Result<NotificationsSendResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("NotificationsApi::send").into()) }
-    }
+    ) -> impl Future<Output = Result<NotificationsSendResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_notifications_send<S: NotificationsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_notifications_send(&headers, body) {
+    let (parts, body) = request.into_parts();
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_notifications_send(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as NotificationsApi>::send(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as NotificationsApi>::send(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_notifications_send(
     __headers: &HeaderMap,

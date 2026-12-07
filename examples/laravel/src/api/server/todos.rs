@@ -16,6 +16,12 @@ pub enum ListResponse {
     /// `200` The todos.
     Ok(Vec<models::Todo>),
 }
+impl ListResponse {
+    /// The `200` response.
+    pub fn ok(body: Vec<models::Todo>) -> Self {
+        Self::Ok(body)
+    }
+}
 impl IntoResponse for ListResponse {
     fn into_response(self) -> Response {
         match self {
@@ -38,6 +44,21 @@ pub enum CreateResponse {
         /// `location` response header.
         location: Option<String>,
     },
+}
+impl CreateResponse {
+    /// The `201` response.
+    pub fn created(body: models::Todo) -> Self {
+        Self::Created {
+            body,
+            location: None,
+        }
+    }
+    /// Sets the optional `location` header on the responses that declare it; on others it does nothing.
+    pub fn with_location(mut self, value: String) -> Self {
+        let Self::Created { location: slot, .. } = &mut self;
+        *slot = Some(value);
+        self
+    }
 }
 impl IntoResponse for CreateResponse {
     fn into_response(self) -> Response {
@@ -65,6 +86,16 @@ pub enum ReadResponse {
     /// `404` No such todo.
     NotFound(models::NotFound),
 }
+impl ReadResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Todo) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::NotFound) -> Self {
+        Self::NotFound(body)
+    }
+}
 impl IntoResponse for ReadResponse {
     fn into_response(self) -> Response {
         match self {
@@ -85,6 +116,16 @@ pub enum DeleteResponse {
     NoContent,
     /// `404` No such todo.
     NotFound(models::NotFound),
+}
+impl DeleteResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::NotFound) -> Self {
+        Self::NotFound(body)
+    }
 }
 impl IntoResponse for DeleteResponse {
     fn into_response(self) -> Response {
@@ -109,6 +150,16 @@ pub enum UpdateResponse {
     /// `404` No such todo.
     NotFound(models::NotFound),
 }
+impl UpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Todo) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::NotFound) -> Self {
+        Self::NotFound(body)
+    }
+}
 impl IntoResponse for UpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -117,85 +168,74 @@ impl IntoResponse for UpdateResponse {
         }
     }
 }
-/** Operations of `Todos`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Todos`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait TodosApi: Send + Sync + 'static {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /todos`
     ///
     /// List todos, oldest first.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn list(
         &self,
+        ctx: rt::Ctx,
         request: ListRequest,
-    ) -> impl Future<Output = Result<ListResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TodosApi::list").into()) }
-    }
+    ) -> impl Future<Output = Result<ListResponse, Self::Error>> + Send;
     /// `POST /todos`
     ///
     /// Add a todo.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn create(
         &self,
+        ctx: rt::Ctx,
         request: CreateRequest,
-    ) -> impl Future<Output = Result<CreateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TodosApi::create").into()) }
-    }
+    ) -> impl Future<Output = Result<CreateResponse, Self::Error>> + Send;
     /// `GET /todos/{id}`
     ///
     /// One todo.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn read(
         &self,
+        ctx: rt::Ctx,
         request: ReadRequest,
-    ) -> impl Future<Output = Result<ReadResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TodosApi::read").into()) }
-    }
+    ) -> impl Future<Output = Result<ReadResponse, Self::Error>> + Send;
     /// `DELETE /todos/{id}`
     ///
     /// Remove a todo.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn delete(
         &self,
+        ctx: rt::Ctx,
         request: DeleteRequest,
-    ) -> impl Future<Output = Result<DeleteResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TodosApi::delete").into()) }
-    }
+    ) -> impl Future<Output = Result<DeleteResponse, Self::Error>> + Send;
     /// `PATCH /todos/{id}`
     ///
     /// Change a todo's title or mark it done.
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
+        ctx: rt::Ctx,
         request: UpdateRequest,
-    ) -> impl Future<Output = Result<UpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("TodosApi::update").into()) }
-    }
+    ) -> impl Future<Output = Result<UpdateResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_list<S: TodosApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
+    request: axum::extract::Request,
 ) -> Response {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
     let request = match build_list(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TodosApi>::list(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TodosApi>::list(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_list(__query: &[(String, String)]) -> Result<ListRequest, rt::Problem> {
     let limit: i64 = match rt::first(__query, "limit") {
@@ -218,17 +258,25 @@ fn build_list(__query: &[(String, String)]) -> Result<ListRequest, rt::Problem> 
 }
 pub(super) async fn handle_create<S: TodosApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_create(&headers, body) {
+    let (parts, body) = request.into_parts();
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_create(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TodosApi>::create(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TodosApi>::create(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_create(
     __headers: &HeaderMap,
@@ -240,16 +288,29 @@ fn build_create(
 }
 pub(super) async fn handle_read<S: TodosApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
+    request: axum::extract::Request,
 ) -> Response {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
     let request = match build_read(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TodosApi>::read(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TodosApi>::read(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_read(__path: &[(String, String)]) -> Result<ReadRequest, rt::Problem> {
     let id: i64 = match rt::path_param(__path, "p1", "", "")? {
@@ -268,16 +329,29 @@ fn build_read(__path: &[(String, String)]) -> Result<ReadRequest, rt::Problem> {
 }
 pub(super) async fn handle_delete<S: TodosApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
+    request: axum::extract::Request,
 ) -> Response {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
     let request = match build_delete(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TodosApi>::delete(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TodosApi>::delete(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_delete(__path: &[(String, String)]) -> Result<DeleteRequest, rt::Problem> {
     let id: i64 = match rt::path_param(__path, "p1", "", "")? {
@@ -296,18 +370,33 @@ fn build_delete(__path: &[(String, String)]) -> Result<DeleteRequest, rt::Proble
 }
 pub(super) async fn handle_update<S: TodosApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: axum::extract::Request,
 ) -> Response {
-    let request = match build_update(&path, &headers, body) {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = ();
+    let body = match rt::read_body(&parts, body).await {
+        Ok(body) => body,
+        Err(problem) => return problem.into_response(),
+    };
+    let request = match build_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as TodosApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as TodosApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 fn build_update(
     __path: &[(String, String)],

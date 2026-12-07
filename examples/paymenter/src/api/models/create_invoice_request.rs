@@ -7,12 +7,8 @@ use super::*;
 pub struct CreateInvoiceRequest {
     pub user_id: i64,
     pub currency_code: String,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub due_at: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub due_at: rt::Presence<String>,
     pub status: CreateInvoiceRequestStatus,
 }
 impl Serialize for CreateInvoiceRequest {
@@ -28,7 +24,7 @@ impl<'de> Deserialize<'de> for CreateInvoiceRequest {
 impl rt::Validate for CreateInvoiceRequest {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
-        if let Some(Some(v)) = &self.due_at {
+        if let rt::Presence::Value(v) = &self.due_at {
             let p = rt::Path::Field(path, "due_at");
             rt::check_format(&p, v, rt::Format::DateTime, errors);
         }

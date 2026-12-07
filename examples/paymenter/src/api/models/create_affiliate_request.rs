@@ -7,18 +7,10 @@ use super::*;
 pub struct CreateAffiliateRequest {
     pub user_id: i64,
     pub code: String,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub enabled: Option<Option<bool>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reward: Option<Option<f64>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub enabled: rt::Presence<bool>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub reward: rt::Presence<f64>,
 }
 impl Serialize for CreateAffiliateRequest {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -38,7 +30,7 @@ impl rt::Validate for CreateAffiliateRequest {
             let p = rt::Path::Field(path, "code");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
         }
-        if let Some(Some(v)) = &self.reward {
+        if let rt::Presence::Value(v) = &self.reward {
             let p = rt::Path::Field(path, "reward");
             rt::check_number(&p, *v, Some(0f64), Some(100f64), false, false, errors);
         }

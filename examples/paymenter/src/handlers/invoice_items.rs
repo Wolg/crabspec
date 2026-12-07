@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::App;
 use super::store::{self, Item};
 use crate::api::models::*;
-use crate::api::rt;
+use crate::api::rt::{self, Ctx};
 use crate::api::server::*;
 
 /// Laravel's 422 for a rule the spec can't express (`exists:invoices,id`).
@@ -20,7 +20,7 @@ impl InvoiceItemsApi for App {
     type Error = rt::Error;
 
     /// `GET /v1/admin/invoice-items`
-    async fn index(&self, request: InvoiceItemsIndexRequest<Self::Principal>) -> Result<InvoiceItemsIndexResponse, Self::Error> {
+    async fn index(&self, _ctx: Ctx<Self::Principal>, request: InvoiceItemsIndexRequest) -> Result<InvoiceItemsIndexResponse, Self::Error> {
         let store = self.store.lock().unwrap();
         let rows: Vec<&Item> = store
             .items
@@ -51,7 +51,7 @@ impl InvoiceItemsApi for App {
 
     /// `POST /v1/admin/invoice-items`: types and required fields are checked already; that
     /// the invoice exists is business logic.
-    async fn store(&self, request: InvoiceItemsStoreRequest<Self::Principal>) -> Result<InvoiceItemsStoreResponse, Self::Error> {
+    async fn store(&self, _ctx: Ctx<Self::Principal>, request: InvoiceItemsStoreRequest) -> Result<InvoiceItemsStoreResponse, Self::Error> {
         let mut store = self.store.lock().unwrap();
         let body = request.body;
         if !store.invoices.contains_key(&body.invoice_id) {
@@ -65,8 +65,8 @@ impl InvoiceItemsApi for App {
             description: body.description,
             quantity: body.quantity,
             price: body.price,
-            reference_type: body.reference_type.flatten(),
-            reference_id: body.reference_id.flatten(),
+            reference_type: body.reference_type.into_value(),
+            reference_id: body.reference_id.into_value(),
             created_at: now.clone(),
             updated_at: now,
         };
@@ -75,7 +75,7 @@ impl InvoiceItemsApi for App {
     }
 
     /// `GET /v1/admin/invoice-items/{invoiceItem}`
-    async fn show(&self, request: InvoiceItemsShowRequest<Self::Principal>) -> Result<InvoiceItemsShowResponse, Self::Error> {
+    async fn show(&self, _ctx: Ctx<Self::Principal>, request: InvoiceItemsShowRequest) -> Result<InvoiceItemsShowResponse, Self::Error> {
         let store = self.store.lock().unwrap();
         Ok(match store.items.get(&request.invoice_item) {
             Some(item) => InvoiceItemsShowResponse::Ok(InvoiceItemsShowOkBody { data: store::item_resource(item), included: None }),
@@ -84,7 +84,7 @@ impl InvoiceItemsApi for App {
     }
 
     /// `PUT /v1/admin/invoice-items/{invoiceItem}`
-    async fn update(&self, request: InvoiceItemsUpdateRequest<Self::Principal>) -> Result<InvoiceItemsUpdateResponse, Self::Error> {
+    async fn update(&self, _ctx: Ctx<Self::Principal>, request: InvoiceItemsUpdateRequest) -> Result<InvoiceItemsUpdateResponse, Self::Error> {
         let mut store = self.store.lock().unwrap();
         let Some(item) = store.items.get_mut(&request.invoice_item) else {
             return Ok(InvoiceItemsUpdateResponse::NotFound(store::not_found("InvoiceItem", request.invoice_item)));
@@ -111,7 +111,7 @@ impl InvoiceItemsApi for App {
     }
 
     /// `DELETE /v1/admin/invoice-items/{invoiceItem}`
-    async fn destroy(&self, request: InvoiceItemsDestroyRequest<Self::Principal>) -> Result<InvoiceItemsDestroyResponse, Self::Error> {
+    async fn destroy(&self, _ctx: Ctx<Self::Principal>, request: InvoiceItemsDestroyRequest) -> Result<InvoiceItemsDestroyResponse, Self::Error> {
         let mut store = self.store.lock().unwrap();
         Ok(match store.items.remove(&request.invoice_item) {
             Some(_) => InvoiceItemsDestroyResponse::NoContent,

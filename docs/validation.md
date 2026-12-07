@@ -45,7 +45,7 @@ crabspec's request-validation and authentication errors are JSON, with a `title`
 | The body is valid JSON but doesn't match the schema or its constraints | `422` |
 | The body is too large | `413` |
 
-Secured operations read the body themselves, after authentication, with a fixed 2 MiB limit. Other operations use Axum's body extractor and its configurable limit (2 MB by default); its rejections, such as an oversized body, are plain text rather than JSON.
+Bodies are read after authentication, through Axum's body extractor, so its limit applies: 2 MB by default, changed with Axum's `DefaultBodyLimit` layer (`router.layer(DefaultBodyLimit::max(10 << 20))`). An oversized body is a `413` in the same JSON format. Axum's own path and query rejections (for example, invalid UTF-8 in a path parameter) are plain text.
 
 Messages are plain: ``expected an integer, got `abc` ``. Paths point at the exact field, such as `body.owner.name`. At most 100 errors are reported per request; the last entry says when more were found.
 

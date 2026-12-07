@@ -16,9 +16,10 @@ impl UsersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: UsersIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersIndexRequest,
     ) -> Result<UsersIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("UsersApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl UsersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: UsersStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersStoreRequest,
     ) -> Result<UsersStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("UsersApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl UsersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: UsersShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersShowRequest,
     ) -> Result<UsersShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("UsersApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl UsersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: UsersUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersUpdateRequest,
     ) -> Result<UsersUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("UsersApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl UsersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: UsersDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersDestroyRequest,
     ) -> Result<UsersDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("UsersApi::destroy").into())
     }
 }

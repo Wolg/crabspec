@@ -12,81 +12,41 @@ pub struct PetMergePatchUpdate {
     )]
     pub name: Option<String>,
     /// Explicitly nullable, and optional: absent, null and a value all differ.
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub nickname: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub age: Option<Option<i32>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub tags: Option<Option<Vec<String>>>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub owner: Option<Option<OwnerMergePatchUpdateOrCreate>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub nickname: rt::Presence<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub age: rt::Presence<i32>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub tags: rt::Presence<Vec<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub owner: rt::Presence<OwnerMergePatchUpdateOrCreate>,
     #[serde(
         default,
         deserialize_with = "rt::non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub status: Option<PetStatus>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub size: Option<Option<Size>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub size: rt::Presence<Size>,
     /// The current chip. `@maxLength` here adds to the scalar's pattern instead of replacing it.
     #[serde(rename = "microchipId")]
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub microchip_id: Option<Option<ChipId>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub microchip_id: rt::Presence<ChipId>,
     /// Earlier chips: every item is checked.
     #[serde(rename = "previousChips")]
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub previous_chips: Option<Option<Vec<ChipId>>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub previous_chips: rt::Presence<Vec<ChipId>>,
     #[serde(rename = "birthDate")]
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub birth_date: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub birth_date: rt::Presence<String>,
     /// A typed map (`Record<T>`): its values are typed and validated.
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub measurements: Option<
-        Option<std::collections::HashMap<String, MeasurementMergePatchUpdateOrCreate>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub measurements: rt::Presence<
+        std::collections::HashMap<String, MeasurementMergePatchUpdateOrCreate>,
     >,
     /// Breeding generation, or -1 when unknown.
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub generation: Option<Option<PetMergePatchUpdateGeneration>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub generation: rt::Presence<PetMergePatchUpdateGeneration>,
     /// Discriminator property for PetMergePatchUpdate.
     pub kind: String,
 }
@@ -107,7 +67,7 @@ impl rt::Validate for PetMergePatchUpdate {
             let p = rt::Path::Field(path, "name");
             rt::check_length(&p, v.chars().count(), Some(1u64), None, errors);
         }
-        if let Some(Some(v)) = &self.age {
+        if let rt::Presence::Value(v) = &self.age {
             let p = rt::Path::Field(path, "age");
             rt::check_integer(
                 &p,
@@ -119,11 +79,11 @@ impl rt::Validate for PetMergePatchUpdate {
                 errors,
             );
         }
-        if let Some(Some(v)) = &self.owner {
+        if let rt::Presence::Value(v) = &self.owner {
             let p = rt::Path::Field(path, "owner");
             rt::Validate::validate_at(v, &p, errors);
         }
-        if let Some(Some(v)) = &self.microchip_id {
+        if let rt::Presence::Value(v) = &self.microchip_id {
             let p = rt::Path::Field(path, "microchipId");
             rt::check_length(&p, v.chars().count(), None, Some(15u64), errors);
             rt::check_pattern(
@@ -133,7 +93,7 @@ impl rt::Validate for PetMergePatchUpdate {
                 errors,
             );
         }
-        if let Some(Some(v)) = &self.previous_chips {
+        if let rt::Presence::Value(v) = &self.previous_chips {
             let p = rt::Path::Field(path, "previousChips");
             for (i, v) in v.iter().enumerate() {
                 let p = rt::Path::Index(&p, i);
@@ -145,15 +105,15 @@ impl rt::Validate for PetMergePatchUpdate {
                 );
             }
         }
-        if let Some(Some(v)) = &self.birth_date {
+        if let rt::Presence::Value(v) = &self.birth_date {
             let p = rt::Path::Field(path, "birthDate");
             rt::check_format(&p, v, rt::Format::Date, errors);
         }
-        if let Some(Some(v)) = &self.measurements {
+        if let rt::Presence::Value(v) = &self.measurements {
             let p = rt::Path::Field(path, "measurements");
             rt::Validate::validate_at(v, &p, errors);
         }
-        if let Some(Some(v)) = &self.generation {
+        if let rt::Presence::Value(v) = &self.generation {
             let p = rt::Path::Field(path, "generation");
             rt::Validate::validate_at(v, &p, errors);
         }

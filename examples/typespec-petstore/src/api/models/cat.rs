@@ -8,12 +8,8 @@ pub struct Cat {
     pub id: i64,
     pub name: String,
     /// Explicitly nullable, and optional: absent, null and a value all differ.
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub nickname: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub nickname: rt::Presence<String>,
     #[serde(
         default,
         deserialize_with = "rt::non_null",

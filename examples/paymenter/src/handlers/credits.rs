@@ -16,9 +16,10 @@ impl CreditsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: CreditsIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsIndexRequest,
     ) -> Result<CreditsIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CreditsApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl CreditsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: CreditsStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsStoreRequest,
     ) -> Result<CreditsStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CreditsApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl CreditsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: CreditsShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsShowRequest,
     ) -> Result<CreditsShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CreditsApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl CreditsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: CreditsUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsUpdateRequest,
     ) -> Result<CreditsUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CreditsApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl CreditsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: CreditsDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: CreditsDestroyRequest,
     ) -> Result<CreditsDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("CreditsApi::destroy").into())
     }
 }

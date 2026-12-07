@@ -7,7 +7,7 @@ use std::future::Future;
 use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Query, State};
+use axum::extract::{FromRequestParts, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use super::{models, rt};
@@ -74,7 +74,7 @@ impl Operation {
 /// before the request body is read.
 pub trait Security: Send + Sync + 'static {
     /// Your caller type (a user, claims, a service account), handed to every secured
-    /// operation as `request.auth`.
+    /// operation as `ctx.auth`.
     type Principal: Clone + Send + Sync + 'static;
     /// `BearerAuth`: checks the bearer token from `Authorization: Bearer ...`.
     ///

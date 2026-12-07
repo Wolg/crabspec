@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/invoice-items`.
 #[derive(Debug, Clone)]
-pub struct InvoiceItemsIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct InvoiceItemsIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `quantity`, `price`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `invoice`, `invoiceCount`, `invoiceExists`. You can include multiple options by separating them with a comma.
@@ -32,6 +30,20 @@ pub enum InvoiceItemsIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl InvoiceItemsIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::InvoiceItemsIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for InvoiceItemsIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -45,9 +57,7 @@ impl IntoResponse for InvoiceItemsIndexResponse {
 }
 /// Input of `POST /v1/admin/invoice-items`.
 #[derive(Debug, Clone)]
-pub struct InvoiceItemsStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct InvoiceItemsStoreRequest {
     /// Request body.
     pub body: models::CreateInvoiceItemRequest,
 }
@@ -60,6 +70,20 @@ pub enum InvoiceItemsStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl InvoiceItemsStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::InvoiceItemsStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for InvoiceItemsStoreResponse {
     fn into_response(self) -> Response {
@@ -74,9 +98,7 @@ impl IntoResponse for InvoiceItemsStoreResponse {
 }
 /// Input of `GET /v1/admin/invoice-items/{invoiceItem}`.
 #[derive(Debug, Clone)]
-pub struct InvoiceItemsShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct InvoiceItemsShowRequest {
     /// The invoice item ID
     pub invoice_item: i64,
     /// Available includes are `invoice`, `invoiceCount`, `invoiceExists`. You can include multiple options by separating them with a comma.
@@ -94,6 +116,24 @@ pub enum InvoiceItemsShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl InvoiceItemsShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::InvoiceItemsShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for InvoiceItemsShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -108,9 +148,7 @@ impl IntoResponse for InvoiceItemsShowResponse {
 }
 /// Input of `PUT /v1/admin/invoice-items/{invoiceItem}`.
 #[derive(Debug, Clone)]
-pub struct InvoiceItemsUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct InvoiceItemsUpdateRequest {
     /// The invoice item ID
     pub invoice_item: i64,
     /// Request body.
@@ -128,6 +166,24 @@ pub enum InvoiceItemsUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl InvoiceItemsUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::InvoiceItemsUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for InvoiceItemsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -142,9 +198,7 @@ impl IntoResponse for InvoiceItemsUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/invoice-items/{invoiceItem}`.
 #[derive(Debug, Clone)]
-pub struct InvoiceItemsDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct InvoiceItemsDestroyRequest {
     /// The invoice item ID
     pub invoice_item: i64,
 }
@@ -160,6 +214,24 @@ pub enum InvoiceItemsDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl InvoiceItemsDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for InvoiceItemsDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -172,90 +244,79 @@ impl IntoResponse for InvoiceItemsDestroyResponse {
         }
     }
 }
-/** Operations of `InvoiceItems`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `InvoiceItems`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait InvoiceItemsApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/invoice-items`
     ///
     /// List invoice items
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: InvoiceItemsIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<InvoiceItemsIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("InvoiceItemsApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: InvoiceItemsIndexRequest,
+    ) -> impl Future<Output = Result<InvoiceItemsIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/invoice-items`
     ///
     /// Create a new invoice item
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: InvoiceItemsStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<InvoiceItemsStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("InvoiceItemsApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: InvoiceItemsStoreRequest,
+    ) -> impl Future<Output = Result<InvoiceItemsStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/invoice-items/{invoiceItem}`
     ///
     /// Show a specific invoice item
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: InvoiceItemsShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<InvoiceItemsShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("InvoiceItemsApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: InvoiceItemsShowRequest,
+    ) -> impl Future<Output = Result<InvoiceItemsShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/invoice-items/{invoiceItem}`
     ///
     /// Update a specific invoice item
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: InvoiceItemsUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<InvoiceItemsUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("InvoiceItemsApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: InvoiceItemsUpdateRequest,
+    ) -> impl Future<Output = Result<InvoiceItemsUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/invoice-items/{invoiceItem}`
     ///
     /// Delete a specific invoice item
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: InvoiceItemsDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<InvoiceItemsDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("InvoiceItemsApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: InvoiceItemsDestroyRequest,
+    ) -> impl Future<Output = Result<InvoiceItemsDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_invoice_items_index<S: InvoiceItemsApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_invoice_items_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_invoice_items_index(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_invoice_items_index(auth, &query) {
+    let request = match build_invoice_items_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as InvoiceItemsApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as InvoiceItemsApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_invoice_items_index<S: Security>(
     service: &S,
@@ -288,10 +349,9 @@ async fn authenticate_invoice_items_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_invoice_items_index<P>(
-    auth: P,
+fn build_invoice_items_index(
     __query: &[(String, String)],
-) -> Result<InvoiceItemsIndexRequest<P>, rt::Problem> {
+) -> Result<InvoiceItemsIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -339,7 +399,6 @@ fn build_invoice_items_index<P>(
         None => None,
     };
     Ok(InvoiceItemsIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -353,25 +412,30 @@ fn build_invoice_items_index<P>(
 }
 pub(super) async fn handle_invoice_items_store<S: InvoiceItemsApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_invoice_items_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_invoice_items_store(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_invoice_items_store(auth, &headers, body) {
+    let request = match build_invoice_items_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as InvoiceItemsApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as InvoiceItemsApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_invoice_items_store<S: Security>(
     service: &S,
@@ -404,38 +468,50 @@ async fn authenticate_invoice_items_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_invoice_items_store<P>(
-    auth: P,
+fn build_invoice_items_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<InvoiceItemsStoreRequest<P>, rt::Problem> {
+) -> Result<InvoiceItemsStoreRequest, rt::Problem> {
     let body = rt::json_body::<
         models::CreateInvoiceItemRequest,
     >(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(InvoiceItemsStoreRequest {
-        auth,
-        body,
-    })
+    Ok(InvoiceItemsStoreRequest { body })
 }
 pub(super) async fn handle_invoice_items_show<S: InvoiceItemsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_invoice_items_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_invoice_items_show(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_invoice_items_show(auth, &path, &query) {
+    let request = match build_invoice_items_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as InvoiceItemsApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as InvoiceItemsApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_invoice_items_show<S: Security>(
     service: &S,
@@ -468,11 +544,10 @@ async fn authenticate_invoice_items_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_invoice_items_show<P>(
-    auth: P,
+fn build_invoice_items_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<InvoiceItemsShowRequest<P>, rt::Problem> {
+) -> Result<InvoiceItemsShowRequest, rt::Problem> {
     let invoice_item: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "invoiceItem", raw)?,
         None => return Err(rt::missing("path", "invoiceItem")),
@@ -482,33 +557,44 @@ fn build_invoice_items_show<P>(
         None => None,
     };
     Ok(InvoiceItemsShowRequest {
-        auth,
         invoice_item,
         include,
     })
 }
 pub(super) async fn handle_invoice_items_update<S: InvoiceItemsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_invoice_items_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_invoice_items_update(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_invoice_items_update(auth, &path, &headers, body) {
+    let request = match build_invoice_items_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as InvoiceItemsApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as InvoiceItemsApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_invoice_items_update<S: Security>(
     service: &S,
@@ -541,12 +627,11 @@ async fn authenticate_invoice_items_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_invoice_items_update<P>(
-    auth: P,
+fn build_invoice_items_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<InvoiceItemsUpdateRequest<P>, rt::Problem> {
+) -> Result<InvoiceItemsUpdateRequest, rt::Problem> {
     let invoice_item: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "invoiceItem", raw)?,
         None => return Err(rt::missing("path", "invoiceItem")),
@@ -555,28 +640,40 @@ fn build_invoice_items_update<P>(
         models::UpdateInvoiceItemRequest,
     >(__headers, &__body, false)?;
     Ok(InvoiceItemsUpdateRequest {
-        auth,
         invoice_item,
         body,
     })
 }
 pub(super) async fn handle_invoice_items_destroy<S: InvoiceItemsApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_invoice_items_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_invoice_items_destroy(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_invoice_items_destroy(auth, &path) {
+    let request = match build_invoice_items_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as InvoiceItemsApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as InvoiceItemsApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_invoice_items_destroy<S: Security>(
     service: &S,
@@ -609,16 +706,14 @@ async fn authenticate_invoice_items_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_invoice_items_destroy<P>(
-    auth: P,
+fn build_invoice_items_destroy(
     __path: &[(String, String)],
-) -> Result<InvoiceItemsDestroyRequest<P>, rt::Problem> {
+) -> Result<InvoiceItemsDestroyRequest, rt::Problem> {
     let invoice_item: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "invoiceItem", raw)?,
         None => return Err(rt::missing("path", "invoiceItem")),
     };
     Ok(InvoiceItemsDestroyRequest {
-        auth,
         invoice_item,
     })
 }

@@ -17,12 +17,8 @@ pub struct UpdateTicketRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub user_id: Option<i64>,
-    #[serde(
-        default,
-        deserialize_with = "rt::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub department: Option<Option<UpdateTicketRequestDepartment>>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub department: rt::Presence<UpdateTicketRequestDepartment>,
     #[serde(
         default,
         deserialize_with = "rt::non_null",

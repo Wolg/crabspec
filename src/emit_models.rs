@@ -704,8 +704,8 @@ fn field_def(f: &Field, prefix: &TokenStream) -> TokenStream {
             quote!(#[serde(default, deserialize_with = "rt::non_null", skip_serializing_if = "Option::is_none")]),
         ),
         (false, true) => (
-            quote!(Option<Option<#ty>>),
-            quote!(#[serde(default, deserialize_with = "rt::double_option", skip_serializing_if = "Option::is_none")]),
+            quote!(rt::Presence<#ty>),
+            quote!(#[serde(default, skip_serializing_if = "rt::Presence::is_absent")]),
         ),
     };
     quote! {
@@ -891,7 +891,7 @@ fn field_checks(f: &Field, models: &Models) -> TokenStream {
     };
     match (f.required, f.nullable) {
         (true, false) => quote!({ let v = &self.#name; #body }),
-        (false, true) => quote!(if let Some(Some(v)) = &self.#name { #body }),
+        (false, true) => quote!(if let rt::Presence::Value(v) = &self.#name { #body }),
         _ => quote!(if let Some(v) = &self.#name { #body }),
     }
 }

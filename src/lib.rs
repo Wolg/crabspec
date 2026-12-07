@@ -4,7 +4,7 @@ mod agents;
 mod ecma;
 mod emit_models;
 mod emit_server;
-pub mod ir;
+mod ir;
 mod lower;
 mod naming;
 mod ops;
@@ -42,7 +42,7 @@ pub struct Output {
 }
 
 /// Lowers a parsed spec into the IR.
-pub fn lower(doc: &Value) -> ir::Api {
+pub(crate) fn lower(doc: &Value) -> ir::Api {
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.lower_components();
     let security_schemes = security::lower_schemes(doc, &mut lowerer.warnings);

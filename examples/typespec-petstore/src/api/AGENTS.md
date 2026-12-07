@@ -20,10 +20,10 @@ crabspec generate openapi.yaml -o src/api --module
 ## How to implement the API
 
 - Implement each `*Api` trait on your service type, in your own files outside this directory. `crabspec scaffold` writes a stub for every operation.
-- Write methods as plain `async fn`. Return a variant of the operation's `*Response` enum; the status code, headers and JSON are handled for you.
+- Write methods as plain `async fn(&self, ctx, request)`: `request` is the typed input, `ctx.auth` the caller, `ctx.parts` the raw request (headers, extensions). Build responses with the `*Response` constructors (`ReadResponse::ok(body)`, `.with_etag(..)`); the status code, headers and JSON are handled for you.
 - Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, patterns, date/time/uuid formats). Business rules are still yours, and so is anything listed under "Not enforced" below.
 - For failures the spec doesn't describe, return `Err(...)`. With `type Error = rt::Error`, `?` works on any std error and answers 500 without leaking details.
-- Methods you don't implement answer `501 Not Implemented`, so the server compiles at every step.
+- Every trait method must be implemented: an operation added to the spec is a compile error until it has a handler. `crabspec scaffold` writes stubs that answer `501 Not Implemented` until filled in.
 - Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual.
 
 ## Operations

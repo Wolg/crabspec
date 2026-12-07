@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/orders`.
 #[derive(Debug, Clone)]
-pub struct OrdersIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct OrdersIndexRequest {
     /// Available sorts are `id`, `created_at`, `updated_at`, `currency_code`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `services`, `servicesCount`, `servicesExists`, `user`, `userCount`, `userExists`. You can include multiple options by separating them with a comma.
@@ -29,6 +27,20 @@ pub enum OrdersIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl OrdersIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::OrdersIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for OrdersIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -42,9 +54,7 @@ impl IntoResponse for OrdersIndexResponse {
 }
 /// Input of `POST /v1/admin/orders`.
 #[derive(Debug, Clone)]
-pub struct OrdersStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct OrdersStoreRequest {
     /// Request body.
     pub body: models::CreateOrderRequest,
 }
@@ -57,6 +67,20 @@ pub enum OrdersStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl OrdersStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::OrdersStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for OrdersStoreResponse {
     fn into_response(self) -> Response {
@@ -71,9 +95,7 @@ impl IntoResponse for OrdersStoreResponse {
 }
 /// Input of `GET /v1/admin/orders/{order}`.
 #[derive(Debug, Clone)]
-pub struct OrdersShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct OrdersShowRequest {
     /// The order ID
     pub order: i64,
     /// Available includes are `services`, `servicesCount`, `servicesExists`, `user`, `userCount`, `userExists`. You can include multiple options by separating them with a comma.
@@ -91,6 +113,24 @@ pub enum OrdersShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl OrdersShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::OrdersShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for OrdersShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -105,9 +145,7 @@ impl IntoResponse for OrdersShowResponse {
 }
 /// Input of `PUT /v1/admin/orders/{order}`.
 #[derive(Debug, Clone)]
-pub struct OrdersUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct OrdersUpdateRequest {
     /// The order ID
     pub order: i64,
     /// Request body.
@@ -125,6 +163,24 @@ pub enum OrdersUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl OrdersUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::OrdersUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for OrdersUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -139,9 +195,7 @@ impl IntoResponse for OrdersUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/orders/{order}`.
 #[derive(Debug, Clone)]
-pub struct OrdersDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct OrdersDestroyRequest {
     /// The order ID
     pub order: i64,
 }
@@ -157,6 +211,24 @@ pub enum OrdersDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl OrdersDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for OrdersDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -169,90 +241,77 @@ impl IntoResponse for OrdersDestroyResponse {
         }
     }
 }
-/** Operations of `Orders`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Orders`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait OrdersApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/orders`
     ///
     /// List Orders
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: OrdersIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<OrdersIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("OrdersApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersIndexRequest,
+    ) -> impl Future<Output = Result<OrdersIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/orders`
     ///
     /// Create a new order
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: OrdersStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<OrdersStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("OrdersApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersStoreRequest,
+    ) -> impl Future<Output = Result<OrdersStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/orders/{order}`
     ///
     /// Show a specific order
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: OrdersShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<OrdersShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("OrdersApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersShowRequest,
+    ) -> impl Future<Output = Result<OrdersShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/orders/{order}`
     ///
     /// Update a specific order
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: OrdersUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<OrdersUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("OrdersApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersUpdateRequest,
+    ) -> impl Future<Output = Result<OrdersUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/orders/{order}`
     ///
     /// Delete a specific order
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: OrdersDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<OrdersDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("OrdersApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersDestroyRequest,
+    ) -> impl Future<Output = Result<OrdersDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_orders_index<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_orders_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_orders_index(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_orders_index(auth, &query) {
+    let request = match build_orders_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as OrdersApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as OrdersApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_orders_index<S: Security>(
     service: &S,
@@ -285,10 +344,9 @@ async fn authenticate_orders_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_orders_index<P>(
-    auth: P,
+fn build_orders_index(
     __query: &[(String, String)],
-) -> Result<OrdersIndexRequest<P>, rt::Problem> {
+) -> Result<OrdersIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -319,7 +377,6 @@ fn build_orders_index<P>(
         None => None,
     };
     Ok(OrdersIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -330,25 +387,28 @@ fn build_orders_index<P>(
 }
 pub(super) async fn handle_orders_store<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_orders_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_orders_store(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_orders_store(auth, &headers, body) {
+    let request = match build_orders_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as OrdersApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as OrdersApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_orders_store<S: Security>(
     service: &S,
@@ -381,33 +441,46 @@ async fn authenticate_orders_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_orders_store<P>(
-    auth: P,
+fn build_orders_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<OrdersStoreRequest<P>, rt::Problem> {
+) -> Result<OrdersStoreRequest, rt::Problem> {
     let body = rt::json_body::<models::CreateOrderRequest>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(OrdersStoreRequest { auth, body })
+    Ok(OrdersStoreRequest { body })
 }
 pub(super) async fn handle_orders_show<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_orders_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_orders_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_orders_show(auth, &path, &query) {
+    let request = match build_orders_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as OrdersApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as OrdersApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_orders_show<S: Security>(
     service: &S,
@@ -440,11 +513,10 @@ async fn authenticate_orders_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_orders_show<P>(
-    auth: P,
+fn build_orders_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<OrdersShowRequest<P>, rt::Problem> {
+) -> Result<OrdersShowRequest, rt::Problem> {
     let order: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
@@ -454,33 +526,42 @@ fn build_orders_show<P>(
         None => None,
     };
     Ok(OrdersShowRequest {
-        auth,
         order,
         include,
     })
 }
 pub(super) async fn handle_orders_update<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_orders_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_orders_update(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_orders_update(auth, &path, &headers, body) {
+    let request = match build_orders_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as OrdersApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as OrdersApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_orders_update<S: Security>(
     service: &S,
@@ -513,40 +594,46 @@ async fn authenticate_orders_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_orders_update<P>(
-    auth: P,
+fn build_orders_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<OrdersUpdateRequest<P>, rt::Problem> {
+) -> Result<OrdersUpdateRequest, rt::Problem> {
     let order: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
     };
     let body = rt::json_body::<models::UpdateOrderRequest>(__headers, &__body, false)?;
-    Ok(OrdersUpdateRequest {
-        auth,
-        order,
-        body,
-    })
+    Ok(OrdersUpdateRequest { order, body })
 }
 pub(super) async fn handle_orders_destroy<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_orders_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_orders_destroy(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_orders_destroy(auth, &path) {
+    let request = match build_orders_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as OrdersApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as OrdersApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_orders_destroy<S: Security>(
     service: &S,
@@ -579,16 +666,12 @@ async fn authenticate_orders_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_orders_destroy<P>(
-    auth: P,
+fn build_orders_destroy(
     __path: &[(String, String)],
-) -> Result<OrdersDestroyRequest<P>, rt::Problem> {
+) -> Result<OrdersDestroyRequest, rt::Problem> {
     let order: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
     };
-    Ok(OrdersDestroyRequest {
-        auth,
-        order,
-    })
+    Ok(OrdersDestroyRequest { order })
 }

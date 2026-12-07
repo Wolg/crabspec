@@ -188,6 +188,31 @@ async fn unroutable_operations_are_skipped_not_fatal() {
     assert_eq!(status("DELETE", "/keys").await, StatusCode::NOT_IMPLEMENTED);
 }
 
+#[test]
+fn optional_header_setters_cover_every_response_that_declares_them() {
+    use axum::response::IntoResponse;
+    use routes::server::SharedResponse;
+    // `ETag` has one type: one setter for both responses. `X-Foo` and `X_Foo` are different
+    // headers whose names would collide: the second setter gets a suffix.
+    let ok = SharedResponse::ok("x".into())
+        .with_etag("e1".into())
+        .with_value("v".into())
+        .with_x_foo("a".into())
+        .with_x_foo2("b".into());
+    let response = ok.into_response();
+    assert_eq!(response.headers()["etag"], "e1");
+    assert_eq!(response.headers()["value"], "v");
+    assert_eq!(response.headers()["x-foo"], "a");
+    assert_eq!(response.headers()["x_foo"], "b");
+    // `X-Trace` is a string on 200 and an integer on 201: one setter per response, so no
+    // setter's type depends on the order the responses are declared in.
+    let response = SharedResponse::ok("x".into()).with_x_trace_for_ok("t".into()).into_response();
+    assert_eq!(response.headers()["x-trace"], "t");
+    let response = SharedResponse::created("x".into()).with_etag("e2".into()).with_x_trace_for_created(7).into_response();
+    assert_eq!(response.headers()["etag"], "e2");
+    assert_eq!(response.headers()["x-trace"], "7");
+}
+
 #[tokio::test]
 async fn literal_colons_and_stars_and_reused_names_route() {
     assert_eq!(status("GET", "/legacy/:health").await, StatusCode::NOT_IMPLEMENTED);

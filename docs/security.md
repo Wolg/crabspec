@@ -58,14 +58,14 @@ Use `rt::constant_time_eq` to compare secrets, and `rt::has_scopes` to check sco
 
 ## In handlers
 
-The caller arrives typed on the request:
+The caller arrives typed in the context, `ctx`:
 
 ```rust
-async fn me(&self, request: MeRequest<User>) -> Result<MeResponse, Self::Error> {
-    Ok(MeResponse::Ok(Caller { name: request.auth.name }))
+async fn me(&self, ctx: Ctx<User>, _request: MeRequest) -> Result<MeResponse, Self::Error> {
+    Ok(MeResponse::ok(Caller { name: ctx.auth.name }))
 }
 ```
 
-`request.auth` is `User` when authentication is required, and `Option<User>` when the spec also allows anonymous access.
+`ctx.auth` is `User` when authentication is required, and `Option<User>` when the spec also allows anonymous access. The request struct itself never changes when an operation gains or loses security.
 
 A worked example with every scheme type is [`examples/secured`](../examples/secured).

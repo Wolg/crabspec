@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/affiliates`.
 #[derive(Debug, Clone)]
-pub struct AffiliatesIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct AffiliatesIndexRequest {
     /// Available sorts are `id`, `code`, `visitors`, `reward`, `discount`, `created_at`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `user`, `userCount`, `userExists`, `orders`, `ordersCount`, `ordersExists`. You can include multiple options by separating them with a comma.
@@ -32,6 +30,20 @@ pub enum AffiliatesIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl AffiliatesIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::AffiliatesIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for AffiliatesIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -45,9 +57,7 @@ impl IntoResponse for AffiliatesIndexResponse {
 }
 /// Input of `POST /v1/admin/affiliates`.
 #[derive(Debug, Clone)]
-pub struct AffiliatesStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct AffiliatesStoreRequest {
     /// Request body.
     pub body: models::CreateAffiliateRequest,
 }
@@ -60,6 +70,20 @@ pub enum AffiliatesStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl AffiliatesStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::AffiliatesStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for AffiliatesStoreResponse {
     fn into_response(self) -> Response {
@@ -74,9 +98,7 @@ impl IntoResponse for AffiliatesStoreResponse {
 }
 /// Input of `GET /v1/admin/affiliates/{affiliate}`.
 #[derive(Debug, Clone)]
-pub struct AffiliatesShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct AffiliatesShowRequest {
     /// The affiliate ID
     pub affiliate: i64,
     /// Available includes are `user`, `userCount`, `userExists`, `orders`, `ordersCount`, `ordersExists`. You can include multiple options by separating them with a comma.
@@ -94,6 +116,24 @@ pub enum AffiliatesShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl AffiliatesShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::AffiliatesShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for AffiliatesShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -108,9 +148,7 @@ impl IntoResponse for AffiliatesShowResponse {
 }
 /// Input of `PUT /v1/admin/affiliates/{affiliate}`.
 #[derive(Debug, Clone)]
-pub struct AffiliatesUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct AffiliatesUpdateRequest {
     /// The affiliate ID
     pub affiliate: i64,
     /// Request body.
@@ -128,6 +166,24 @@ pub enum AffiliatesUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl AffiliatesUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::AffiliatesUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for AffiliatesUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -142,9 +198,7 @@ impl IntoResponse for AffiliatesUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/affiliates/{affiliate}`.
 #[derive(Debug, Clone)]
-pub struct AffiliatesDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct AffiliatesDestroyRequest {
     /// The affiliate ID
     pub affiliate: i64,
 }
@@ -160,6 +214,24 @@ pub enum AffiliatesDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl AffiliatesDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for AffiliatesDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -172,90 +244,78 @@ impl IntoResponse for AffiliatesDestroyResponse {
         }
     }
 }
-/** Operations of `Affiliates`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Affiliates`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait AffiliatesApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/affiliates`
     ///
     /// List Affiliates
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: AffiliatesIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AffiliatesIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("AffiliatesApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesIndexRequest,
+    ) -> impl Future<Output = Result<AffiliatesIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/affiliates`
     ///
     /// Create a new affiliate
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: AffiliatesStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AffiliatesStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("AffiliatesApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesStoreRequest,
+    ) -> impl Future<Output = Result<AffiliatesStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/affiliates/{affiliate}`
     ///
     /// Show a specific affiliate
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: AffiliatesShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AffiliatesShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("AffiliatesApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesShowRequest,
+    ) -> impl Future<Output = Result<AffiliatesShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/affiliates/{affiliate}`
     ///
     /// Update a specific affiliate
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: AffiliatesUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AffiliatesUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("AffiliatesApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesUpdateRequest,
+    ) -> impl Future<Output = Result<AffiliatesUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/affiliates/{affiliate}`
     ///
     /// Delete a specific affiliate
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: AffiliatesDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<AffiliatesDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("AffiliatesApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesDestroyRequest,
+    ) -> impl Future<Output = Result<AffiliatesDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_affiliates_index<S: AffiliatesApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_affiliates_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_affiliates_index(&*service, &parts.headers, &[]).await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_affiliates_index(auth, &query) {
+    let request = match build_affiliates_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as AffiliatesApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as AffiliatesApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_affiliates_index<S: Security>(
     service: &S,
@@ -288,10 +348,9 @@ async fn authenticate_affiliates_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_affiliates_index<P>(
-    auth: P,
+fn build_affiliates_index(
     __query: &[(String, String)],
-) -> Result<AffiliatesIndexRequest<P>, rt::Problem> {
+) -> Result<AffiliatesIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -334,7 +393,6 @@ fn build_affiliates_index<P>(
         None => None,
     };
     Ok(AffiliatesIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -348,25 +406,29 @@ fn build_affiliates_index<P>(
 }
 pub(super) async fn handle_affiliates_store<S: AffiliatesApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_affiliates_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_affiliates_store(&*service, &parts.headers, &[]).await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_affiliates_store(auth, &headers, body) {
+    let request = match build_affiliates_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as AffiliatesApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as AffiliatesApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_affiliates_store<S: Security>(
     service: &S,
@@ -399,36 +461,46 @@ async fn authenticate_affiliates_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_affiliates_store<P>(
-    auth: P,
+fn build_affiliates_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<AffiliatesStoreRequest<P>, rt::Problem> {
+) -> Result<AffiliatesStoreRequest, rt::Problem> {
     let body = rt::json_body::<models::CreateAffiliateRequest>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(AffiliatesStoreRequest {
-        auth,
-        body,
-    })
+    Ok(AffiliatesStoreRequest { body })
 }
 pub(super) async fn handle_affiliates_show<S: AffiliatesApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_affiliates_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_affiliates_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_affiliates_show(auth, &path, &query) {
+    let request = match build_affiliates_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as AffiliatesApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as AffiliatesApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_affiliates_show<S: Security>(
     service: &S,
@@ -461,11 +533,10 @@ async fn authenticate_affiliates_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_affiliates_show<P>(
-    auth: P,
+fn build_affiliates_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<AffiliatesShowRequest<P>, rt::Problem> {
+) -> Result<AffiliatesShowRequest, rt::Problem> {
     let affiliate: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "affiliate", raw)?,
         None => return Err(rt::missing("path", "affiliate")),
@@ -475,33 +546,43 @@ fn build_affiliates_show<P>(
         None => None,
     };
     Ok(AffiliatesShowRequest {
-        auth,
         affiliate,
         include,
     })
 }
 pub(super) async fn handle_affiliates_update<S: AffiliatesApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_affiliates_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_affiliates_update(&*service, &parts.headers, &[]).await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_affiliates_update(auth, &path, &headers, body) {
+    let request = match build_affiliates_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as AffiliatesApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as AffiliatesApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_affiliates_update<S: Security>(
     service: &S,
@@ -534,12 +615,11 @@ async fn authenticate_affiliates_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_affiliates_update<P>(
-    auth: P,
+fn build_affiliates_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<AffiliatesUpdateRequest<P>, rt::Problem> {
+) -> Result<AffiliatesUpdateRequest, rt::Problem> {
     let affiliate: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "affiliate", raw)?,
         None => return Err(rt::missing("path", "affiliate")),
@@ -548,28 +628,40 @@ fn build_affiliates_update<P>(
         models::UpdateAffiliateRequest,
     >(__headers, &__body, false)?;
     Ok(AffiliatesUpdateRequest {
-        auth,
         affiliate,
         body,
     })
 }
 pub(super) async fn handle_affiliates_destroy<S: AffiliatesApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_affiliates_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_affiliates_destroy(&*service, &parts.headers, &[])
+        .await
+    {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_affiliates_destroy(auth, &path) {
+    let request = match build_affiliates_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as AffiliatesApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as AffiliatesApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_affiliates_destroy<S: Security>(
     service: &S,
@@ -602,16 +694,14 @@ async fn authenticate_affiliates_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_affiliates_destroy<P>(
-    auth: P,
+fn build_affiliates_destroy(
     __path: &[(String, String)],
-) -> Result<AffiliatesDestroyRequest<P>, rt::Problem> {
+) -> Result<AffiliatesDestroyRequest, rt::Problem> {
     let affiliate: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "affiliate", raw)?,
         None => return Err(rt::missing("path", "affiliate")),
     };
     Ok(AffiliatesDestroyRequest {
-        auth,
         affiliate,
     })
 }

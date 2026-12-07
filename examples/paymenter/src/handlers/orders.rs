@@ -16,9 +16,10 @@ impl OrdersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: OrdersIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersIndexRequest,
     ) -> Result<OrdersIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("OrdersApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl OrdersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: OrdersStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersStoreRequest,
     ) -> Result<OrdersStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("OrdersApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl OrdersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: OrdersShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersShowRequest,
     ) -> Result<OrdersShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("OrdersApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl OrdersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: OrdersUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersUpdateRequest,
     ) -> Result<OrdersUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("OrdersApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl OrdersApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: OrdersDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: OrdersDestroyRequest,
     ) -> Result<OrdersDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("OrdersApi::destroy").into())
     }
 }

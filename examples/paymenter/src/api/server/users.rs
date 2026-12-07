@@ -5,9 +5,7 @@
 use super::*;
 /// Input of `GET /v1/admin/users`.
 #[derive(Debug, Clone)]
-pub struct UsersIndexRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UsersIndexRequest {
     /// Available sorts are `id`, `first_name`, `last_name`, `email`, `created_at`. You can sort by multiple options by separating them with a comma. To sort in descending order, use `-` sign in front of the sort, for example: `-id`.
     pub sort: Option<String>,
     /// Available includes are `properties`, `propertiesCount`, `propertiesExists`, `orders`, `ordersCount`, `ordersExists`, `services`, `servicesCount`, `servicesExists`, `invoices`, `invoicesCount`, `invoicesExists`, `tickets`, `ticketsCount`, `ticketsExists`, `credits`, `creditsCount`, `creditsExists`, `role`, `roleCount`, `roleExists`. You can include multiple options by separating them with a comma.
@@ -30,6 +28,20 @@ pub enum UsersIndexResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl UsersIndexResponse {
+    /// The `200` response.
+    pub fn ok(body: models::UsersIndexOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for UsersIndexResponse {
     fn into_response(self) -> Response {
         match self {
@@ -43,9 +55,7 @@ impl IntoResponse for UsersIndexResponse {
 }
 /// Input of `POST /v1/admin/users`.
 #[derive(Debug, Clone)]
-pub struct UsersStoreRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UsersStoreRequest {
     /// Request body.
     pub body: models::CreateUserRequest,
 }
@@ -58,6 +68,20 @@ pub enum UsersStoreResponse {
     UnprocessableEntity(models::ValidationException),
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
+}
+impl UsersStoreResponse {
+    /// The `200` response.
+    pub fn ok(body: models::UsersStoreOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
 }
 impl IntoResponse for UsersStoreResponse {
     fn into_response(self) -> Response {
@@ -72,9 +96,7 @@ impl IntoResponse for UsersStoreResponse {
 }
 /// Input of `GET /v1/admin/users/{user}`.
 #[derive(Debug, Clone)]
-pub struct UsersShowRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UsersShowRequest {
     /// The user ID
     pub user: i64,
     /// Available includes are `properties`, `propertiesCount`, `propertiesExists`, `orders`, `ordersCount`, `ordersExists`, `services`, `servicesCount`, `servicesExists`, `invoices`, `invoicesCount`, `invoicesExists`, `tickets`, `ticketsCount`, `ticketsExists`, `credits`, `creditsCount`, `creditsExists`, `role`, `roleCount`, `roleExists`. You can include multiple options by separating them with a comma.
@@ -92,6 +114,24 @@ pub enum UsersShowResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl UsersShowResponse {
+    /// The `200` response.
+    pub fn ok(body: models::UsersShowOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for UsersShowResponse {
     fn into_response(self) -> Response {
         match self {
@@ -106,9 +146,7 @@ impl IntoResponse for UsersShowResponse {
 }
 /// Input of `PUT /v1/admin/users/{user}`.
 #[derive(Debug, Clone)]
-pub struct UsersUpdateRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UsersUpdateRequest {
     /// The user ID
     pub user: i64,
     /// Request body.
@@ -126,6 +164,24 @@ pub enum UsersUpdateResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl UsersUpdateResponse {
+    /// The `200` response.
+    pub fn ok(body: models::UsersUpdateOkBody) -> Self {
+        Self::Ok(body)
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for UsersUpdateResponse {
     fn into_response(self) -> Response {
         match self {
@@ -140,9 +196,7 @@ impl IntoResponse for UsersUpdateResponse {
 }
 /// Input of `DELETE /v1/admin/users/{user}`.
 #[derive(Debug, Clone)]
-pub struct UsersDestroyRequest<P> {
-    /// Who is calling, as returned by your [`Security`] implementation.
-    pub auth: P,
+pub struct UsersDestroyRequest {
     /// The user ID
     pub user: i64,
 }
@@ -158,6 +212,24 @@ pub enum UsersDestroyResponse {
     /// `403` Authorization error
     Forbidden(models::AuthorizationException),
 }
+impl UsersDestroyResponse {
+    /// The `204` response.
+    pub fn no_content() -> Self {
+        Self::NoContent
+    }
+    /// The `404` response.
+    pub fn not_found(body: models::ModelNotFoundException) -> Self {
+        Self::NotFound(body)
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ValidationException) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// The `403` response.
+    pub fn forbidden(body: models::AuthorizationException) -> Self {
+        Self::Forbidden(body)
+    }
+}
 impl IntoResponse for UsersDestroyResponse {
     fn into_response(self) -> Response {
         match self {
@@ -170,90 +242,77 @@ impl IntoResponse for UsersDestroyResponse {
         }
     }
 }
-/** Operations of `Users`. Override the methods you serve with plain `async fn`s; the
- rest answer `501 Not Implemented`.*/
+/** Operations of `Users`. Implement every method with a plain `async fn`; `crabspec
+ scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait UsersApi: Security {
     /// Returned for failures the spec does not describe (e.g. a database outage).
     /// [`rt::Error`] works out of the box and accepts any error via `?`.
-    type Error: IntoResponse + Send + From<rt::NotImplemented>;
+    type Error: IntoResponse + Send;
     /// `GET /v1/admin/users`
     ///
     /// List Users
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn index(
         &self,
-        request: UsersIndexRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UsersIndexResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("UsersApi::index").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersIndexRequest,
+    ) -> impl Future<Output = Result<UsersIndexResponse, Self::Error>> + Send;
     /// `POST /v1/admin/users`
     ///
     /// Create a new user
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn store(
         &self,
-        request: UsersStoreRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UsersStoreResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("UsersApi::store").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersStoreRequest,
+    ) -> impl Future<Output = Result<UsersStoreResponse, Self::Error>> + Send;
     /// `GET /v1/admin/users/{user}`
     ///
     /// Show a specific user
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn show(
         &self,
-        request: UsersShowRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UsersShowResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("UsersApi::show").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersShowRequest,
+    ) -> impl Future<Output = Result<UsersShowResponse, Self::Error>> + Send;
     /// `PUT /v1/admin/users/{user}`
     ///
     /// Update a specific user
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn update(
         &self,
-        request: UsersUpdateRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UsersUpdateResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("UsersApi::update").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersUpdateRequest,
+    ) -> impl Future<Output = Result<UsersUpdateResponse, Self::Error>> + Send;
     /// `DELETE /v1/admin/users/{user}`
     ///
     /// Delete a specific user
-    ///
-    /// Not overriding it answers `501 Not Implemented`.
     fn destroy(
         &self,
-        request: UsersDestroyRequest<Self::Principal>,
-    ) -> impl Future<Output = Result<UsersDestroyResponse, Self::Error>> + Send {
-        let _ = request;
-        async { Err(rt::NotImplemented("UsersApi::destroy").into()) }
-    }
+        ctx: rt::Ctx<Self::Principal>,
+        request: UsersDestroyRequest,
+    ) -> impl Future<Output = Result<UsersDestroyResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_users_index<S: UsersApi>(
     State(service): State<Arc<S>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_users_index(&*service, &headers, &[]).await {
+    let (parts, _) = request.into_parts();
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_users_index(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_users_index(auth, &query) {
+    let request = match build_users_index(&query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as UsersApi>::index(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as UsersApi>::index(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_users_index<S: Security>(
     service: &S,
@@ -286,10 +345,9 @@ async fn authenticate_users_index<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_users_index<P>(
-    auth: P,
+fn build_users_index(
     __query: &[(String, String)],
-) -> Result<UsersIndexRequest<P>, rt::Problem> {
+) -> Result<UsersIndexRequest, rt::Problem> {
     let sort: Option<String> = match rt::first(__query, "sort") {
         Some(raw) => Some(rt::parse_string::<String>("query", "sort", raw)?),
         None => None,
@@ -327,7 +385,6 @@ fn build_users_index<P>(
         None => None,
     };
     Ok(UsersIndexRequest {
-        auth,
         sort,
         include,
         per_page,
@@ -339,25 +396,28 @@ fn build_users_index<P>(
 }
 pub(super) async fn handle_users_store<S: UsersApi>(
     State(service): State<Arc<S>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_users_store(&*service, &headers, &[]).await {
+    let (parts, body) = request.into_parts();
+    let auth = match authenticate_users_store(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_users_store(auth, &headers, body) {
+    let request = match build_users_store(&parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as UsersApi>::store(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as UsersApi>::store(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_users_store<S: Security>(
     service: &S,
@@ -390,33 +450,46 @@ async fn authenticate_users_store<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_users_store<P>(
-    auth: P,
+fn build_users_store(
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<UsersStoreRequest<P>, rt::Problem> {
+) -> Result<UsersStoreRequest, rt::Problem> {
     let body = rt::json_body::<models::CreateUserRequest>(__headers, &__body, true)?
         .expect("required body checked");
-    Ok(UsersStoreRequest { auth, body })
+    Ok(UsersStoreRequest { body })
 }
 pub(super) async fn handle_users_show<S: UsersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_users_show(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+        Ok(Query(query)) => query,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_users_show(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_users_show(auth, &path, &query) {
+    let request = match build_users_show(&path, &query) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as UsersApi>::show(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as UsersApi>::show(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_users_show<S: Security>(
     service: &S,
@@ -447,11 +520,10 @@ async fn authenticate_users_show<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_users_show<P>(
-    auth: P,
+fn build_users_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
-) -> Result<UsersShowRequest<P>, rt::Problem> {
+) -> Result<UsersShowRequest, rt::Problem> {
     let user: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "user", raw)?,
         None => return Err(rt::missing("path", "user")),
@@ -460,34 +532,40 @@ fn build_users_show<P>(
         Some(raw) => Some(rt::parse_string::<String>("query", "include", raw)?),
         None => None,
     };
-    Ok(UsersShowRequest {
-        auth,
-        user,
-        include,
-    })
+    Ok(UsersShowRequest { user, include })
 }
 pub(super) async fn handle_users_update<S: UsersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
-    body: Body,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_users_update(&*service, &headers, &[]).await {
+    let (mut parts, body) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_users_update(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let body = match rt::read_body(body).await {
+    let body = match rt::read_body(&parts, body).await {
         Ok(body) => body,
         Err(problem) => return problem.into_response(),
     };
-    let request = match build_users_update(auth, &path, &headers, body) {
+    let request = match build_users_update(&path, &parts.headers, body) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as UsersApi>::update(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as UsersApi>::update(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_users_update<S: Security>(
     service: &S,
@@ -520,40 +598,46 @@ async fn authenticate_users_update<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_users_update<P>(
-    auth: P,
+fn build_users_update(
     __path: &[(String, String)],
     __headers: &HeaderMap,
     __body: Bytes,
-) -> Result<UsersUpdateRequest<P>, rt::Problem> {
+) -> Result<UsersUpdateRequest, rt::Problem> {
     let user: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "user", raw)?,
         None => return Err(rt::missing("path", "user")),
     };
     let body = rt::json_body::<models::UpdateUserRequest>(__headers, &__body, false)?;
-    Ok(UsersUpdateRequest {
-        auth,
-        user,
-        body,
-    })
+    Ok(UsersUpdateRequest { user, body })
 }
 pub(super) async fn handle_users_destroy<S: UsersApi>(
     State(service): State<Arc<S>>,
-    axum::extract::Path(path): axum::extract::Path<Vec<(String, String)>>,
-    headers: HeaderMap,
+    request: axum::extract::Request,
 ) -> Response {
-    let auth = match authenticate_users_destroy(&*service, &headers, &[]).await {
+    let (mut parts, _) = request.into_parts();
+    let path = match axum::extract::Path::<
+        Vec<(String, String)>,
+    >::from_request_parts(&mut parts, &())
+        .await
+    {
+        Ok(axum::extract::Path(path)) => path,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let auth = match authenticate_users_destroy(&*service, &parts.headers, &[]).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
-    let request = match build_users_destroy(auth, &path) {
+    let request = match build_users_destroy(&path) {
         Ok(request) => request,
         Err(problem) => return problem.into_response(),
     };
-    match <S as UsersApi>::destroy(&service, request).await {
+    let ctx = rt::Ctx::new(auth, parts);
+    let extra_headers = ctx.response_headers();
+    let response = match <S as UsersApi>::destroy(&service, ctx, request).await {
         Ok(response) => response.into_response(),
         Err(error) => error.into_response(),
-    }
+    };
+    rt::with_extra_headers(response, &extra_headers)
 }
 async fn authenticate_users_destroy<S: Security>(
     service: &S,
@@ -586,13 +670,12 @@ async fn authenticate_users_destroy<S: Security>(
     }
     Err(rt::unauthorized(CHALLENGES))
 }
-fn build_users_destroy<P>(
-    auth: P,
+fn build_users_destroy(
     __path: &[(String, String)],
-) -> Result<UsersDestroyRequest<P>, rt::Problem> {
+) -> Result<UsersDestroyRequest, rt::Problem> {
     let user: i64 = match rt::path_param(__path, "p3", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "user", raw)?,
         None => return Err(rt::missing("path", "user")),
     };
-    Ok(UsersDestroyRequest { auth, user })
+    Ok(UsersDestroyRequest { user })
 }

@@ -16,9 +16,10 @@ impl AffiliatesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: AffiliatesIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesIndexRequest,
     ) -> Result<AffiliatesIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("AffiliatesApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl AffiliatesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: AffiliatesStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesStoreRequest,
     ) -> Result<AffiliatesStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("AffiliatesApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl AffiliatesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: AffiliatesShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesShowRequest,
     ) -> Result<AffiliatesShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("AffiliatesApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl AffiliatesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: AffiliatesUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesUpdateRequest,
     ) -> Result<AffiliatesUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("AffiliatesApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl AffiliatesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: AffiliatesDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: AffiliatesDestroyRequest,
     ) -> Result<AffiliatesDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("AffiliatesApi::destroy").into())
     }
 }

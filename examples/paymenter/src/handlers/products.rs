@@ -16,9 +16,10 @@ impl ProductsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: ProductsIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ProductsIndexRequest,
     ) -> Result<ProductsIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ProductsApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl ProductsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: ProductsShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ProductsShowRequest,
     ) -> Result<ProductsShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ProductsApi::show").into())
     }
 }

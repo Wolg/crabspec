@@ -16,9 +16,10 @@ impl TicketsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: TicketsIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsIndexRequest,
     ) -> Result<TicketsIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketsApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl TicketsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: TicketsStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsStoreRequest,
     ) -> Result<TicketsStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketsApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl TicketsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: TicketsShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsShowRequest,
     ) -> Result<TicketsShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketsApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl TicketsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: TicketsUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsUpdateRequest,
     ) -> Result<TicketsUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketsApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl TicketsApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: TicketsDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: TicketsDestroyRequest,
     ) -> Result<TicketsDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("TicketsApi::destroy").into())
     }
 }

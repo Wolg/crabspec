@@ -16,9 +16,10 @@ impl ServicesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn index(
         &self,
-        request: ServicesIndexRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ServicesIndexRequest,
     ) -> Result<ServicesIndexResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ServicesApi::index").into())
     }
 
@@ -29,9 +30,10 @@ impl ServicesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn store(
         &self,
-        request: ServicesStoreRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ServicesStoreRequest,
     ) -> Result<ServicesStoreResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ServicesApi::store").into())
     }
 
@@ -42,9 +44,10 @@ impl ServicesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn show(
         &self,
-        request: ServicesShowRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ServicesShowRequest,
     ) -> Result<ServicesShowResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ServicesApi::show").into())
     }
 
@@ -55,9 +58,10 @@ impl ServicesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn update(
         &self,
-        request: ServicesUpdateRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ServicesUpdateRequest,
     ) -> Result<ServicesUpdateResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ServicesApi::update").into())
     }
 
@@ -68,9 +72,10 @@ impl ServicesApi for App {
     /// TODO: implement. Until then this answers `501 Not Implemented`.
     async fn destroy(
         &self,
-        request: ServicesDestroyRequest<Self::Principal>,
+        ctx: rt::Ctx<Self::Principal>,
+        request: ServicesDestroyRequest,
     ) -> Result<ServicesDestroyResponse, Self::Error> {
-        let _ = request;
+        let _ = (ctx, request);
         Err(rt::NotImplemented("ServicesApi::destroy").into())
     }
 }
