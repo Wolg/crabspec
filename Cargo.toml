@@ -9,6 +9,8 @@ keywords = ["openapi", "typespec", "axum", "codegen", "server"]
 categories = ["development-tools", "web-programming::http-server"]
 
 [dependencies]
+# The router axum 0.8 uses: routes are checked against it when generating.
+matchit = "=0.8.4"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 heck = "0.5.0"

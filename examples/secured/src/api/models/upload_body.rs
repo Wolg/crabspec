@@ -3,8 +3,19 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct UploadBody {
     pub size: i64,
+}
+impl Serialize for UploadBody {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        UploadBody::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for UploadBody {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        UploadBody::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for UploadBody {
     #[allow(unused_variables)]
@@ -12,7 +23,7 @@ impl rt::Validate for UploadBody {
         {
             let v = &self.size;
             let p = rt::Path::Field(path, "size");
-            rt::check_number(&p, *v as f64, Some(0f64), None, false, false, errors);
+            rt::check_integer(&p, *v, Some(0), None, false, false, errors);
         }
     }
 }

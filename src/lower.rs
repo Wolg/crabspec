@@ -1005,6 +1005,13 @@ fn direct_targets(kind: &ModelKind) -> Vec<String> {
 pub fn constraints(s: &Value) -> Constraints {
     let num = |k: &str| s.get(k).and_then(Value::as_f64);
     let int = |k: &str| s.get(k).and_then(Value::as_u64);
+    let exact = |k: &str| {
+        s.get(k).and_then(|v| {
+            v.as_i64()
+                .map(i128::from)
+                .or_else(|| v.as_u64().map(i128::from))
+        })
+    };
     let mut c = Constraints {
         min_length: int("minLength"),
         max_length: int("maxLength"),
@@ -1012,6 +1019,8 @@ pub fn constraints(s: &Value) -> Constraints {
         maximum: num("maximum"),
         exclusive_minimum: bool_field(s, "exclusiveMinimum"),
         exclusive_maximum: bool_field(s, "exclusiveMaximum"),
+        exact_minimum: exact("minimum"),
+        exact_maximum: exact("maximum"),
         min_items: int("minItems"),
         max_items: int("maxItems"),
         patterns: Vec::new(),
@@ -1033,27 +1042,35 @@ pub fn constraints(s: &Value) -> Constraints {
     }
     if let Some(v) = num("exclusiveMinimum") {
         c.minimum = Some(v);
+        c.exact_minimum = exact("exclusiveMinimum");
         c.exclusive_minimum = true;
     }
     if let Some(v) = num("exclusiveMaximum") {
         c.maximum = Some(v);
+        c.exact_maximum = exact("exclusiveMaximum");
         c.exclusive_maximum = true;
     }
     // Sized integer formats imply their range (TypeSpec's uint8, int16, ...), since they are
     // stored in a wider Rust integer.
     let range = match (str_field(s, "type"), str_field(s, "format")) {
-        (Some("integer" | "number"), Some("int8")) => Some((-128.0, 127.0)),
-        (Some("integer" | "number"), Some("int16")) => Some((-32768.0, 32767.0)),
-        (Some("integer" | "number"), Some("uint8")) => Some((0.0, 255.0)),
-        (Some("integer" | "number"), Some("uint16")) => Some((0.0, 65535.0)),
-        (Some("integer" | "number"), Some("uint32")) => Some((0.0, 4294967295.0)),
-        (Some("integer" | "number"), Some("uint64")) => Some((0.0, 9.223372036854776e18)),
+        (Some("integer" | "number"), Some("int8")) => Some((-128_i128, 127_i128)),
+        (Some("integer" | "number"), Some("int16")) => Some((-32768, 32767)),
+        (Some("integer" | "number"), Some("uint8")) => Some((0, 255)),
+        (Some("integer" | "number"), Some("uint16")) => Some((0, 65535)),
+        (Some("integer" | "number"), Some("uint32")) => Some((0, 4294967295)),
+        // Stored in an i64.
+        (Some("integer" | "number"), Some("uint64")) => Some((0, i128::from(i64::MAX))),
         _ => None,
     };
     // Intersect with explicit bounds: `uint8` with `minimum: -100` still can't go below 0.
     if let Some((min, max)) = range {
-        c.minimum = Some(c.minimum.map_or(min, |m| m.max(min)));
-        c.maximum = Some(c.maximum.map_or(max, |m| m.min(max)));
+        c.merge(Constraints {
+            minimum: Some(min as f64),
+            maximum: Some(max as f64),
+            exact_minimum: Some(min),
+            exact_maximum: Some(max),
+            ..Constraints::default()
+        });
     }
     c
 }

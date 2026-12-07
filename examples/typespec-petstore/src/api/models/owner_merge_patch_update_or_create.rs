@@ -4,6 +4,7 @@
 use super::*;
 /// Visibility: `id` and `createdAt` are output-only, `secret` is create-only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct OwnerMergePatchUpdateOrCreate {
     #[serde(
         default,
@@ -24,6 +25,16 @@ pub struct OwnerMergePatchUpdateOrCreate {
         skip_serializing_if = "Option::is_none"
     )]
     pub phone: Option<Option<String>>,
+}
+impl Serialize for OwnerMergePatchUpdateOrCreate {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        OwnerMergePatchUpdateOrCreate::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for OwnerMergePatchUpdateOrCreate {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        OwnerMergePatchUpdateOrCreate::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for OwnerMergePatchUpdateOrCreate {
     #[allow(unused_variables)]

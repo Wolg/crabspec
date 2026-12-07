@@ -3,10 +3,21 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct Todo {
     pub id: i64,
     pub title: String,
     pub done: bool,
+}
+impl Serialize for Todo {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Todo::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for Todo {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Todo::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for Todo {
     #[allow(unused_variables)]

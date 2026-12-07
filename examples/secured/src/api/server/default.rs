@@ -495,6 +495,7 @@ async fn authenticate_me<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -545,6 +546,7 @@ async fn authenticate_admin_stats<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -595,6 +597,7 @@ async fn authenticate_feed<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(Some(principal));
     }
@@ -659,6 +662,7 @@ async fn authenticate_upload<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -677,6 +681,7 @@ async fn authenticate_upload<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -695,6 +700,7 @@ async fn authenticate_upload<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -716,6 +722,7 @@ async fn authenticate_upload<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -781,6 +788,7 @@ async fn authenticate_partner<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         match service
             .basic_auth(Operation::Partner, &credential_1.0, &credential_1.1, &[])
@@ -793,6 +801,7 @@ async fn authenticate_partner<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         }
         return Ok(principal);
     }
@@ -878,6 +887,7 @@ async fn authenticate_combo<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         match service.api_key_header(Operation::Combo, credential_1, &[]).await {
             Ok(_) => {}
@@ -887,6 +897,7 @@ async fn authenticate_combo<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         }
         return Ok(Some(principal));
     }
@@ -942,6 +953,7 @@ async fn authenticate_self_<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -992,6 +1004,7 @@ async fn authenticate_authenticate_feed<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -1044,6 +1057,7 @@ async fn authenticate_build_me<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -1130,6 +1144,7 @@ async fn authenticate_cookie_optional<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(Some(principal));
     }
@@ -1185,6 +1200,7 @@ async fn authenticate_reports<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
@@ -1203,6 +1219,7 @@ async fn authenticate_reports<S: Security>(
                 break 'alternative;
             }
             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }

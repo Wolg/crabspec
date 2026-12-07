@@ -81,6 +81,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn bearer_auth(
         &self,
         operation: Operation,
@@ -92,6 +93,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn basic_auth(
         &self,
         operation: Operation,
@@ -104,6 +106,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn api_key_header(
         &self,
         operation: Operation,
@@ -115,6 +118,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn api_key_query(
         &self,
         operation: Operation,
@@ -126,6 +130,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn session_cookie(
         &self,
         operation: Operation,
@@ -137,6 +142,7 @@ pub trait Security: Send + Sync + 'static {
     /// Return the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,
     /// [`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or
     /// [`rt::AuthError::Missing`] to treat it as absent and try the next alternative.
+    /// If the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).
     fn oauth2(
         &self,
         operation: Operation,
@@ -156,6 +162,7 @@ where
     S: Send + Sync + 'static + DefaultApi,
 {
     Router::new()
+        .without_v07_checks()
         .route("/health", axum::routing::get(default::handle_health::<S>))
         .route("/me", axum::routing::get(default::handle_me::<S>))
         .route("/admin/stats", axum::routing::get(default::handle_admin_stats::<S>))

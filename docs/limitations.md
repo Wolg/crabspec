@@ -23,6 +23,7 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. A spec that brea
 - `multipleOf`, `uniqueItems` and `additionalProperties: false`, silently.
 - `allOf` members that constrain the same property: the last definition wins, instead of the two being intersected.
 - Patterns that need lookaround or backreferences (reported when generating).
+- Untagged unions nested more than 32 deep, or large payloads deep inside nested untagged unions (rejected with `422`; see [Validation](validation.md#cost-limits)).
 - `mutualTLS` security (operations that need only it always answer `401`).
 
 Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced". Not every gap produces a warning: the ones marked "silently" above don't.

@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct SearchFilter {
     pub text: String,
     #[serde(
@@ -17,6 +18,16 @@ pub struct SearchFilter {
         skip_serializing_if = "Option::is_none"
     )]
     pub sizes: Option<Vec<Size>>,
+}
+impl Serialize for SearchFilter {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        SearchFilter::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for SearchFilter {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        SearchFilter::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for SearchFilter {
     #[allow(unused_variables)]

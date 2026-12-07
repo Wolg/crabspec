@@ -55,7 +55,7 @@ Details:
 - CORS preflight requests are answered by Laravel's CORS middleware, before routing.
 - Add `tower = { version = "0.5", features = ["util"] }` for `oneshot`.
 
-[`examples/laravel`](../examples/laravel) is a complete Todo app, tested through Laravel's own test client in crabspec's CI.
+[`examples/laravel`](../examples/laravel) is a complete Todo app, tested through Laravel's own test client in crabspec's CI. [`examples/paymenter`](../examples/paymenter) ports a real Laravel project: the admin API of the Paymenter billing panel, from the spec Paymenter generates from its code every night.
 
 ## Other frameworks
 

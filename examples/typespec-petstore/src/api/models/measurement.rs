@@ -3,9 +3,20 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct Measurement {
     pub value: f64,
     pub unit: String,
+}
+impl Serialize for Measurement {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Measurement::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for Measurement {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Measurement::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for Measurement {
     #[allow(unused_variables)]

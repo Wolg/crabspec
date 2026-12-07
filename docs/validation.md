@@ -41,13 +41,21 @@ crabspec's request-validation and authentication errors are JSON, with a `title`
 |---|---|
 | A path, query, header or cookie parameter is missing or invalid | `400` |
 | A JSON body isn't valid JSON, or a required JSON body is missing | `400` |
-| A JSON body has the wrong `Content-Type` (JSON is `application/json` or any `+json` type) | `415` |
+| A JSON body has no `Content-Type`, or one that isn't JSON (`application/json` or any `+json` type) | `415` |
 | The body is valid JSON but doesn't match the schema or its constraints | `422` |
 | The body is too large | `413` |
 
 Secured operations read the body themselves, after authentication, with a fixed 2 MiB limit. Other operations use Axum's body extractor and its configurable limit (2 MB by default); its rejections, such as an oversized body, are plain text rather than JSON.
 
-Messages are plain: ``expected an integer, got `abc` ``. Paths point at the exact field, such as `body.owner.name`.
+Messages are plain: ``expected an integer, got `abc` ``. Paths point at the exact field, such as `body.owner.name`. At most 100 errors are reported per request; the last entry says when more were found.
+
+A body whose schema is an object must be a JSON object: `["Rex", 3]` is rejected even though it lists the fields in order.
+
+Requiring `Content-Type` on JSON bodies isn't pedantry: a cross-site `fetch` with a Blob body sends none and needs no CORS preflight, so an operation authenticated by a cookie would otherwise accept it.
+
+## Cost limits
+
+Untagged unions (`oneOf`/`anyOf` without a discriminator) buffer their part of the request to try each variant, and a nested union buffers its part again. To keep decoding close to linear in the body size, each outermost union value gets a work budget of about 8 JSON nodes per node it contains: a value that would need more (a large payload under many levels of nested unions, or many failing retries) is rejected with `422` as a whole. Unions nested more than 32 deep are always rejected. Variants whose required keys are missing are skipped without parsing. In practice, a 2 MB adversarial body costs well under a second of CPU.
 
 ## Validation that's yours
 

@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct CatInput {
     pub name: String,
     /// Explicitly nullable, and optional: absent, null and a value all differ.
@@ -84,6 +85,16 @@ pub struct CatInput {
     )]
     pub purrs: Option<CatPurrs>,
 }
+impl Serialize for CatInput {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        CatInput::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for CatInput {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        CatInput::deserialize(rt::MapOnly(d))
+    }
+}
 impl rt::Validate for CatInput {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
@@ -94,11 +105,11 @@ impl rt::Validate for CatInput {
         }
         if let Some(v) = &self.age {
             let p = rt::Path::Field(path, "age");
-            rt::check_number(
+            rt::check_integer(
                 &p,
-                f64::from(*v),
-                Some(0f64),
-                Some(40f64),
+                i64::from(*v),
+                Some(0),
+                Some(40),
                 false,
                 false,
                 errors,

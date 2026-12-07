@@ -12,21 +12,41 @@ pub enum SearchTerm {
 impl<'de> Deserialize<'de> for SearchTerm {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let scope = rt::UnionScope::enter();
+        if scope.too_deep() {
+            return Err(serde::de::Error::custom("unions are nested too deeply"));
+        }
         let value = serde_json::Value::deserialize(d)?;
+        if !scope.buffered(&value) {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
+        }
         let mut parsed: Option<Self> = None;
-        if let Ok(v) = serde_json::from_value::<String>(value.clone()) {
+        if scope.attempt() && let Ok(v) = <String as Deserialize>::deserialize(&value) {
             let candidate = Self::String(v);
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
         }
-        if let Ok(v) = serde_json::from_value::<SearchFilter>(value.clone()) {
+        if scope.attempt()
+            && value.as_object().is_some_and(|o| true && o.contains_key("text"))
+            && let Ok(v) = <SearchFilter as Deserialize>::deserialize(&value)
+        {
             let candidate = Self::SearchFilter(v);
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
+        }
+        if scope.aborted() {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
         }
         parsed
             .ok_or_else(|| serde::de::Error::custom(
@@ -37,10 +57,7 @@ impl<'de> Deserialize<'de> for SearchTerm {
 impl rt::Validate for SearchTerm {
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
         match self {
-            Self::String(v) => {
-                let p = *path;
-                rt::Validate::validate_at(v, &p, errors);
-            }
+            Self::String(_) => {}
             Self::SearchFilter(v) => {
                 let p = *path;
                 rt::Validate::validate_at(v, &p, errors);

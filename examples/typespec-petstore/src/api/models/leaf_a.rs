@@ -5,6 +5,7 @@ use super::*;
 /// Two structurally similar variants nesting each other: the shape that makes naive
 /// "try every variant" union decoding exponential.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct LeafA {
     pub n: i32,
     #[serde(
@@ -20,13 +21,23 @@ pub struct LeafA {
     )]
     pub a: Option<bool>,
 }
+impl Serialize for LeafA {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        LeafA::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for LeafA {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        LeafA::deserialize(rt::MapOnly(d))
+    }
+}
 impl rt::Validate for LeafA {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
         {
             let v = &self.n;
             let p = rt::Path::Field(path, "n");
-            rt::check_number(&p, f64::from(*v), Some(0f64), None, false, false, errors);
+            rt::check_integer(&p, i64::from(*v), Some(0), None, false, false, errors);
         }
         if let Some(v) = &self.child {
             let p = rt::Path::Field(path, "child");

@@ -248,3 +248,35 @@ async fn second_review_regressions() {
     let key_only = send(&app, "GET", "/cookie-optional", &[("cookie", "session=nope")], None).await;
     assert_eq!(key_only.challenges, [r#"ApiKey realm="api", in="cookie", name="session""#]);
 }
+
+#[tokio::test]
+async fn an_object_body_must_be_a_json_object() {
+    let app = secured::app();
+    // serde would read `[5]` as `{size: 5}` (fields in order); JSON Schema says it's not an object.
+    for body in ["[5]", "[]", "\"size\"", "5"] {
+        let reply = send(&app, "POST", "/uploads", &[("x-api-key", "key-123")], Some(body)).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {}", reply.body);
+    }
+    let object = send(&app, "POST", "/uploads", &[("x-api-key", "key-123")], Some(r#"{"size": 5}"#)).await;
+    assert_eq!(object.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_json_body_needs_a_json_content_type() {
+    // A cross-site `fetch` with a Blob body sends no Content-Type and skips the CORS
+    // preflight: such a body must not reach an operation, cookie-authenticated or not.
+    let app = secured::app();
+    let request = Request::post("/uploads")
+        .header("cookie", "session=session-abc")
+        .body(Body::from(r#"{"size": 1}"#))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let upper = Request::post("/uploads")
+        .header("x-api-key", "key-123")
+        .header("content-type", "Application/JSON")
+        .body(Body::from(r#"{"size": 1}"#))
+        .unwrap();
+    let response = app.clone().oneshot(upper).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "media types are case-insensitive");
+}

@@ -394,7 +394,7 @@ fn router(
     let bounds = groups.keys().map(|g| ident(g));
     let mut by_path: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
     for op in &api.operations {
-        by_path.entry(op.path.as_str()).or_default().push(op);
+        by_path.entry(op.route.as_str()).or_default().push(op);
     }
     let routes = by_path.iter().map(|(path, ops)| {
         let mut chain = TokenStream::new();
@@ -425,7 +425,10 @@ fn router(
             // Always bounded, so a spec without operations still compiles.
             S: Send + Sync + 'static #(+ #bounds)*,
         {
+            // OpenAPI paths are literal: a segment like `:health` or `*all` is just a name,
+            // not axum 0.7 syntax, so axum's checks for that syntax are turned off.
             Router::new()
+                .without_v07_checks()
                 #(#routes)*
                 .with_state(service)
         }
@@ -749,6 +752,7 @@ fn authenticate_fn(
                                 break 'alternative;
                             }
                             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
                         };
                     }
                 } else {
@@ -761,6 +765,7 @@ fn authenticate_fn(
                                 break 'alternative;
                             }
                             Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
                         }
                     }
                 });
@@ -902,7 +907,7 @@ fn security_items(api: &Api) -> TokenStream {
             SchemeKind::Unsupported { .. } => return None,
         };
         let mut doc = format!(
-            "`{}`: checks {what}.\n\nReturn the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,\n[`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or\n[`rt::AuthError::Missing`] to treat it as absent and try the next alternative.",
+            "`{}`: checks {what}.\n\nReturn the caller's principal, [`rt::AuthError::Invalid`] (401) for a bad credential,\n[`rt::AuthError::Forbidden`] (403) when it lacks `required_scopes` or access, or\n[`rt::AuthError::Missing`] to treat it as absent and try the next alternative.\nIf the check itself fails (a store is down), return [`rt::AuthError::internal`] (500).",
             scheme.name
         );
         if let Some(d) = &scheme.doc {
@@ -955,7 +960,14 @@ fn param_parse(p: &Param, models: &Models) -> TokenStream {
     let name = ident(&p.ident);
     let wire = &p.wire;
     let (location, source) = match p.location {
-        ParamLocation::Path => ("path", quote!(rt::first(__path, #wire))),
+        ParamLocation::Path => {
+            let route_name = &p.route_name;
+            let (prefix, suffix) = &p.affix;
+            (
+                "path",
+                quote!(rt::path_param(__path, #route_name, #prefix, #suffix)?),
+            )
+        }
         ParamLocation::Query => ("query", quote!(rt::first(__query, #wire))),
         ParamLocation::Header => ("header", quote!(rt::header_value(__headers, #wire)?)),
         ParamLocation::Cookie => ("cookie", quote!(rt::cookie_param(__headers, #wire))),

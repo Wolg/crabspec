@@ -77,6 +77,17 @@ Because the enum only has the statuses the spec defines, a successful return can
 - Unimplemented methods produce `501`.
 - `rt::Error::new(status, title)` builds any other status.
 
+The details of a `500` never reach the client, but they aren't lost: the response carries the error as an `rt::ErrorSource` extension. Log it in a layer:
+
+```rust
+let app = handlers::router(app).layer(axum::middleware::map_response(|response: Response| async move {
+    if let Some(rt::ErrorSource(error)) = response.extensions().get::<rt::ErrorSource>() {
+        tracing::error!(%error, "request failed");
+    }
+    response
+}));
+```
+
 You can use your own type instead. It needs `IntoResponse + Send + From<rt::NotImplemented>`.
 
 Errors the spec does describe (a `404` with a body, a `409`) are response variants, not errors: return `Ok(ReadResponse::NotFound(...))`.
@@ -97,4 +108,6 @@ pub struct App {
 let app = handlers::router(App::new(pool)).layer(tower_http::trace::TraceLayer::new_for_http());
 ```
 
-Routes are the spec's paths as written (`/todos`). Mount them under a prefix with `axum::Router::new().nest("/v1", router)`.
+Routes are the spec's paths (`/todos`). Mount them under a prefix with `axum::Router::new().nest("/v1", router)`.
+
+Some paths real specs use can't be registered with axum as written, so crabspec adjusts the route (not your types): operations that name the same path position differently (`/things/{id}` and `/things/{digest}`) share one route; a parameter with text around it (`/calls/{sid}.json`) is routed as a whole segment and the `.json` is checked and stripped; `#fragments` are dropped. An operation that still can't be routed (two parameters in one segment, or the same route and method twice) is skipped with a warning, so the router never panics at startup.

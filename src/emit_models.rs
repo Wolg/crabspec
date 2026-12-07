@@ -243,17 +243,37 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                         }
                     }
                 });
+                // Like fields: recurse only into values that hold more to check, so a float's
+                // finite check isn't reported twice.
+                let nested = may_need_validation(ty, models)
+                    .then(|| quote!(rt::Validate::validate_at(&self.additional_properties, path, errors);));
                 quote! {
                     #each
-                    rt::Validate::validate_at(&self.additional_properties, path, errors);
+                    #nested
                 }
             });
             quote! {
                 #doc
+                // `remote = "Self"` turns the derives into inherent functions, so the trait
+                // impls below can route deserialization through `rt::MapOnly`: a struct is a
+                // JSON object, never an array of its fields.
                 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+                #[serde(remote = "Self")]
                 pub struct #name {
                     #(#field_defs)*
                     #extra
+                }
+
+                impl Serialize for #name {
+                    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                        #name::serialize(self, s)
+                    }
+                }
+
+                impl<'de> Deserialize<'de> for #name {
+                    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                        #name::deserialize(rt::MapOnly(d))
+                    }
                 }
 
                 impl rt::Validate for #name {
@@ -451,7 +471,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     let ty = ident(&v.model);
                     let wrap = wrap(v);
                     quote! {
-                        if let Ok(v) = serde_json::from_value::<#ty>(value.clone()) {
+                        if let Ok(v) = <#ty as Deserialize>::deserialize(&value) {
                             return Ok((#wrap)(v));
                         }
                     }
@@ -556,10 +576,15 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                         &quote!(patterns::),
                     )
                 };
+                let nested = may_need_validation(&v.ty, models)
+                    .then(|| quote!(rt::Validate::validate_at(v, &p, errors);));
+                if own.is_empty() && nested.is_none() {
+                    return quote!(Self::#vi(_) => {});
+                }
                 quote!(Self::#vi(v) => {
                     let p = *path;
                     #own
-                    rt::Validate::validate_at(v, &p, errors);
+                    #nested
                 })
             });
             // serde's `untagged` takes the first variant that parses. crabspec takes the first
@@ -573,8 +598,20 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 } else {
                     quote!(Self::#vi(v))
                 };
+                // An object variant can't match a value that isn't an object or lacks one of
+                // its required keys: skip it before parsing a possibly huge subtree.
+                let guard = match resolve(&v.ty, models) {
+                    Ty::Named(n) => match models.get(n).map(|m| &m.kind) {
+                        Some(ModelKind::Struct { fields, .. }) => {
+                            let required = fields.iter().filter(|f| f.required).map(|f| &f.wire);
+                            quote!(value.as_object().is_some_and(|o| true #(&& o.contains_key(#required))*) &&)
+                        }
+                        _ => quote!(),
+                    },
+                    _ => quote!(),
+                };
                 quote! {
-                    if let Ok(v) = serde_json::from_value::<#ty>(value.clone()) {
+                    if scope.attempt() && #guard let Ok(v) = <#ty as Deserialize>::deserialize(&value) {
                         let candidate = #wrap;
                         if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                             return Ok(candidate);
@@ -595,9 +632,18 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 impl<'de> Deserialize<'de> for #name {
                     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                         let scope = rt::UnionScope::enter();
+                        if scope.too_deep() {
+                            return Err(serde::de::Error::custom("unions are nested too deeply"));
+                        }
                         let value = serde_json::Value::deserialize(d)?;
+                        if !scope.buffered(&value) {
+                            return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
+                        }
                         let mut parsed: Option<Self> = None;
                         #(#attempts)*
+                        if scope.aborted() {
+                            return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
+                        }
                         parsed.ok_or_else(|| serde::de::Error::custom(#no_match))
                     }
                 }
@@ -677,6 +723,26 @@ fn opt_u64(v: Option<u64>) -> TokenStream {
     }
 }
 
+/// An integer bound as an exact `i128` literal: the spec's integer when it wrote one, else
+/// the `f64` rounded inward (`minimum: 0.5` is `minimum: 1` for an integer, and no longer
+/// exclusive). Returns the tokens and whether it's exclusive.
+fn int_bound(
+    float: Option<f64>,
+    exact: Option<i128>,
+    exclusive: bool,
+    lower: bool,
+) -> (TokenStream, bool) {
+    let (value, exclusive) = match (exact, float) {
+        (Some(n), _) => (n, exclusive),
+        (None, Some(f)) if f.fract() == 0.0 => (f as i128, exclusive),
+        (None, Some(f)) if lower => (f.ceil() as i128, false),
+        (None, Some(f)) => (f.floor() as i128, false),
+        (None, None) => return (quote!(None), false),
+    };
+    let lit = proc_macro2::Literal::i128_unsuffixed(value);
+    (quote!(Some(#lit)), exclusive)
+}
+
 fn opt_f64(v: Option<f64>) -> TokenStream {
     match v {
         Some(n) => quote!(Some(#n)),
@@ -693,7 +759,9 @@ pub fn constraint_checks(
     errors: &TokenStream,
     patterns: &TokenStream,
 ) -> TokenStream {
-    if c.is_empty() {
+    // Floats are checked even without constraints (infinity), so only skip types that
+    // contain none.
+    if c.is_empty() && !contains_float(ty, models) {
         return quote!();
     }
     match resolve(ty, models) {
@@ -724,10 +792,10 @@ pub fn constraint_checks(
                 let (min, max) = (opt_u64(c.min_items), opt_u64(c.max_items));
                 quote!(rt::check_items(&p, v.len(), #min, #max, #errors);)
             });
-            let each = c
-                .items
-                .as_ref()
-                .map(|items| constraint_checks(inner, items, models, errors, patterns));
+            // Items are checked even without item constraints: float items still need their
+            // finite check. An empty check list emits no loop.
+            let items = c.items.as_deref().cloned().unwrap_or_default();
+            let each = Some(constraint_checks(inner, &items, models, errors, patterns));
             let each = each.filter(|checks| !checks.is_empty()).map(|checks| {
                 quote! {
                     for (i, v) in v.iter().enumerate() {
@@ -739,10 +807,10 @@ pub fn constraint_checks(
             quote!(#count #each)
         }
         Ty::Map(inner) => {
-            let each = c
-                .items
-                .as_ref()
-                .map(|items| constraint_checks(inner, items, models, errors, patterns));
+            // Items are checked even without item constraints: float items still need their
+            // finite check. An empty check list emits no loop.
+            let items = c.items.as_deref().cloned().unwrap_or_default();
+            let each = Some(constraint_checks(inner, &items, models, errors, patterns));
             match each.filter(|checks| !checks.is_empty()) {
                 Some(checks) => quote! {
                     for (k, v) in v.iter() {
@@ -753,17 +821,37 @@ pub fn constraint_checks(
                 None => quote!(),
             }
         }
-        Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 if c.minimum.is_some() || c.maximum.is_some() => {
+        Ty::I32 | Ty::I64 if c.minimum.is_some() || c.maximum.is_some() => {
+            let (min, emin) = int_bound(c.minimum, c.exact_minimum, c.exclusive_minimum, true);
+            let (max, emax) = int_bound(c.maximum, c.exact_maximum, c.exclusive_maximum, false);
+            let value = if matches!(resolve(ty, models), Ty::I64) {
+                quote!(*v)
+            } else {
+                quote!(i64::from(*v))
+            };
+            quote!(rt::check_integer(&p, #value, #min, #max, #emin, #emax, #errors);)
+        }
+        // Every float, bounded or not: JSON like `1e39` decodes to infinity in an `f32`.
+        Ty::F32 | Ty::F64 => {
             let (min, max) = (opt_f64(c.minimum), opt_f64(c.maximum));
             let (emin, emax) = (c.exclusive_minimum, c.exclusive_maximum);
-            let value = match resolve(ty, models) {
-                Ty::F64 => quote!(*v),
-                Ty::I64 => quote!(*v as f64),
-                _ => quote!(f64::from(*v)),
+            let value = if matches!(resolve(ty, models), Ty::F64) {
+                quote!(*v)
+            } else {
+                quote!(f64::from(*v))
             };
             quote!(rt::check_number(&p, #value, #min, #max, #emin, #emax, #errors);)
         }
         _ => quote!(),
+    }
+}
+
+/// Whether a value of this type is, or directly holds (in arrays and maps), a float.
+fn contains_float(ty: &Ty, models: &Models) -> bool {
+    match resolve(ty, models) {
+        Ty::F32 | Ty::F64 => true,
+        Ty::Vec(inner) | Ty::Map(inner) => contains_float(inner, models),
+        _ => false,
     }
 }
 

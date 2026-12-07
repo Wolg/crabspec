@@ -29,6 +29,7 @@ where
     S: Send + Sync + 'static + NotificationsApi + PetsApi + TreesApi,
 {
     Router::new()
+        .without_v07_checks()
         .route(
             "/notifications",
             axum::routing::post(notifications::handle_notifications_send::<S>),
@@ -40,13 +41,13 @@ where
         )
         .route("/pets/search", axum::routing::post(pets::handle_pets_search::<S>))
         .route(
-            "/pets/{petId}",
+            "/pets/{p1}",
             axum::routing::get(pets::handle_pets_read::<S>)
                 .delete(pets::handle_pets_delete::<S>)
                 .patch(pets::handle_pets_update::<S>),
         )
         .route(
-            "/pets/{petId}/photo",
+            "/pets/{p1}/photo",
             axum::routing::post(pets::handle_pets_upload_photo::<S>),
         )
         .route("/trees", axum::routing::post(trees::handle_trees_plant::<S>))

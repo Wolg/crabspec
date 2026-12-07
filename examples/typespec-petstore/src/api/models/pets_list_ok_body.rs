@@ -4,6 +4,7 @@
 use super::*;
 /// Generic paged list: TypeSpec templates become separate OpenAPI schemas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct PetsListOkBody {
     pub items: Vec<Pet>,
     #[serde(rename = "nextLink")]
@@ -13,6 +14,16 @@ pub struct PetsListOkBody {
         skip_serializing_if = "Option::is_none"
     )]
     pub next_link: Option<String>,
+}
+impl Serialize for PetsListOkBody {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        PetsListOkBody::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for PetsListOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        PetsListOkBody::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for PetsListOkBody {
     #[allow(unused_variables)]

@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct Dog {
     pub id: i64,
     pub name: String,
@@ -87,6 +88,16 @@ pub struct Dog {
     )]
     pub best_friend: Option<Box<Dog>>,
 }
+impl Serialize for Dog {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Dog::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for Dog {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Dog::deserialize(rt::MapOnly(d))
+    }
+}
 impl rt::Validate for Dog {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
@@ -97,11 +108,11 @@ impl rt::Validate for Dog {
         }
         if let Some(v) = &self.age {
             let p = rt::Path::Field(path, "age");
-            rt::check_number(
+            rt::check_integer(
                 &p,
-                f64::from(*v),
-                Some(0f64),
-                Some(40f64),
+                i64::from(*v),
+                Some(0),
+                Some(40),
                 false,
                 false,
                 errors,

@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Route shapes
+  version: 1.0.0
+  description: Path shapes real specs use that axum's router rejects as written (GitHub, Jira, Twilio, Box).
+paths:
+  /things/{id}:
+    delete:
+      operationId: deleteThing
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {"204": {description: ok}}
+  /things/{digest}:
+    get:
+      operationId: getThing
+      parameters: [{name: digest, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /things/{key}/parts:
+    get:
+      operationId: listParts
+      parameters: [{name: key, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /calls/{Sid}.json:
+    get:
+      operationId: fetchCall
+      parameters: [{name: Sid, in: path, required: true, schema: {type: string, pattern: "^CA[0-9a-f]{4}$"}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /files/{file_id}/thumbnail.{extension}:
+    get:
+      operationId: thumbnail
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: integer}}
+        - {name: extension, in: path, required: true, schema: {type: string, enum: [png, jpg]}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /files/{file_id}:
+    get:
+      operationId: getFile
+      parameters: [{name: file_id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /files/{file_id}#get_shared_link:
+    get:
+      operationId: getSharedLink
+      parameters: [{name: file_id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: string}}}}
+  /ranges/{from}-{to}:
+    get:
+      operationId: range
+      parameters:
+        - {name: from, in: path, required: true, schema: {type: integer}}
+        - {name: to, in: path, required: true, schema: {type: integer}}
+      responses: {"204": {description: ok}}
+  /keys:
+    delete:
+      operationId: deleteKey
+      description: Declares a path parameter the path doesn't have (vito's spec does this).
+      parameters: [{name: keyId, in: path, schema: {type: integer}}]
+      responses: {"204": {description: ok}}
+  /downloads/{id}:
+    get:
+      operationId: download
+      description: "Koel's spec has `responses: {}` on its download and streaming operations."
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {}
+  /legacy/:health:
+    get:
+      operationId: colonHealth
+      responses: {"204": {description: ok}}
+  /legacy/*all:
+    get:
+      operationId: starAll
+      responses: {"204": {description: ok}}
+  /nested/{id}:
+    get:
+      operationId: nestedOne
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {"204": {description: ok}}
+  /nested/{parent}/children/{id}:
+    get:
+      operationId: nestedChild
+      description: The same name at a different position (Codex's repro); must not be dropped.
+      parameters:
+        - {name: parent, in: path, required: true, schema: {type: integer}}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses: {"204": {description: ok}}

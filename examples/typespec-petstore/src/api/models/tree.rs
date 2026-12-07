@@ -11,21 +11,44 @@ pub enum Tree {
 impl<'de> Deserialize<'de> for Tree {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let scope = rt::UnionScope::enter();
+        if scope.too_deep() {
+            return Err(serde::de::Error::custom("unions are nested too deeply"));
+        }
         let value = serde_json::Value::deserialize(d)?;
+        if !scope.buffered(&value) {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
+        }
         let mut parsed: Option<Self> = None;
-        if let Ok(v) = serde_json::from_value::<LeafA>(value.clone()) {
+        if scope.attempt()
+            && value.as_object().is_some_and(|o| true && o.contains_key("n"))
+            && let Ok(v) = <LeafA as Deserialize>::deserialize(&value)
+        {
             let candidate = Self::LeafA(Box::new(v));
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
         }
-        if let Ok(v) = serde_json::from_value::<LeafB>(value.clone()) {
+        if scope.attempt()
+            && value.as_object().is_some_and(|o| true && o.contains_key("n"))
+            && let Ok(v) = <LeafB as Deserialize>::deserialize(&value)
+        {
             let candidate = Self::LeafB(Box::new(v));
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
+        }
+        if scope.aborted() {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
         }
         parsed
             .ok_or_else(|| serde::de::Error::custom(

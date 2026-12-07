@@ -64,3 +64,27 @@ jobs:
       - name: Tests
         working-directory: examples/laravel
         run: cargo test
+
+  # Paymenter's admin API in a Laravel for Rust app (outside the workspace, like the Laravel
+  # example).
+  paymenter:
+    name: Paymenter example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/paymenter
+
+      - name: Clippy
+        working-directory: examples/paymenter
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: examples/paymenter
+        run: cargo test

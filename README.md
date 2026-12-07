@@ -30,7 +30,7 @@ Petstore, the same in-memory logic in all three servers, `oha` with 64 connectio
 | **crabspec** | **~207,000** | **~0.86 ms** | **~1.84 s** |
 | Hand-written Axum | ~208,000 | ~0.84 ms | ~1.88 s |
 
-crabspec still parses, validates and types every request. It just doesn't hop to a blocking thread pool twice per request or run an HTML sanitizer over every string. Reproduce it with `bench/setup.sh && cd bench && cargo build --release && ./run-bench.sh`.
+What this measures, honestly: most of `rust-axum`'s extra cost comes from one generated pattern, running validation and serialization through `spawn_blocking` twice per request. With that removed by hand, it measured close to crabspec in a later run, so read the table as "crabspec's output has no such overhead", not as a verdict on every generator. Petstore has no validation constraints, so this measures routing, extraction and JSON, not validation cost, and the load generator shared the machine. Reproduce it with `bench/setup.sh && cd bench && cargo build --release && ./run-bench.sh`.
 
 ## Why another generator?
 
@@ -134,7 +134,7 @@ async fn read(&self, request: PetsReadRequest<User>) -> Result<PetsReadResponse,
 
 ### Inside Laravel for Rust
 
-[Laravel for Rust](https://github.com/laravel/rust) is built on Axum, so a crabspec API mounts into a Laravel app with one catch-all route: Laravel serves the app and its middleware, and crabspec owns the API's routing, validation and types. See [`examples/laravel`](examples/laravel), tested in CI against Laravel's own test client.
+[Laravel for Rust](https://github.com/laravel/rust) is built on Axum, so a crabspec API mounts into a Laravel app with one catch-all route: Laravel serves the app and its middleware, and crabspec owns the API's routing, validation and types. See [`examples/laravel`](examples/laravel), tested in CI against Laravel's own test client, and [`examples/paymenter`](examples/paymenter): the admin API of [Paymenter](https://github.com/Paymenter/Paymenter), a real Laravel billing panel, generated from the OpenAPI spec Paymenter keeps current and served from Laravel for Rust.
 
 ## What you get
 

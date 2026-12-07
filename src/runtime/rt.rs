@@ -57,7 +57,26 @@ macro_rules! leaf {
         }
     )*};
 }
-leaf!(String, bool, i32, i64, f32, f64, serde_json::Value);
+leaf!(String, bool, i32, i64, serde_json::Value);
+
+// JSON like `1e39` decodes to infinity in an `f32`: a float is valid only when finite. (This
+// covers floats at a body's root and inside root arrays and maps; model fields check their
+// own floats.)
+impl Validate for f32 {
+    fn validate_at(&self, path: &Path<'_>, errors: &mut Vec<ValidationError>) {
+        if !self.is_finite() {
+            push(errors, path, "must be a finite number".to_string());
+        }
+    }
+}
+
+impl Validate for f64 {
+    fn validate_at(&self, path: &Path<'_>, errors: &mut Vec<ValidationError>) {
+        if !self.is_finite() {
+            push(errors, path, "must be a finite number".to_string());
+        }
+    }
+}
 
 impl<T: Validate> Validate for Vec<T> {
     fn validate_at(&self, path: &Path<'_>, errors: &mut Vec<ValidationError>) {
@@ -89,8 +108,19 @@ impl<T: Validate> Validate for HashMap<String, T> {
     }
 }
 
+/// At most this many validation errors are collected per request. The last slot says that
+/// more were found, so a huge invalid body can't produce a huge error response.
+pub const MAX_ERRORS: usize = 100;
+
 fn push(errors: &mut Vec<ValidationError>, path: &Path<'_>, message: String) {
-    errors.push(ValidationError { path: path.to_string(), message });
+    match errors.len() {
+        n if n < MAX_ERRORS - 1 => errors.push(ValidationError { path: path.to_string(), message }),
+        n if n == MAX_ERRORS - 1 => errors.push(ValidationError {
+            path: String::new(),
+            message: format!("more than {} errors; the rest are omitted", MAX_ERRORS - 1),
+        }),
+        _ => {}
+    }
 }
 
 /// `1 character`, `2 characters`.
@@ -130,6 +160,33 @@ pub fn check_number(
     exclusive_max: bool,
     errors: &mut Vec<ValidationError>,
 ) {
+    if !value.is_finite() {
+        push(errors, path, "must be a finite number".to_string());
+        return;
+    }
+    if let Some(min) = min.filter(|&min| value < min || (exclusive_min && value == min)) {
+        let word = if exclusive_min { "greater than" } else { "at least" };
+        push(errors, path, format!("must be {word} {min}"));
+    }
+    if let Some(max) = max.filter(|&max| value > max || (exclusive_max && value == max)) {
+        let word = if exclusive_max { "less than" } else { "at most" };
+        push(errors, path, format!("must be {word} {max}"));
+    }
+}
+
+/// Bounds on an integer, compared exactly: the generator passes integer bounds (`i64`
+/// values beyond 2^53 don't survive a trip through `f64`, and fractional bounds are rounded
+/// inward when generating).
+pub fn check_integer(
+    path: &Path<'_>,
+    value: i64,
+    min: Option<i128>,
+    max: Option<i128>,
+    exclusive_min: bool,
+    exclusive_max: bool,
+    errors: &mut Vec<ValidationError>,
+) {
+    let value = i128::from(value);
     if let Some(min) = min.filter(|&min| value < min || (exclusive_min && value == min)) {
         let word = if exclusive_min { "greater than" } else { "at least" };
         push(errors, path, format!("must be {word} {min}"));
@@ -305,13 +362,107 @@ pub fn serialize_tagged<S: Serializer, T: Serialize>(s: S, tag: &str, value: &st
 /// bodies to a small constant factor instead of 2^depth.
 const MAX_EXPLORE_DEPTH: u32 = 3;
 
+/// Each nested untagged union buffers its part of the request, so decoding costs about
+/// nesting depth x body size. Deeper values are rejected to keep that bounded.
+pub const MAX_UNION_NESTING: u32 = 32;
+
+/// Work allowed while decoding one outermost untagged union, in JSON nodes, per node of the
+/// value itself (plus a constant for small values). Each nested union buffers its part of
+/// the value again, and failing subtrees make parents retry other variants; this keeps the
+/// total close to linear. A value that needs more is rejected as a whole, at once.
+pub const UNION_WORK_PER_NODE: u64 = 8;
+const UNION_WORK_BASE: u64 = 10_000;
+
 thread_local! {
     static UNION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static UNION_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static UNION_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    static UNION_ABORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The number of JSON values in `value`, counting itself.
+fn count_nodes(value: &serde_json::Value) -> u64 {
+    let mut stack = vec![value];
+    let mut n = 0;
+    while let Some(v) = stack.pop() {
+        n += 1;
+        match v {
+            serde_json::Value::Array(items) => stack.extend(items),
+            serde_json::Value::Object(map) => stack.extend(map.values()),
+            _ => {}
+        }
+    }
+    n
+}
+
+/// Adds `amount` to the work spent; false (and the value aborted) once over the limit.
+fn spend(amount: u64) -> bool {
+    let spent = UNION_WORK.with(|w| {
+        let n = w.get().saturating_add(amount);
+        w.set(n);
+        n
+    });
+    if spent > UNION_LIMIT.with(|l| l.get()) {
+        UNION_ABORTED.with(|a| a.set(true));
+        return false;
+    }
+    true
+}
+
+/// Wraps a deserializer so a struct only accepts a JSON object. serde's derived `Deserialize`
+/// for a struct also accepts an array of its fields in order (`["Rex", 3]` for `{name, age}`),
+/// which JSON Schema doesn't allow; generated structs deserialize through this instead.
+pub struct MapOnly<D>(pub D);
+
+macro_rules! forward {
+    ($($method:ident),* $(,)?) => {$(
+        fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+            self.0.$method(visitor)
+        }
+    )*};
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for MapOnly<D> {
+    type Error = D::Error;
+
+    forward!(
+        deserialize_any, deserialize_bool, deserialize_i8, deserialize_i16, deserialize_i32,
+        deserialize_i64, deserialize_i128, deserialize_u8, deserialize_u16, deserialize_u32,
+        deserialize_u64, deserialize_u128, deserialize_f32, deserialize_f64, deserialize_char,
+        deserialize_str, deserialize_string, deserialize_bytes, deserialize_byte_buf,
+        deserialize_option, deserialize_unit, deserialize_seq, deserialize_map,
+        deserialize_identifier, deserialize_ignored_any,
+    );
+
+    fn deserialize_unit_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_unit_struct(name, visitor)
+    }
+    fn deserialize_newtype_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_newtype_struct(name, visitor)
+    }
+    fn deserialize_tuple<V: serde::de::Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_tuple(len, visitor)
+    }
+    fn deserialize_tuple_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_tuple_struct(name, len, visitor)
+    }
+    /// The point of the wrapper: a struct is read as a map only.
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(self, _name: &'static str, _fields: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_map(visitor)
+    }
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_enum(name, variants, visitor)
+    }
+    fn is_human_readable(&self) -> bool {
+        self.0.is_human_readable()
+    }
 }
 
 /// Marks entry into an untagged union's decoding; the depth is restored on drop.
 pub struct UnionScope {
     explore: bool,
+    too_deep: bool,
+    outermost: bool,
 }
 
 impl UnionScope {
@@ -321,7 +472,45 @@ impl UnionScope {
             d.set(depth + 1);
             depth
         });
-        UnionScope { explore: depth < MAX_EXPLORE_DEPTH }
+        if depth == 0 {
+            UNION_WORK.with(|w| w.set(0));
+            UNION_LIMIT.with(|l| l.set(u64::MAX));
+            UNION_ABORTED.with(|a| a.set(false));
+        }
+        let too_deep = depth >= MAX_UNION_NESTING;
+        if too_deep {
+            UNION_ABORTED.with(|a| a.set(true));
+        }
+        UnionScope { explore: depth < MAX_EXPLORE_DEPTH, too_deep, outermost: depth == 0 }
+    }
+
+    /// Records the value this union just buffered. The outermost union's value sets the work
+    /// limit; nested ones spend from it. False once the value is too expensive to decode.
+    pub fn buffered(&self, value: &serde_json::Value) -> bool {
+        if UNION_ABORTED.with(|a| a.get()) {
+            return false;
+        }
+        let nodes = count_nodes(value);
+        if self.outermost {
+            UNION_LIMIT.with(|l| l.set(nodes.saturating_mul(UNION_WORK_PER_NODE).saturating_add(UNION_WORK_BASE)));
+        }
+        spend(nodes)
+    }
+
+    /// Whether this union is nested deeper than [`MAX_UNION_NESTING`].
+    pub fn too_deep(&self) -> bool {
+        self.too_deep
+    }
+
+    /// Whether decoding may try another variant: false once the value was found too deep or
+    /// too expensive anywhere in it, so no enclosing union retries the same subtree.
+    pub fn attempt(&self) -> bool {
+        !UNION_ABORTED.with(|a| a.get()) && spend(1)
+    }
+
+    /// Whether decoding gave up on this value (too deep or too expensive).
+    pub fn aborted(&self) -> bool {
+        UNION_ABORTED.with(|a| a.get())
     }
 
     /// Whether to keep looking for a variant that validates after one has parsed.
@@ -339,7 +528,7 @@ impl Drop for UnionScope {
 // ------------------------------------------------------------------------------ security
 
 /// What a `Security` method returns when it does not accept a credential.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum AuthError {
     /// Not this scheme's credential (e.g. a token meant for another scheme sharing the
     /// `Authorization` header): the next alternative in the spec is tried. It does not make
@@ -349,6 +538,37 @@ pub enum AuthError {
     Invalid,
     /// The credential is fine but not allowed here (e.g. missing scopes): `403 Forbidden`.
     Forbidden,
+    /// The check itself failed (the session store is down): `500`, with the error attached to
+    /// the response as an [`ErrorSource`] for logging. Use [`AuthError::internal`].
+    Internal(ErrorSource),
+}
+
+impl AuthError {
+    /// An [`AuthError::Internal`] from any error, e.g. `.map_err(AuthError::internal)?`.
+    pub fn internal(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        AuthError::Internal(ErrorSource(std::sync::Arc::new(error)))
+    }
+}
+
+/// The error behind a `500`, attached to the response's extensions and never sent to the
+/// client. Log it in a layer:
+///
+/// ```ignore
+/// let app = router(service).layer(axum::middleware::map_response(|response: Response| async move {
+///     if let Some(rt::ErrorSource(error)) = response.extensions().get::<rt::ErrorSource>() {
+///         tracing::error!(%error, "request failed");
+///     }
+///     response
+/// }));
+/// ```
+#[derive(Debug, Clone)]
+pub struct ErrorSource(pub std::sync::Arc<dyn std::error::Error + Send + Sync>);
+
+/// `500` with `error` attached as an [`ErrorSource`].
+pub fn internal_error(error: ErrorSource) -> Response {
+    let mut response = Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal server error").into_response();
+    response.extensions_mut().insert(error);
+    response
 }
 
 /// Whether `granted` contains every scope in `required`.
@@ -483,6 +703,7 @@ pub fn auth_failed(error: AuthError, challenges: &[&str]) -> Response {
     match error {
         AuthError::Forbidden => Problem::new(StatusCode::FORBIDDEN, "not allowed").into_response(),
         AuthError::Missing | AuthError::Invalid => unauthorized(challenges),
+        AuthError::Internal(error) => internal_error(error),
     }
 }
 
@@ -532,7 +753,7 @@ pub struct NotImplemented(pub &'static str);
 pub struct Error {
     status: StatusCode,
     title: String,
-    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    source: Option<ErrorSource>,
 }
 
 impl Error {
@@ -540,9 +761,10 @@ impl Error {
         Error { status, title: title.into(), source: None }
     }
 
-    /// The underlying error, if this came from `?`. Log it in a layer; it is never sent.
+    /// The underlying error, if this came from `?`. It's never sent to the client; the
+    /// response carries it as an [`ErrorSource`] extension, for a logging layer.
     pub fn source(&self) -> Option<&(dyn std::error::Error + Send + Sync)> {
-        self.source.as_deref()
+        self.source.as_ref().map(|s| &*s.0)
     }
 }
 
@@ -554,13 +776,17 @@ impl From<NotImplemented> for Error {
 
 impl<E: std::error::Error + Send + Sync + 'static> From<E> for Error {
     fn from(e: E) -> Self {
-        Error { status: StatusCode::INTERNAL_SERVER_ERROR, title: "internal server error".into(), source: Some(Box::new(e)) }
+        Error { status: StatusCode::INTERNAL_SERVER_ERROR, title: "internal server error".into(), source: Some(ErrorSource(std::sync::Arc::new(e))) }
     }
 }
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        Problem::new(self.status, self.title).into_response()
+        let mut response = Problem::new(self.status, self.title).into_response();
+        if let Some(source) = self.source {
+            response.extensions_mut().insert(source);
+        }
+        response
     }
 }
 
@@ -582,10 +808,20 @@ fn text(status: StatusCode, message: String) -> Response {
     response
 }
 
+/// A raw response with the spec's media type. A wildcard (`*/*`, `image/*`) or anything that
+/// isn't `type/subtype` isn't a real `Content-Type`, so none is set.
 pub fn raw(status: StatusCode, content_type: &'static str, body: Body) -> Response {
     let mut response = Response::new(body);
     *response.status_mut() = status;
-    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    // A media type is `type/subtype` (parameters after `;`), with token characters only.
+    let token = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
+    let essence = content_type.split(';').next().unwrap_or_default().trim();
+    let well_formed = essence.split_once('/').is_some_and(|(t, s)| token(t) && token(s));
+    if well_formed
+        && let Ok(value) = HeaderValue::from_str(content_type)
+    {
+        response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
     response
 }
 
@@ -607,6 +843,18 @@ pub fn set_header(response: &mut Response, name: &'static str, value: &dyn fmt::
 /// Guards range responses such as `4XX`: a status outside the declared class becomes a 500.
 pub fn in_class(status: StatusCode, class: u16) -> StatusCode {
     if status.as_u16() / 100 == class { status } else { StatusCode::INTERNAL_SERVER_ERROR }
+}
+
+/// A path parameter captured as `name`, with the literal text around it in its segment
+/// (`{sid}.json` has suffix `.json`) checked and removed. A segment without that text isn't
+/// this route: `404`.
+pub fn path_param<'a>(pairs: &'a [(String, String)], name: &str, prefix: &str, suffix: &str) -> Result<Option<&'a str>, Problem> {
+    let Some(raw) = first(pairs, name) else { return Ok(None) };
+    raw.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .filter(|value| !value.is_empty() || (prefix.is_empty() && suffix.is_empty()))
+        .map(Some)
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not found"))
 }
 
 pub fn first<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -640,6 +888,21 @@ pub fn parse_string<T: DeserializeOwned>(location: &str, name: &str, raw: &str) 
 
 /// Parses a parameter whose type is a JSON scalar (numbers, booleans, integer enums).
 pub fn parse_scalar<T: DeserializeOwned>(location: &str, name: &str, raw: &str) -> Result<T, Problem> {
+    // serde_json turns an out-of-range float (`1e39` as `f32`) into infinity: refuse it.
+    let float = matches!(std::any::type_name::<T>(), "f32" | "f64");
+    if float {
+        let finite = match raw.trim().parse::<f64>() {
+            Ok(v) if std::any::type_name::<T>() == "f32" => (v as f32).is_finite(),
+            Ok(v) => v.is_finite(),
+            Err(_) => true, // reported as "expected a number" below
+        };
+        if !finite {
+            return Err(Problem::new(
+                StatusCode::BAD_REQUEST,
+                format!("invalid {location} parameter `{name}`: `{raw}` is out of range"),
+            ));
+        }
+    }
     serde_json::from_str(raw).map_err(|e| {
         let expected = match std::any::type_name::<T>() {
             "i32" | "i64" => "an integer".to_string(),
@@ -764,14 +1027,17 @@ pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &By
             Ok(None)
         };
     }
-    if let Some(content_type) = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
-        let media = content_type.split(';').next().unwrap_or_default().trim();
-        if !(media == "application/json" || media.ends_with("+json")) {
-            return Err(Problem::new(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                format!("expected a JSON request body, got `{media}`"),
-            ));
-        }
+    // A JSON body must say so. Without this check a cross-site `fetch` with a Blob body (no
+    // `Content-Type`, so no CORS preflight) could reach an operation authenticated by cookie.
+    let Some(content_type) = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
+        return Err(Problem::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected a JSON request body: send `Content-Type: application/json`"));
+    };
+    let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    if !(media == "application/json" || media.ends_with("+json")) {
+        return Err(Problem::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            format!("expected a JSON request body, got `{media}`"),
+        ));
     }
     let value: T = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
     let mut errors = Vec::new();

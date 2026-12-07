@@ -233,7 +233,9 @@ pub fn agent_files(api: &Api, options: &ScaffoldOptions, command: &str) -> (Stri
          - Return a variant of the operation's `*Response` enum. Requests arrive parsed and checked against the constraints crabspec enforces (the generated API's `AGENTS.md` lists any it can't); business rules are yours.\n\
          - `App` in `mod.rs` is the service: add database pools, clients and configuration as its fields. `router(app)` builds the `axum::Router`.{security}\
          - After the spec changes, regenerate the API, then run `{command}` again: it creates files for new tags and lists methods missing from existing files. `cargo build` reports any signature that no longer matches.\n",
-        title = api.title,
+        title = crate::naming::one_line(&api.title, 120),
+        command = crate::naming::markdown_command(command)
+            .unwrap_or("crabspec scaffold <spec> -o <this directory>"),
     );
     (agents, "@AGENTS.md\n".to_string())
 }

@@ -37,6 +37,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path) {
     // Start from a clean `src/`: files from an earlier layout would otherwise linger. (The
     // shared target directory, which keeps builds cached, lives elsewhere.)
     let _ = std::fs::remove_dir_all(out.join("src"));
+    let _ = std::fs::remove_dir_all(out.join("tests"));
     for (relative, contents) in &output.files {
         let path = out.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -59,8 +60,31 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path) {
     let lib = out.join("src/lib.rs");
     let with_handlers = std::fs::read_to_string(&lib).unwrap() + "\npub mod handlers;\n";
     std::fs::write(&lib, with_handlers).unwrap();
+    // Compiling isn't enough: axum validates routes when the router is built, and panics on
+    // ones it can't register. Build it in a test.
+    let crate_name = fixture.replace('-', "_");
+    std::fs::create_dir_all(out.join("tests")).unwrap();
+    std::fs::write(
+        out.join("tests/router_builds.rs"),
+        format!(
+            "#[test]\nfn the_router_builds() {{\n    let _ = {crate_name}::handlers::router({crate_name}::handlers::App::default());\n}}\n"
+        ),
+    )
+    .unwrap();
     let result = Command::new(env!("CARGO"))
-        .args(["clippy", "--quiet", "--", "-D", "warnings"])
+        .args(["test", "--quiet", "--test", "router_builds"])
+        .current_dir(&out)
+        .env("CARGO_TARGET_DIR", work_dir().join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{fixture}: the generated router panics when built:\n{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let result = Command::new(env!("CARGO"))
+        .args(["clippy", "--quiet", "--all-targets", "--", "-D", "warnings"])
         .current_dir(&out)
         .env("CARGO_TARGET_DIR", work_dir().join("target"))
         .output()
@@ -112,6 +136,83 @@ fn undeclared_security_scheme_compiles_and_stays_closed() {
     generate_and_check("security-undeclared");
 }
 
+/// Paths axum can't register as written are normalized, and requests reach the right handler
+/// with the right parameters.
+#[test]
+fn route_shapes_are_routable() {
+    generate_and_check("routes");
+    let out = work_dir().join("routes");
+    let manifest = out.join("Cargo.toml");
+    let deps = "\n[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n";
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    if !text.contains("[dev-dependencies]") {
+        std::fs::write(&manifest, text + deps).unwrap();
+    }
+    std::fs::write(
+        out.join("tests/routing.rs"),
+        r###"
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+async fn status(method: &str, uri: &str) -> StatusCode {
+    let app = routes::handlers::router(routes::handlers::App::default());
+    let request = Request::builder().method(method).uri(uri).body(Body::empty()).unwrap();
+    app.oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn parameters_with_different_names_share_a_route() {
+    // Both reach their (unimplemented) handler, with their own parameter parsed.
+    assert_eq!(status("GET", "/things/abc").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("DELETE", "/things/7").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("DELETE", "/things/abc").await, StatusCode::BAD_REQUEST, "`id` is an integer");
+    assert_eq!(status("GET", "/things/abc/parts").await, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn text_around_a_parameter_is_checked_and_stripped() {
+    assert_eq!(status("GET", "/calls/CA12ab.json").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/calls/CA12ab.xml").await, StatusCode::NOT_FOUND);
+    // The pattern sees `CA12ab`, without `.json`; a value that breaks it is a 400.
+    assert_eq!(status("GET", "/calls/XX.json").await, StatusCode::BAD_REQUEST);
+    assert_eq!(status("GET", "/files/3/thumbnail.png").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/files/3/thumbnail.gif").await, StatusCode::BAD_REQUEST, "enum");
+    assert_eq!(status("GET", "/files/3/preview.png").await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn unroutable_operations_are_skipped_not_fatal() {
+    assert_eq!(status("GET", "/files/3").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/ranges/1-2").await, StatusCode::NOT_FOUND);
+    assert_eq!(status("DELETE", "/keys").await, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn literal_colons_and_stars_and_reused_names_route() {
+    assert_eq!(status("GET", "/legacy/:health").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/legacy/*all").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/nested/1").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/nested/1/children/abc").await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status("GET", "/nested/x/children/abc").await, StatusCode::BAD_REQUEST, "parent is an integer");
+}
+"###,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO"))
+        .args(["test", "--quiet", "--test", "routing"])
+        .current_dir(&out)
+        .env("CARGO_TARGET_DIR", work_dir().join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "routing tests failed:\n{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 /// Generates `validation-extras` and runs behaviour checks inside the generated crate.
 #[test]
 fn validation_extras_behave() {
@@ -123,6 +224,41 @@ fn validation_extras_behave() {
         r###"
 use validation_extras::models::*;
 use validation_extras::rt::Validate;
+
+#[test]
+fn integer_bounds_are_exact_and_floats_finite() {
+    // 2^53 + 1: an f64 bound would round down to 2^53 and accept 2^53.
+    let below: Precise = serde_json::from_str(r#"{"big": 9007199254740992}"#).unwrap();
+    assert!(below.validate().is_err());
+    let at: Precise = serde_json::from_str(r#"{"big": 9007199254740993}"#).unwrap();
+    assert!(at.validate().is_ok());
+    // `1e39` overflows an f32 to infinity; no bounds are needed to reject it.
+    let inf: Precise = serde_json::from_str(r#"{"ratio": 1e39}"#).unwrap();
+    assert_eq!(inf.validate().unwrap_err()[0].path, "$.ratio");
+    let inf_item: Precise = serde_json::from_str(r#"{"ratios": [1.5, 1e39]}"#).unwrap();
+    assert_eq!(inf_item.validate().unwrap_err()[0].path, "$.ratios[1]");
+}
+
+#[test]
+fn a_non_finite_float_is_reported_once() {
+    let map: FloatMap = serde_json::from_str(r#"{"name": "n", "x": 1e39}"#).unwrap();
+    assert_eq!(map.validate().unwrap_err().len(), 1);
+    let union: FloatOrText = serde_json::from_str("1e39").unwrap();
+    assert_eq!(union.validate().unwrap_err().len(), 1);
+}
+
+#[test]
+fn root_float_bodies_reject_infinity() {
+    use std::collections::HashMap;
+    use validation_extras::rt::json_body;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("content-type", "application/json".parse().unwrap());
+    let body = |text: &str| axum::body::Bytes::from(text.to_string());
+    assert!(json_body::<f32>(&headers, &body("1e39"), true).is_err());
+    assert!(json_body::<Vec<f32>>(&headers, &body("[1, 1e39]"), true).is_err());
+    assert!(json_body::<HashMap<String, f32>>(&headers, &body(r#"{"a": 1e39}"#), true).is_err());
+    assert!(json_body::<Vec<f32>>(&headers, &body("[1, 2.5]"), true).is_ok());
+}
 
 #[test]
 fn additional_properties_are_validated() {
@@ -160,18 +296,23 @@ fn constraints_next_to_an_enum_ref_are_validated() {
 /// Each example's checked-in generated code must match what the generator produces today.
 #[test]
 fn examples_are_up_to_date() {
-    for name in ["typespec-petstore", "secured", "laravel"] {
+    for (name, spec_file) in [
+        ("typespec-petstore", "openapi.yaml"),
+        ("secured", "openapi.yaml"),
+        ("laravel", "openapi.yaml"),
+        ("paymenter", "openapi.json"),
+    ] {
         let example = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
             .join(name);
-        let spec = std::fs::read_to_string(example.join("openapi.yaml")).unwrap();
+        let spec = std::fs::read_to_string(example.join(spec_file)).unwrap();
         let output = crabspec::generate(
             &spec,
             &crabspec::Options {
                 crate_name: "api".into(),
                 module_only: true,
                 // What the CLI records when run from the example's directory.
-                command: Some("crabspec generate openapi.yaml -o src/api --module".into()),
+                command: Some(format!("crabspec generate {spec_file} -o src/api --module")),
             },
         )
         .unwrap();
@@ -179,7 +320,7 @@ fn examples_are_up_to_date() {
             let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
             assert!(
                 on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate openapi.yaml -o src/api --module"
+                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate {spec_file} -o src/api --module"
             );
         }
     }

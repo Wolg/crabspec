@@ -4,6 +4,7 @@
 use super::*;
 /// Visibility: `id` and `createdAt` are output-only, `secret` is create-only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct OwnerInput {
     pub name: String,
     #[serde(
@@ -15,6 +16,16 @@ pub struct OwnerInput {
     /// Required but nullable: the key must be present, the value may be null.
     #[serde(deserialize_with = "rt::required_nullable")]
     pub phone: Option<String>,
+}
+impl Serialize for OwnerInput {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        OwnerInput::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for OwnerInput {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        OwnerInput::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for OwnerInput {
     #[allow(unused_variables)]

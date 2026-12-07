@@ -3,8 +3,19 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct Caller {
     pub name: String,
+}
+impl Serialize for Caller {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Caller::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for Caller {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Caller::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for Caller {
     #[allow(unused_variables)]

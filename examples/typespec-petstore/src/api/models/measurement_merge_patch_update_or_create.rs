@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct MeasurementMergePatchUpdateOrCreate {
     #[serde(
         default,
@@ -16,6 +17,16 @@ pub struct MeasurementMergePatchUpdateOrCreate {
         skip_serializing_if = "Option::is_none"
     )]
     pub unit: Option<String>,
+}
+impl Serialize for MeasurementMergePatchUpdateOrCreate {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        MeasurementMergePatchUpdateOrCreate::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for MeasurementMergePatchUpdateOrCreate {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        MeasurementMergePatchUpdateOrCreate::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for MeasurementMergePatchUpdateOrCreate {
     #[allow(unused_variables)]

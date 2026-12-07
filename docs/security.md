@@ -43,6 +43,7 @@ The methods have **no defaults**. A server with a secured operation doesn't comp
 | `Err(AuthError::Invalid)` | Bad credential: the request is rejected at once with `401` and `WWW-Authenticate` challenges for the accepted schemes. Later alternatives aren't tried. |
 | `Err(AuthError::Forbidden)` | Valid, but not allowed (missing scopes). Later alternatives are still tried; if none succeeds, the answer is `403` (unless a later check returns `Invalid`, which answers `401`). |
 | `Err(AuthError::Missing)` | Treat it as absent and try the next alternative. |
+| `Err(AuthError::internal(e))` | The check itself failed (the session store is down): `500`, with `e` attached for logging as an `rt::ErrorSource`. |
 
 Use `rt::constant_time_eq` to compare secrets, and `rt::has_scopes` to check scopes.
 

@@ -12,23 +12,44 @@ pub enum PetMergePatchUpdateGeneration {
 impl<'de> Deserialize<'de> for PetMergePatchUpdateGeneration {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let scope = rt::UnionScope::enter();
+        if scope.too_deep() {
+            return Err(serde::de::Error::custom("unions are nested too deeply"));
+        }
         let value = serde_json::Value::deserialize(d)?;
+        if !scope.buffered(&value) {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
+        }
         let mut parsed: Option<Self> = None;
-        if let Ok(v) = serde_json::from_value::<GenerationNumber>(value.clone()) {
+        if scope.attempt()
+            && let Ok(v) = <GenerationNumber as Deserialize>::deserialize(&value)
+        {
             let candidate = Self::GenerationNumber(v);
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
         }
-        if let Ok(v) = serde_json::from_value::<
-            PetMergePatchUpdateGenerationVariant2,
-        >(value.clone()) {
+        if scope.attempt()
+            && let Ok(v) = <PetMergePatchUpdateGenerationVariant2 as Deserialize>::deserialize(
+                &value,
+            )
+        {
             let candidate = Self::PetMergePatchUpdateGenerationVariant2(v);
             if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                 return Ok(candidate);
             }
             parsed.get_or_insert(candidate);
+        }
+        if scope.aborted() {
+            return Err(
+                serde::de::Error::custom(
+                    "value is too deeply nested or too complex to match",
+                ),
+            );
         }
         parsed
             .ok_or_else(|| serde::de::Error::custom(
@@ -41,21 +62,17 @@ impl rt::Validate for PetMergePatchUpdateGeneration {
         match self {
             Self::GenerationNumber(v) => {
                 let p = *path;
-                rt::check_number(
+                rt::check_integer(
                     &p,
-                    f64::from(*v),
-                    Some(0f64),
-                    Some(255f64),
+                    i64::from(*v),
+                    Some(0),
+                    Some(255),
                     false,
                     false,
                     errors,
                 );
-                rt::Validate::validate_at(v, &p, errors);
             }
-            Self::PetMergePatchUpdateGenerationVariant2(v) => {
-                let p = *path;
-                rt::Validate::validate_at(v, &p, errors);
-            }
+            Self::PetMergePatchUpdateGenerationVariant2(_) => {}
         }
     }
 }

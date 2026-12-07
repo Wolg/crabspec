@@ -544,6 +544,25 @@ async fn deeply_nested_union_body_is_answered_quickly() {
 }
 
 #[tokio::test]
+async fn malformed_leaf_under_nested_unions_is_answered_quickly() {
+    let app = typespec_petstore::app();
+    // Under the nesting limit, but the leaf parses as no variant: every level fails, and
+    // without a shared budget each parent would retry its other variants on the same subtree.
+    let mut tree = json!({"n": "not a number"});
+    for _ in 0..25 {
+        tree = json!({"n": 1, "child": tree});
+    }
+    let started = std::time::Instant::now();
+    let reply = post(&app, "/trees", tree).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn map_keys_with_separators_keep_their_error_path() {
     let app = typespec_petstore::app();
     let reply = post(

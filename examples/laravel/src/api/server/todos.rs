@@ -211,15 +211,7 @@ fn build_list(__query: &[(String, String)]) -> Result<ListRequest, rt::Problem> 
     {
         let v = &limit;
         let p = rt::Path::Root("limit");
-        rt::check_number(
-            &p,
-            *v as f64,
-            Some(1f64),
-            Some(100f64),
-            false,
-            false,
-            __errors,
-        );
+        rt::check_integer(&p, *v, Some(1), Some(100), false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(ListRequest { limit, done })
@@ -260,7 +252,7 @@ pub(super) async fn handle_read<S: TodosApi>(
     }
 }
 fn build_read(__path: &[(String, String)]) -> Result<ReadRequest, rt::Problem> {
-    let id: i64 = match rt::first(__path, "id") {
+    let id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "id", raw)?,
         None => return Err(rt::missing("path", "id")),
     };
@@ -269,7 +261,7 @@ fn build_read(__path: &[(String, String)]) -> Result<ReadRequest, rt::Problem> {
     {
         let v = &id;
         let p = rt::Path::Root("id");
-        rt::check_number(&p, *v as f64, Some(1f64), None, false, false, __errors);
+        rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(ReadRequest { id })
@@ -288,7 +280,7 @@ pub(super) async fn handle_delete<S: TodosApi>(
     }
 }
 fn build_delete(__path: &[(String, String)]) -> Result<DeleteRequest, rt::Problem> {
-    let id: i64 = match rt::first(__path, "id") {
+    let id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "id", raw)?,
         None => return Err(rt::missing("path", "id")),
     };
@@ -297,7 +289,7 @@ fn build_delete(__path: &[(String, String)]) -> Result<DeleteRequest, rt::Proble
     {
         let v = &id;
         let p = rt::Path::Root("id");
-        rt::check_number(&p, *v as f64, Some(1f64), None, false, false, __errors);
+        rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(DeleteRequest { id })
@@ -322,7 +314,7 @@ fn build_update(
     __headers: &HeaderMap,
     __body: Bytes,
 ) -> Result<UpdateRequest, rt::Problem> {
-    let id: i64 = match rt::first(__path, "id") {
+    let id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "id", raw)?,
         None => return Err(rt::missing("path", "id")),
     };
@@ -331,7 +323,7 @@ fn build_update(
     {
         let v = &id;
         let p = rt::Path::Root("id");
-        rt::check_number(&p, *v as f64, Some(1f64), None, false, false, __errors);
+        rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;
     let body = rt::json_body::<models::TodoPatch>(__headers, &__body, true)?

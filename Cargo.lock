@@ -232,6 +232,7 @@ dependencies = [
  "clap",
  "heck",
  "indexmap",
+ "matchit",
  "prettyplease",
  "proc-macro2",
  "quote",

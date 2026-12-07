@@ -25,12 +25,13 @@ where
     S: Send + Sync + 'static + TodosApi,
 {
     Router::new()
+        .without_v07_checks()
         .route(
             "/todos",
             axum::routing::get(todos::handle_list::<S>).post(todos::handle_create::<S>),
         )
         .route(
-            "/todos/{id}",
+            "/todos/{p1}",
             axum::routing::get(todos::handle_read::<S>)
                 .delete(todos::handle_delete::<S>)
                 .patch(todos::handle_update::<S>),

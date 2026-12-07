@@ -198,6 +198,37 @@ pub fn status_variant(key: &str) -> String {
     named.into()
 }
 
+/// Spec text (a title, a summary, a path) made safe to put in a `//` comment or a Markdown
+/// line: one line, no control characters, no backticks (which would end a code span), at
+/// most `max` characters. It can't add code to a comment or break out of its line or code
+/// span in AGENTS.md. It is still the spec's text: AGENTS.md labels it as data.
+pub fn one_line(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = match c {
+            '`' => '\'',
+            c if c.is_control() || c.is_whitespace() => ' ',
+            c => c,
+        };
+        if c == ' ' && (out.is_empty() || out.ends_with(' ')) {
+            continue;
+        }
+        out.push(c);
+    }
+    let out = out.trim_end();
+    match out.char_indices().nth(max) {
+        Some((at, _)) => format!("{}...", &out[..at]),
+        None => out.to_string(),
+    }
+}
+
+/// A recorded command, if it can be shown in Markdown as is: no control characters (a
+/// newline could close a fenced block) and no backticks (which close a code span). Paths
+/// with such characters are possible, so callers show a placeholder instead.
+pub fn markdown_command(command: &str) -> Option<&str> {
+    (!command.chars().any(|c| c.is_control() || c == '`')).then_some(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

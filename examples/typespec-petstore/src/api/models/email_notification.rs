@@ -3,9 +3,20 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct EmailNotification {
     pub address: String,
     pub subject: String,
+}
+impl Serialize for EmailNotification {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        EmailNotification::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for EmailNotification {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        EmailNotification::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for EmailNotification {
     #[allow(unused_variables)]

@@ -36,6 +36,11 @@ async fn the_spec_is_enforced_before_handlers_run(app: Application) {
         .json(json!({ "title": "" }))
         .await
         .assert_status(422);
+    // A todo is an object, not an array of its fields.
+    app.post("/api/todos")
+        .json(json!(["Ship it", false]))
+        .await
+        .assert_status(422);
     // A title must be a string.
     app.post("/api/todos")
         .json(json!({ "title": 5 }))

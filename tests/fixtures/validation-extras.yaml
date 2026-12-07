@@ -17,3 +17,18 @@ components:
       required: [level]
       properties:
         level: {$ref: "#/components/schemas/Level", pattern: "^a"}
+    Precise:
+      type: object
+      properties:
+        big: {type: integer, format: int64, minimum: 9007199254740993}
+        ratio: {type: number, format: float}
+        ratios: {type: array, items: {type: number, format: float}}
+    FloatMap:
+      type: object
+      properties:
+        name: {type: string}
+      additionalProperties: {type: number, format: float}
+    FloatOrText:
+      oneOf:
+        - {type: number, format: float}
+        - {type: string}

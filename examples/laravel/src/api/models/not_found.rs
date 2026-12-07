@@ -3,8 +3,19 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct NotFound {
     pub message: String,
+}
+impl Serialize for NotFound {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        NotFound::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for NotFound {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        NotFound::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for NotFound {
     #[allow(unused_variables)]

@@ -25,6 +25,10 @@ pub struct Constraints {
     pub maximum: Option<f64>,
     pub exclusive_minimum: bool,
     pub exclusive_maximum: bool,
+    /// `minimum`/`maximum` exactly, when the spec wrote an integer: `f64` can't hold every
+    /// `i64`, and integer checks compare against these.
+    pub exact_minimum: Option<i128>,
+    pub exact_maximum: Option<i128>,
     pub min_items: Option<u64>,
     pub max_items: Option<u64>,
     /// Regular expressions the string must contain a match for (JSON Schema `pattern`, in
@@ -71,24 +75,29 @@ impl Constraints {
         self.max_length = tighter(self.max_length, other.max_length, false);
         self.min_items = tighter(self.min_items, other.min_items, true);
         self.max_items = tighter(self.max_items, other.max_items, false);
-        let (min, exclusive_min) = merge_bound(
-            self.minimum,
-            self.exclusive_minimum,
-            other.minimum,
-            other.exclusive_minimum,
+        let side = |value: Option<f64>, exact, exclusive| {
+            value.map(|value| Bound {
+                value,
+                exact,
+                exclusive,
+            })
+        };
+        let min = merge_bound(
+            side(self.minimum, self.exact_minimum, self.exclusive_minimum),
+            side(other.minimum, other.exact_minimum, other.exclusive_minimum),
             true,
         );
-        self.minimum = min;
-        self.exclusive_minimum = exclusive_min;
-        let (max, exclusive_max) = merge_bound(
-            self.maximum,
-            self.exclusive_maximum,
-            other.maximum,
-            other.exclusive_maximum,
+        self.minimum = min.map(|b| b.value);
+        self.exact_minimum = min.and_then(|b| b.exact);
+        self.exclusive_minimum = min.is_some_and(|b| b.exclusive);
+        let max = merge_bound(
+            side(self.maximum, self.exact_maximum, self.exclusive_maximum),
+            side(other.maximum, other.exact_maximum, other.exclusive_maximum),
             false,
         );
-        self.maximum = max;
-        self.exclusive_maximum = exclusive_max;
+        self.maximum = max.map(|b| b.value);
+        self.exact_maximum = max.and_then(|b| b.exact);
+        self.exclusive_maximum = max.is_some_and(|b| b.exclusive);
         for pattern in other.patterns {
             if !self.patterns.contains(&pattern) {
                 self.patterns.push(pattern);
@@ -110,21 +119,46 @@ impl Constraints {
 }
 
 /// The stricter of two numeric bounds; at equal values, exclusive is stricter.
-fn merge_bound(
-    a: Option<f64>,
-    a_excl: bool,
-    b: Option<f64>,
-    b_excl: bool,
-    lower: bool,
-) -> (Option<f64>, bool) {
-    match (a, b) {
-        (Some(x), Some(y)) if x == y => (Some(x), a_excl || b_excl),
-        (Some(x), Some(y)) if (y > x) == lower => (Some(y), b_excl),
-        (Some(x), Some(_)) => (Some(x), a_excl),
-        (Some(x), None) => (Some(x), a_excl),
-        (None, Some(y)) => (Some(y), b_excl),
-        (None, None) => (None, false),
+/// One side of a numeric bound: its value, the exact integer when the spec wrote one, and
+/// whether it is exclusive. The three are merged together.
+#[derive(Debug, Clone, Copy)]
+struct Bound {
+    value: f64,
+    exact: Option<i128>,
+    exclusive: bool,
+}
+
+impl Bound {
+    /// The bound as an exact integer, when it is one.
+    fn integer(&self) -> Option<i128> {
+        self.exact.or_else(|| {
+            (self.value.fract() == 0.0 && self.value.abs() < 1e38).then_some(self.value as i128)
+        })
     }
+}
+
+/// The tighter of two bounds (`lower`: the larger minimum; otherwise the smaller maximum).
+/// Integers compare exactly; exclusivity is combined only when the bounds are equal.
+fn merge_bound(a: Option<Bound>, b: Option<Bound>, lower: bool) -> Option<Bound> {
+    use std::cmp::Ordering;
+    let (a, b) = match (a, b) {
+        (Some(a), Some(b)) => (a, b),
+        (a, b) => return a.or(b),
+    };
+    let order = match (a.integer(), b.integer()) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => a.value.partial_cmp(&b.value).unwrap_or(Ordering::Equal),
+    };
+    Some(match order {
+        Ordering::Equal => Bound {
+            exclusive: a.exclusive || b.exclusive,
+            exact: a.exact.or(b.exact),
+            ..a
+        },
+        Ordering::Less if lower => b,
+        Ordering::Greater if !lower => b,
+        _ => a,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +198,8 @@ pub struct UntaggedVariant {
 }
 
 #[derive(Debug, Clone)]
+// The IR is built once per generation; boxing the struct variant isn't worth the noise.
+#[allow(clippy::large_enum_variant)]
 pub enum ModelKind {
     Struct {
         fields: Vec<Field>,
@@ -225,6 +261,10 @@ pub struct Param {
     pub default: Option<serde_json::Value>,
     /// For arrays in the query: `true` means `?a=1&a=2`, `false` means `?a=1,2`.
     pub explode: bool,
+    /// For path parameters: the name the router captures it under (see
+    /// `ops::normalize_routes`), and literal text around it in its segment, as in `{sid}.json`.
+    pub route_name: String,
+    pub affix: (String, String),
     pub constraints: Constraints,
     pub doc: Option<String>,
 }
@@ -276,7 +316,11 @@ pub struct Operation {
     /// Prefix of the generated request/response types and handler, e.g. `PetsList`.
     pub type_prefix: String,
     pub http_method: String,
+    /// The path as the spec writes it, for docs and messages.
     pub path: String,
+    /// The path the router registers: one canonical name per parameter position, each
+    /// parameter a whole segment. Set by `ops::normalize_routes`.
+    pub route: String,
     pub params: Vec<Param>,
     pub body: Option<RequestBody>,
     pub responses: Vec<Response>,

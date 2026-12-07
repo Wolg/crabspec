@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct TodoPatch {
     #[serde(
         default,
@@ -16,6 +17,16 @@ pub struct TodoPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub done: Option<bool>,
+}
+impl Serialize for TodoPatch {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        TodoPatch::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for TodoPatch {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        TodoPatch::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for TodoPatch {
     #[allow(unused_variables)]

@@ -451,15 +451,7 @@ fn build_pets_list(
     {
         let v = &top;
         let p = rt::Path::Root("top");
-        rt::check_number(
-            &p,
-            f64::from(*v),
-            Some(1f64),
-            Some(100f64),
-            false,
-            false,
-            __errors,
-        );
+        rt::check_integer(&p, i64::from(*v), Some(1), Some(100), false, false, __errors);
     }
     if let Some(v) = &since {
         let p = rt::Path::Root("since");
@@ -542,7 +534,7 @@ fn build_pets_read(
     __path: &[(String, String)],
     __headers: &HeaderMap,
 ) -> Result<PetsReadRequest, rt::Problem> {
-    let pet_id: i64 = match rt::first(__path, "petId") {
+    let pet_id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "petId", raw)?,
         None => return Err(rt::missing("path", "petId")),
     };
@@ -574,7 +566,7 @@ pub(super) async fn handle_pets_delete<S: PetsApi>(
 fn build_pets_delete(
     __path: &[(String, String)],
 ) -> Result<PetsDeleteRequest, rt::Problem> {
-    let pet_id: i64 = match rt::first(__path, "petId") {
+    let pet_id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "petId", raw)?,
         None => return Err(rt::missing("path", "petId")),
     };
@@ -600,7 +592,7 @@ fn build_pets_update(
     __headers: &HeaderMap,
     __body: Bytes,
 ) -> Result<PetsUpdateRequest, rt::Problem> {
-    let pet_id: i64 = match rt::first(__path, "petId") {
+    let pet_id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "petId", raw)?,
         None => return Err(rt::missing("path", "petId")),
     };
@@ -626,7 +618,7 @@ fn build_pets_upload_photo(
     __path: &[(String, String)],
     __body: Bytes,
 ) -> Result<PetsUploadPhotoRequest, rt::Problem> {
-    let pet_id: i64 = match rt::first(__path, "petId") {
+    let pet_id: i64 = match rt::path_param(__path, "p1", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "petId", raw)?,
         None => return Err(rt::missing("path", "petId")),
     };

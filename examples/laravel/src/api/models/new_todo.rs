@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct NewTodo {
     pub title: String,
     #[serde(
@@ -11,6 +12,16 @@ pub struct NewTodo {
         skip_serializing_if = "Option::is_none"
     )]
     pub done: Option<bool>,
+}
+impl Serialize for NewTodo {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        NewTodo::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for NewTodo {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        NewTodo::deserialize(rt::MapOnly(d))
+    }
 }
 impl rt::Validate for NewTodo {
     #[allow(unused_variables)]

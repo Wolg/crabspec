@@ -1,0 +1,21 @@
+# Not a workspace member: Laravel for Rust brings a large dependency tree, so this example
+# builds on its own (`cd examples/laravel && cargo test`).
+[package]
+name = "paymenter-rs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Laravel's test macro finds the app as the `app` crate.
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = { version = "0.2", default-features = false }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+
+[workspace]
