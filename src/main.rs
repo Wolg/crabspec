@@ -311,7 +311,7 @@ fn scaffold_files(out: &Path, files: &[crabspec::ScaffoldFile]) -> Result<()> {
                         .collect();
                     if !missing.is_empty() {
                         eprintln!(
-                            "{}: `impl {trait_name} for App` lacks {} (they answer 501 until added)",
+                            "{}: `impl {trait_name} for App` lacks {} (the build fails until they are added)",
                             path.display(),
                             missing.join(", ")
                         );
