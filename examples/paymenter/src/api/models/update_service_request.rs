@@ -68,6 +68,30 @@ impl<'de> Deserialize<'de> for UpdateServiceRequest {
         UpdateServiceRequest::deserialize(rt::MapOnly(d))
     }
 }
+/// The spec's default for `quantity`: `1`.
+fn default_quantity() -> i64 {
+    1i64
+}
+/// The spec's default for `status`: `"pending"`.
+fn default_status() -> UpdateServiceRequestStatus {
+    UpdateServiceRequestStatus::Pending
+}
+impl UpdateServiceRequest {
+    /// `quantity` as sent, or the spec's default `1` when it was left out.
+    pub fn quantity_or_default(&self) -> i64 {
+        match &self.quantity {
+            Some(v) => *v,
+            None => default_quantity(),
+        }
+    }
+    /// `status` as sent, or the spec's default `"pending"` when it was left out.
+    pub fn status_or_default(&self) -> UpdateServiceRequestStatus {
+        match &self.status {
+            Some(v) => *v,
+            None => default_status(),
+        }
+    }
+}
 impl rt::Validate for UpdateServiceRequest {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {

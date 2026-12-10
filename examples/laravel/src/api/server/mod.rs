@@ -13,6 +13,114 @@ use axum::response::{IntoResponse, Response};
 use super::{models, rt};
 mod todos;
 pub use todos::*;
+/// Every operation, for per-operation decisions in [`Security`] and for logs, traces
+/// and metrics. The handler inserts the operation and its [`rt::OperationInfo`] into
+/// the request's and the response's extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operation {
+    /// `GET /todos` (`list`)
+    List,
+    /// `POST /todos` (`create`)
+    Create,
+    /// `GET /todos/{id}` (`read`)
+    Read,
+    /// `DELETE /todos/{id}` (`delete`)
+    Delete,
+    /// `PATCH /todos/{id}` (`update`)
+    Update,
+}
+impl Operation {
+    /// Every operation the router serves.
+    pub const ALL: &'static [Operation] = &[
+        Self::List,
+        Self::Create,
+        Self::Read,
+        Self::Delete,
+        Self::Update,
+    ];
+    /// The `operationId` from the spec.
+    pub fn operation_id(&self) -> &'static str {
+        match *self {
+            Self::List => "list",
+            Self::Create => "create",
+            Self::Read => "read",
+            Self::Delete => "delete",
+            Self::Update => "update",
+        }
+    }
+    /// The operation's id, method, spec path and trait.
+    pub const fn info(self) -> rt::OperationInfo {
+        match self {
+            Self::List => {
+                rt::OperationInfo {
+                    id: "list",
+                    method: "GET",
+                    template: "/todos",
+                    route: "/todos",
+                    tag: Some("Todos"),
+                    api: "TodosApi",
+                }
+            }
+            Self::Create => {
+                rt::OperationInfo {
+                    id: "create",
+                    method: "POST",
+                    template: "/todos",
+                    route: "/todos",
+                    tag: Some("Todos"),
+                    api: "TodosApi",
+                }
+            }
+            Self::Read => {
+                rt::OperationInfo {
+                    id: "read",
+                    method: "GET",
+                    template: "/todos/{id}",
+                    route: "/todos/{id}",
+                    tag: Some("Todos"),
+                    api: "TodosApi",
+                }
+            }
+            Self::Delete => {
+                rt::OperationInfo {
+                    id: "delete",
+                    method: "DELETE",
+                    template: "/todos/{id}",
+                    route: "/todos/{id}",
+                    tag: Some("Todos"),
+                    api: "TodosApi",
+                }
+            }
+            Self::Update => {
+                rt::OperationInfo {
+                    id: "update",
+                    method: "PATCH",
+                    template: "/todos/{id}",
+                    route: "/todos/{id}",
+                    tag: Some("Todos"),
+                    api: "TodosApi",
+                }
+            }
+        }
+    }
+    /// The operation axum routes `method` and `route` (the route as registered, as
+    /// axum's `MatchedPath` shows it) to, for middleware that runs before the
+    /// handler. With `Router::nest`, `MatchedPath` includes the prefix: strip it first.
+    pub fn from_route(method: &axum::http::Method, route: &str) -> Option<Self> {
+        let found = match (method.as_str(), route) {
+            ("GET", "/todos") => Some(Self::List),
+            ("POST", "/todos") => Some(Self::Create),
+            ("GET", "/todos/{id}") => Some(Self::Read),
+            ("DELETE", "/todos/{id}") => Some(Self::Delete),
+            ("PATCH", "/todos/{id}") => Some(Self::Update),
+            _ => None,
+        };
+        if found.is_none() && method == axum::http::Method::HEAD {
+            return Self::from_route(&axum::http::Method::GET, route);
+        }
+        found
+    }
+}
 /// Routes for every operation in Todos.
 ///
 /// ```ignore
@@ -31,7 +139,7 @@ where
             axum::routing::get(todos::handle_list::<S>).post(todos::handle_create::<S>),
         )
         .route(
-            "/todos/{p1}",
+            "/todos/{id}",
             axum::routing::get(todos::handle_read::<S>)
                 .delete(todos::handle_delete::<S>)
                 .patch(todos::handle_update::<S>),

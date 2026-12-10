@@ -216,14 +216,58 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             fields,
             additional,
             additional_constraints,
+            closed,
+            extra_keys,
         } => {
-            let field_defs = fields.iter().map(|f| field_def(f, &none));
+            let field_defs = fields.iter().map(|f| field_def(f, &none, models));
+            let (default_fns, accessors): (Vec<_>, Vec<_>) = fields
+                .iter()
+                .filter_map(|f| default_accessor(f, models))
+                .unzip();
+            let accessors = (!accessors.is_empty()).then(|| {
+                quote! {
+                    impl #name {
+                        #(#accessors)*
+                    }
+                }
+            });
+            let raw_fns = fields.iter().filter_map(|f| raw_unique_fn(f, models));
+            // Extra keys of the map hold arrays checked for `uniqueItems` while parsing.
+            let additional_plan = additional.as_ref().and_then(|ty| {
+                unique_plan(
+                    &Ty::Map(Box::new(ty.clone())),
+                    &Constraints {
+                        items: Some(Box::new(additional_constraints.clone())),
+                        ..Constraints::default()
+                    },
+                    models,
+                )
+            });
+            // `rt::Closed` rejects keys that are neither fields nor `extra_keys`
+            // (`additionalProperties: false`); `rt::MapOnly` ignores them.
+            let reader = if *closed {
+                quote!(rt::Closed(d, &[#(#extra_keys),*]))
+            } else {
+                quote!(rt::MapOnly(d))
+            };
             let extra = additional.as_ref().map(|ty| {
                 let ty = ty_tokens(ty, &none);
+                let with = additional_plan
+                    .is_some()
+                    .then(|| quote!(#[serde(deserialize_with = "de_additional_properties")]));
                 quote! {
                     /// Properties not listed in the schema.
                     #[serde(flatten)]
+                    #with
                     pub additional_properties: std::collections::HashMap<String, #ty>,
+                }
+            });
+            let additional_raw = additional_plan.as_ref().map(|plan| {
+                let ty = ty_tokens(additional.as_ref().expect("plan implies a map"), &none);
+                quote! {
+                    fn de_additional_properties<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::HashMap<String, #ty>, D::Error> {
+                        rt::unique_raw(d, #plan)
+                    }
                 }
             });
             let checks = fields.iter().map(|f| field_checks(f, models));
@@ -272,9 +316,14 @@ fn model(m: &Model, models: &Models) -> TokenStream {
 
                 impl<'de> Deserialize<'de> for #name {
                     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                        #name::deserialize(rt::MapOnly(d))
+                        #name::deserialize(#reader)
                     }
                 }
+
+                #(#default_fns)*
+                #accessors
+                #(#raw_fns)*
+                #additional_raw
 
                 impl rt::Validate for #name {
                     #[allow(unused_variables)]
@@ -603,15 +652,23 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 let guard = match resolve(&v.ty, models) {
                     Ty::Named(n) => match models.get(n).map(|m| &m.kind) {
                         Some(ModelKind::Struct { fields, .. }) => {
-                            let required = fields.iter().filter(|f| f.required).map(|f| &f.wire);
-                            quote!(value.as_object().is_some_and(|o| true #(&& o.contains_key(#required))*) &&)
+                            let required: Vec<_> =
+                                fields.iter().filter(|f| f.required).map(|f| &f.wire).collect();
+                            if required.is_empty() {
+                                quote!(value.is_object() &&)
+                            } else {
+                                quote!(value.as_object().is_some_and(|o| true #(&& o.contains_key(#required))*) &&)
+                            }
                         }
                         _ => quote!(),
                     },
                     _ => quote!(),
                 };
+                // Arrays whose items can't be compared once parsed are checked as sent.
+                let unique = unique_plan(&v.ty, &v.constraints, models)
+                    .map(|plan| quote!(rt::UniquePlan::check(#plan, &value).is_ok() &&));
                 quote! {
-                    if scope.attempt() && #guard let Ok(v) = <#ty as Deserialize>::deserialize(&value) {
+                    if scope.attempt() && #guard #unique let Ok(v) = <#ty as Deserialize>::deserialize(&value) {
                         let candidate = #wrap;
                         if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                             return Ok(candidate);
@@ -682,7 +739,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
     }
 }
 
-fn field_def(f: &Field, prefix: &TokenStream) -> TokenStream {
+fn field_def(f: &Field, prefix: &TokenStream, models: &Models) -> TokenStream {
     let name = ident(&f.ident);
     let doc = doc_attr(&f.doc);
     let mut ty = ty_tokens(&f.ty, prefix);
@@ -693,15 +750,34 @@ fn field_def(f: &Field, prefix: &TokenStream) -> TokenStream {
         let wire = &f.wire;
         quote!(#[serde(rename = #wire)])
     });
+    // Arrays whose items Rust can't compare as JSON are checked for `uniqueItems` while
+    // parsing, by the field's own `de_<field>` (see `raw_unique_fn`).
+    let raw = unique_plan(&f.ty, &f.constraints, models).is_some();
+    let de = format!("de_{}", f.ident);
     let (ty, attrs) = match (f.required, f.nullable) {
+        (true, false) if raw => (ty, quote!(#[serde(deserialize_with = #de)])),
         (true, false) => (ty, quote!()),
-        (true, true) => (
-            quote!(Option<#ty>),
-            quote!(#[serde(deserialize_with = "rt::required_nullable")]),
-        ),
-        (false, false) => (
-            quote!(Option<#ty>),
-            quote!(#[serde(default, deserialize_with = "rt::non_null", skip_serializing_if = "Option::is_none")]),
+        (true, true) => {
+            let with = if raw {
+                de.as_str()
+            } else {
+                "rt::required_nullable"
+            };
+            (
+                quote!(Option<#ty>),
+                quote!(#[serde(deserialize_with = #with)]),
+            )
+        }
+        (false, false) => {
+            let with = if raw { de.as_str() } else { "rt::non_null" };
+            (
+                quote!(Option<#ty>),
+                quote!(#[serde(default, deserialize_with = #with, skip_serializing_if = "Option::is_none")]),
+            )
+        }
+        (false, true) if raw => (
+            quote!(rt::Presence<#ty>),
+            quote!(#[serde(default, deserialize_with = #de, skip_serializing_if = "rt::Presence::is_absent")]),
         ),
         (false, true) => (
             quote!(rt::Presence<#ty>),
@@ -787,11 +863,36 @@ pub fn constraint_checks(
                 }
             }
         }
+        // An integer enum (`enum: [2, 3]`) can carry `minimum`/`multipleOf` beside it: check
+        // its number.
+        Ty::Named(name)
+            if matches!(
+                models.get(name).map(|m| &m.kind),
+                Some(ModelKind::IntEnum { .. })
+            ) =>
+        {
+            let checks = constraint_checks(&Ty::I64, c, models, errors, patterns);
+            if checks.is_empty() {
+                quote!()
+            } else {
+                quote! {
+                    {
+                        let n = *v as i64;
+                        let v = &n;
+                        #checks
+                    }
+                }
+            }
+        }
         Ty::Vec(inner) => {
             let count = (c.min_items.is_some() || c.max_items.is_some()).then(|| {
                 let (min, max) = (opt_u64(c.min_items), opt_u64(c.max_items));
                 quote!(rt::check_items(&p, v.len(), #min, #max, #errors);)
             });
+            // Items whose Rust value drops part of their JSON are checked while parsing
+            // instead (`unique_plan`).
+            let unique = (c.unique_items && !lossy(inner, models))
+                .then(|| unique_check(inner, models, errors));
             // Items are checked even without item constraints: float items still need their
             // finite check. An empty check list emits no loop.
             let items = c.items.as_deref().cloned().unwrap_or_default();
@@ -804,7 +905,7 @@ pub fn constraint_checks(
                     }
                 }
             });
-            quote!(#count #each)
+            quote!(#count #unique #each)
         }
         Ty::Map(inner) => {
             // Items are checked even without item constraints: float items still need their
@@ -821,15 +922,30 @@ pub fn constraint_checks(
                 None => quote!(),
             }
         }
-        Ty::I32 | Ty::I64 if c.minimum.is_some() || c.maximum.is_some() => {
-            let (min, emin) = int_bound(c.minimum, c.exact_minimum, c.exclusive_minimum, true);
-            let (max, emax) = int_bound(c.maximum, c.exact_maximum, c.exclusive_maximum, false);
+        Ty::I32 | Ty::I64 => {
             let value = if matches!(resolve(ty, models), Ty::I64) {
                 quote!(*v)
             } else {
                 quote!(i64::from(*v))
             };
-            quote!(rt::check_integer(&p, #value, #min, #max, #emin, #emax, #errors);)
+            let bounds = (c.minimum.is_some() || c.maximum.is_some()).then(|| {
+                let (min, emin) = int_bound(c.minimum, c.exact_minimum, c.exclusive_minimum, true);
+                let (max, emax) = int_bound(c.maximum, c.exact_maximum, c.exclusive_maximum, false);
+                quote!(rt::check_integer(&p, #value, #min, #max, #emin, #emax, #errors);)
+            });
+            // Both exactly: integral divisors in integer arithmetic, fractional ones
+            // (`multipleOf: 0.5` on an integer) in decimal arithmetic.
+            let multiples = c.multiple_of.iter().map(|d| match d.exact {
+                Some(n) => {
+                    let n = proc_macro2::Literal::i128_unsuffixed(n);
+                    quote!(rt::check_multiple_of_integer(&p, #value, #n, #errors);)
+                }
+                None => {
+                    let d = d.value;
+                    quote!(rt::check_integer_multiple_of(&p, #value, #d, #errors);)
+                }
+            });
+            quote!(#bounds #(#multiples)*)
         }
         // Every float, bounded or not: JSON like `1e39` decodes to infinity in an `f32`.
         Ty::F32 | Ty::F64 => {
@@ -840,10 +956,125 @@ pub fn constraint_checks(
             } else {
                 quote!(f64::from(*v))
             };
-            quote!(rt::check_number(&p, #value, #min, #max, #emin, #emax, #errors);)
+            let f32 = matches!(resolve(ty, models), Ty::F32);
+            let multiples = c.multiple_of.iter().map(|d| {
+                let d = d.value;
+                if f32 {
+                    quote!(rt::check_multiple_of_f32(&p, *v, #d, #errors);)
+                } else {
+                    quote!(rt::check_multiple_of(&p, #value, #d, #errors);)
+                }
+            });
+            quote! {
+                rt::check_number(&p, #value, #min, #max, #emin, #emax, #errors);
+                #(#multiples)*
+            }
         }
         _ => quote!(),
     }
+}
+
+/// `uniqueItems` on an array bound to `v`. Items that are plain values in Rust too (strings,
+/// integers, booleans, enums) are compared by hash directly; floats by value (`-0.0` equals
+/// `0.0`); anything else through its JSON form, so `1` equals `1.0` and key order doesn't
+/// matter. Linear in the array's size either way.
+fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream {
+    let hashable = match resolve(item, models) {
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 => true,
+        Ty::Named(name) => matches!(
+            models.get(name).map(|m| &m.kind),
+            Some(
+                ModelKind::StringEnum { .. }
+                    | ModelKind::IntEnum { .. }
+                    | ModelKind::Const { .. }
+                    | ModelKind::BoolConst { .. }
+            )
+        ),
+        _ => false,
+    };
+    match resolve(item, models) {
+        _ if hashable => quote!(rt::check_unique(&p, v.iter(), #errors);),
+        Ty::F32 => {
+            quote!(rt::check_unique(&p, v.iter().map(|x| rt::float_key(f64::from(*x))), #errors);)
+        }
+        Ty::F64 => quote!(rt::check_unique(&p, v.iter().map(|x| rt::float_key(*x)), #errors);),
+        _ => quote!(rt::check_unique(&p, v.iter().map(rt::canonical), #errors);),
+    }
+}
+
+/// Whether a value of this type may have lost part of its JSON when parsed: structs ignore
+/// unknown keys (and `readOnly` ones in an `...Input` view), unions hold one of those.
+/// Comparing such values for `uniqueItems` would call `{"a": 1, "x": 1}` and
+/// `{"a": 1, "x": 2}` equal, so they are compared as the JSON that was sent.
+fn lossy(ty: &Ty, models: &Models) -> bool {
+    match resolve(ty, models) {
+        Ty::Named(name) => matches!(
+            models.get(name).map(|m| &m.kind),
+            Some(
+                ModelKind::Struct { .. }
+                    | ModelKind::Tagged { .. }
+                    | ModelKind::Untagged { .. }
+                    | ModelKind::Newtype(_)
+            )
+        ),
+        Ty::Vec(inner) | Ty::Map(inner) => lossy(inner, models),
+        _ => false,
+    }
+}
+
+/// Where a value of this type holds arrays with `uniqueItems` whose items are `lossy`, as an
+/// `rt::UniquePlan` expression; `None` when there are none. Those arrays are checked on the
+/// JSON as sent, before it is parsed into Rust types.
+fn unique_plan(ty: &Ty, c: &Constraints, models: &Models) -> Option<TokenStream> {
+    let items = c.items.as_deref().cloned().unwrap_or_default();
+    match resolve(ty, models) {
+        Ty::Vec(inner) => {
+            let unique = c.unique_items && lossy(inner, models);
+            let nested = unique_plan(inner, &items, models);
+            if !unique && nested.is_none() {
+                return None;
+            }
+            let nested = nested.unwrap_or_else(|| quote!(&rt::UniquePlan::Leaf));
+            Some(quote!(&rt::UniquePlan::Array { unique: #unique, items: #nested }))
+        }
+        Ty::Map(inner) => {
+            let nested = unique_plan(inner, &items, models)?;
+            Some(quote!(&rt::UniquePlan::Map { values: #nested }))
+        }
+        _ => None,
+    }
+}
+
+/// `fn de_<field>`: parses a field that holds arrays checked by `unique_plan`, through
+/// `rt::unique_raw`, in the field's shape (`Option`, `Presence`, ...).
+fn raw_unique_fn(f: &Field, models: &Models) -> Option<TokenStream> {
+    let plan = unique_plan(&f.ty, &f.constraints, models)?;
+    let name = quote::format_ident!("de_{}", f.ident);
+    let mut ty = ty_tokens(&f.ty, &quote!());
+    if f.boxed {
+        ty = quote!(Box<#ty>);
+    }
+    let (out, body) = match (f.required, f.nullable) {
+        (true, false) => (ty.clone(), quote!(rt::unique_raw::<D, #ty>(d, #plan))),
+        (true, true) => (
+            quote!(Option<#ty>),
+            quote!(rt::unique_raw::<D, Option<#ty>>(d, #plan)),
+        ),
+        // Only called when the key is there: `null` is an error.
+        (false, false) => (
+            quote!(Option<#ty>),
+            quote!(rt::unique_raw::<D, #ty>(d, #plan).map(Some)),
+        ),
+        (false, true) => (
+            quote!(rt::Presence<#ty>),
+            quote!(rt::unique_raw::<D, rt::Presence<#ty>>(d, #plan)),
+        ),
+    };
+    Some(quote! {
+        fn #name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<#out, D::Error> {
+            #body
+        }
+    })
 }
 
 /// Whether a value of this type is, or directly holds (in arrays and maps), a float.
@@ -893,6 +1124,142 @@ fn field_checks(f: &Field, models: &Models) -> TokenStream {
         (true, false) => quote!({ let v = &self.#name; #body }),
         (false, true) => quote!(if let rt::Presence::Value(v) = &self.#name { #body }),
         _ => quote!(if let Some(v) = &self.#name { #body }),
+    }
+}
+
+/// For a field whose default survived `defaults::apply`: `fn default_<field>() -> T`,
+/// private to the model's file, and the public accessor `<field>_or_default()`, which
+/// returns the value sent or, when the key was left out, the default. The field itself keeps
+/// its `Option`/`Presence` type, so "left out" stays distinguishable from "sent the default".
+/// (Methods and fields live in different namespaces, and field names are unique, so the
+/// accessor names can't collide.)
+fn default_accessor(f: &Field, models: &Models) -> Option<(TokenStream, TokenStream)> {
+    let value = f.default.as_ref()?;
+    if f.required {
+        return None;
+    }
+    let default = quote::format_ident!("default_{}", f.ident);
+    let accessor = quote::format_ident!("{}_or_default", f.ident);
+    let name = ident(&f.ident);
+    let ty = ty_tokens(&f.ty, &quote!());
+    let expr = default_expr(&f.ty, value, models);
+    let doc = format!(" The spec's default for `{}`: `{value}`.", f.wire);
+    let function = quote! {
+        #[doc = #doc]
+        fn #default() -> #ty {
+            #expr
+        }
+    };
+    // Copy types are copied; the rest (boxed ones included) cloned.
+    let copy = !f.boxed
+        && match resolve(&f.ty, models) {
+            Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 => true,
+            Ty::Named(n) => matches!(
+                models.get(n).map(|m| &m.kind),
+                Some(
+                    ModelKind::StringEnum { .. }
+                        | ModelKind::IntEnum { .. }
+                        | ModelKind::Const { .. }
+                        | ModelKind::BoolConst { .. }
+                )
+            ),
+            _ => false,
+        };
+    let take = if copy {
+        quote!(*v)
+    } else {
+        quote!(<#ty>::clone(v))
+    };
+    let method = if f.nullable {
+        let doc = format!(
+            " `{}` as sent; when it was left out, the spec's default `{value}`. `None` when it was sent as `null`.",
+            f.wire
+        );
+        quote! {
+            #[doc = #doc]
+            pub fn #accessor(&self) -> Option<#ty> {
+                match &self.#name {
+                    rt::Presence::Absent => Some(#default()),
+                    rt::Presence::Null => None,
+                    rt::Presence::Value(v) => Some(#take),
+                }
+            }
+        }
+    } else {
+        let doc = format!(
+            " `{}` as sent, or the spec's default `{value}` when it was left out.",
+            f.wire
+        );
+        quote! {
+            #[doc = #doc]
+            pub fn #accessor(&self) -> #ty {
+                match &self.#name {
+                    Some(v) => #take,
+                    None => #default(),
+                }
+            }
+        }
+    };
+    Some((function, method))
+}
+
+/// A default value as a Rust expression of type `ty`. Scalars and enum values are literals;
+/// anything else is parsed from the spec's JSON (checked when generating, so it can't fail).
+fn default_expr(ty: &Ty, value: &serde_json::Value, models: &Models) -> TokenStream {
+    use proc_macro2::Literal;
+    let resolved = resolve(ty, models);
+    let parsed = || {
+        let text = value.to_string();
+        quote!(serde_json::from_str(#text).expect("crabspec checked this default when generating"))
+    };
+    match (resolved, value) {
+        (Ty::String, serde_json::Value::String(s)) => quote!(String::from(#s)),
+        (Ty::Bool, serde_json::Value::Bool(b)) => quote!(#b),
+        (Ty::I32, v) if v.as_i64().is_some() => {
+            let lit = Literal::i32_suffixed(v.as_i64().unwrap_or_default() as i32);
+            quote!(#lit)
+        }
+        (Ty::I64, v) if v.as_i64().is_some() => {
+            let lit = Literal::i64_suffixed(v.as_i64().unwrap_or_default());
+            quote!(#lit)
+        }
+        (Ty::F32, v) if v.as_f64().is_some() => {
+            let lit = Literal::f32_suffixed(v.as_f64().unwrap_or_default() as f32);
+            quote!(#lit)
+        }
+        (Ty::F64, v) if v.as_f64().is_some() => {
+            let lit = Literal::f64_suffixed(v.as_f64().unwrap_or_default());
+            quote!(#lit)
+        }
+        (Ty::Named(name), v) => {
+            let model = ident(name);
+            match models.get(name).map(|m| &m.kind) {
+                Some(ModelKind::StringEnum { variants }) => {
+                    match variants
+                        .iter()
+                        .find(|(wire, _)| Some(wire.as_str()) == v.as_str())
+                    {
+                        Some((_, variant)) => {
+                            let variant = ident(variant);
+                            quote!(#model::#variant)
+                        }
+                        None => parsed(),
+                    }
+                }
+                Some(ModelKind::IntEnum { variants }) => {
+                    match variants.iter().find(|(n, _)| Some(*n) == v.as_i64()) {
+                        Some((_, variant)) => {
+                            let variant = ident(variant);
+                            quote!(#model::#variant)
+                        }
+                        None => parsed(),
+                    }
+                }
+                Some(ModelKind::Const { .. } | ModelKind::BoolConst { .. }) => quote!(#model),
+                _ => parsed(),
+            }
+        }
+        _ => parsed(),
     }
 }
 

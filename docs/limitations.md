@@ -7,7 +7,6 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. A spec that brea
 - **Clients**: only servers are generated.
 - **Non-JSON request bodies**: multipart and form bodies arrive as raw `Bytes`.
 - **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body`.
-- **Defaults on body fields**: a body property's `default` isn't applied. An optional property arrives as `Option`; a required one stays required. (Parameter defaults are applied.)
 
 ## Mapped loosely
 
@@ -16,14 +15,16 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. A spec that brea
 - **Constants** that are non-integral numbers, and enums mixing value types, become `serde_json::Value`.
 - **Polymorphism** follows TypeSpec's convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
 - **Shared discriminator values**: variants with the same tag value are tried in order.
+- **Body-field defaults** aren't filled in: an optional field stays `Option`, and `<field>_or_default()` returns the default when it was left out, so a partial `PUT` or a `PATCH` can tell "left out" from "sent". Union-typed defaults and defaults that break their own schema get no accessor (with a warning). See [Types](types.md#defaults).
+- **Unknown properties** of a closed object (`additionalProperties: false`) are reported one at a time, like other shape errors, not all at once. See [Validation](validation.md#unknown-properties).
+- **Route parameter names**: where operations name the same path position differently (`/things/{id}`, `/things/{digest}`), the route names it after its index (`/things/{p1}`), so `MatchedPath` shows that. `rt::OperationInfo::template` keeps the spec's path. See [Observability](observability.md).
 
 ## Validation not enforced yet
 
 - Constraints directly on a request body's root schema.
-- `multipleOf`, `uniqueItems` and `additionalProperties: false`, silently.
 - `allOf` members that constrain the same property: the last definition wins, instead of the two being intersected.
 - Patterns that need lookaround or backreferences (reported when generating).
 - Untagged unions nested more than 32 deep, or large payloads deep inside nested untagged unions (rejected with `422`; see [Validation](validation.md#cost-limits)).
 - `mutualTLS` security (operations that need only it always answer `401`).
 
-Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced". Not every gap produces a warning: the ones marked "silently" above don't.
+Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced". Not every gap produces a warning.

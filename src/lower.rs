@@ -288,10 +288,7 @@ impl<'a> Lowerer<'a> {
             return self.enumeration(std::slice::from_ref(value), s, name);
         }
 
-        let is_object = s.get("properties").is_some()
-            || s.get("allOf").is_some()
-            || str_field(s, "type") == Some("object");
-        if is_object && (s.get("properties").is_some() || s.get("allOf").is_some()) {
+        if s.get("properties").is_some() || s.get("allOf").is_some() || closed_empty_object(s) {
             return self.structure(s, ptr, name, dir);
         }
 
@@ -511,13 +508,17 @@ impl<'a> Lowerer<'a> {
         let mut props: indexmap::IndexMap<String, (Value, String)> = indexmap::IndexMap::new();
         let mut required: HashSet<String> = HashSet::new();
         let mut additional: Option<(Value, String)> = None;
+        let mut closed = false;
         let mut visited = HashSet::new();
         self.collect_fields(
             s,
             ptr,
-            &mut props,
-            &mut required,
-            &mut additional,
+            &mut Collected {
+                props: &mut props,
+                required: &mut required,
+                additional: &mut additional,
+                closed: &mut closed,
+            },
             &mut visited,
         );
 
@@ -526,11 +527,14 @@ impl<'a> Lowerer<'a> {
             idents.insert("additional_properties".to_string());
         }
         let mut fields = Vec::new();
+        // Properties left out of this view are still known keys: a client may send back the
+        // `id` it read, even to a closed schema.
+        let mut extra_keys = Vec::new();
         for (wire, (schema, prop_ptr)) in props {
-            if dir == Dir::Write && bool_field(&schema, "readOnly") {
-                continue;
-            }
-            if dir == Dir::Read && bool_field(&schema, "writeOnly") {
+            if (dir == Dir::Write && bool_field(&schema, "readOnly"))
+                || (dir == Dir::Read && bool_field(&schema, "writeOnly"))
+            {
+                extra_keys.push(wire);
                 continue;
             }
             // Inherited properties are named after the schema that declares them, so `Cat`
@@ -554,6 +558,7 @@ impl<'a> Lowerer<'a> {
                 nullable,
                 boxed: false,
                 constraints,
+                default: schema.get("default").cloned(),
             });
         }
         let (additional, additional_constraints) = match additional {
@@ -565,21 +570,26 @@ impl<'a> Lowerer<'a> {
             None => (None, Constraints::default()),
         };
         ModelKind::Struct {
+            closed: closed && additional.is_none(),
             fields,
             additional,
             additional_constraints,
+            extra_keys,
         }
     }
 
     /// Flattens `allOf` into one property set. Later definitions override earlier ones, which
     /// lets a subtype narrow an inherited property (e.g. `kind: string` -> `kind: "cat"`).
+    ///
+    /// `additionalProperties: false` on any member closes the merged struct over *all* the
+    /// merged properties: read literally, a closed base would reject every property its
+    /// subtypes add, which is never what the spec means (and is what TypeSpec's
+    /// `unevaluatedProperties: false` says outright).
     fn collect_fields(
         &mut self,
         s: &Value,
         ptr: &str,
-        props: &mut indexmap::IndexMap<String, (Value, String)>,
-        required: &mut HashSet<String>,
-        additional: &mut Option<(Value, String)>,
+        out: &mut Collected<'_>,
         visited: &mut HashSet<String>,
     ) {
         if let Some(Value::Array(members)) = s.get("allOf") {
@@ -588,43 +598,34 @@ impl<'a> Lowerer<'a> {
                     Some(target) => {
                         if visited.insert(target.to_string()) {
                             let target_schema = strip_null(self.resolve(target)).0;
-                            self.collect_fields(
-                                &target_schema,
-                                target,
-                                props,
-                                required,
-                                additional,
-                                visited,
-                            );
+                            self.collect_fields(&target_schema, target, out, visited);
                         }
                     }
                     None => {
                         let member_ptr = format!("{ptr}/allOf/{i}");
-                        self.collect_fields(
-                            member,
-                            &member_ptr,
-                            props,
-                            required,
-                            additional,
-                            visited,
-                        );
+                        self.collect_fields(member, &member_ptr, out, visited);
                     }
                 }
             }
         }
         if let Some(Value::Object(own)) = s.get("properties") {
             for (wire, schema) in own {
-                props.insert(
+                out.props.insert(
                     wire.clone(),
                     (schema.clone(), format!("{ptr}/properties/{}", escape(wire))),
                 );
             }
         }
         if let Some(Value::Array(req)) = s.get("required") {
-            required.extend(req.iter().filter_map(Value::as_str).map(str::to_string));
+            out.required
+                .extend(req.iter().filter_map(Value::as_str).map(str::to_string));
         }
-        if let Some(ap) = s.get("additionalProperties").filter(|ap| ap.is_object()) {
-            *additional = Some((ap.clone(), format!("{ptr}/additionalProperties")));
+        match s.get("additionalProperties") {
+            Some(ap) if ap.is_object() => {
+                *out.additional = Some((ap.clone(), format!("{ptr}/additionalProperties")));
+            }
+            Some(Value::Bool(false)) => *out.closed = true,
+            _ => {}
         }
     }
 
@@ -661,7 +662,8 @@ impl<'a> Lowerer<'a> {
             || s.get("oneOf").is_some()
             || s.get("anyOf").is_some()
             || s.get("allOf").is_some()
-            || s.get("properties").is_some();
+            || s.get("properties").is_some()
+            || closed_empty_object(&s);
         if needs_model {
             return (
                 Ty::Named(self.inline_model(&s, ptr, hint, dir)),
@@ -836,6 +838,18 @@ impl<'a> Lowerer<'a> {
                     variant.wire = value;
                 }
             }
+            // The union reads the tag from the same object, so a closed variant that doesn't
+            // declare it must still accept it.
+            for variant in updated.iter().filter(|v| !v.has_tag_field) {
+                if let Some(Model {
+                    kind: ModelKind::Struct { extra_keys, .. },
+                    ..
+                }) = self.models.get_mut(&variant.model)
+                    && !extra_keys.contains(&tag)
+                {
+                    extra_keys.push(tag.clone());
+                }
+            }
             let mut seen: HashMap<&str, &str> = HashMap::new();
             for v in &updated {
                 if let Some(first) = seen.insert(v.wire.as_str(), v.model.as_str())
@@ -1000,6 +1014,21 @@ fn direct_targets(kind: &ModelKind) -> Vec<String> {
     }
 }
 
+/// What `collect_fields` gathers from a schema and its `allOf` members.
+struct Collected<'a> {
+    props: &'a mut indexmap::IndexMap<String, (Value, String)>,
+    required: &'a mut HashSet<String>,
+    additional: &'a mut Option<(Value, String)>,
+    closed: &'a mut bool,
+}
+
+/// `{type: object, additionalProperties: false}` without properties: only `{}` is valid, so
+/// it becomes an empty struct that rejects every key instead of a map that keeps them.
+fn closed_empty_object(s: &Value) -> bool {
+    str_field(s, "type") == Some("object")
+        && s.get("additionalProperties") == Some(&Value::Bool(false))
+}
+
 /// Validation keywords crabspec enforces. Handles both the 3.0 (boolean) and 3.1 (numeric)
 /// forms of `exclusiveMinimum`/`exclusiveMaximum`.
 pub fn constraints(s: &Value) -> Constraints {
@@ -1025,6 +1054,14 @@ pub fn constraints(s: &Value) -> Constraints {
         max_items: int("maxItems"),
         patterns: Vec::new(),
         formats: Vec::new(),
+        // A value that isn't a number is kept as NaN, so it is reported (and dropped) with
+        // the other invalid divisors after lowering.
+        multiple_of: s
+            .get("multipleOf")
+            .map(Divisor::from_json)
+            .into_iter()
+            .collect(),
+        unique_items: bool_field(s, "uniqueItems"),
         items: None,
     };
     if str_field(s, "type").is_none_or(|t| t == "string") {

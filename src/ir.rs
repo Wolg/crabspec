@@ -37,8 +37,40 @@ pub struct Constraints {
     /// String formats crabspec checks (`date-time`, `date`, `time`, `uuid`). A value must
     /// satisfy all of them (several when a `$ref` and its use declare different ones).
     pub formats: Vec<StringFormat>,
+    /// `multipleOf` divisors (several when a `$ref` and its use both declare one). Values
+    /// that aren't positive numbers are dropped with a warning after lowering.
+    pub multiple_of: Vec<Divisor>,
+    /// `uniqueItems: true`: no two items may be equal as JSON values.
+    pub unique_items: bool,
     /// Constraints on each array item or map value.
     pub items: Option<Box<Constraints>>,
+}
+
+/// A `multipleOf` value: the number, and the exact integer when the spec wrote one (an
+/// `f64` can't hold every integer: 9007199254740993 would become 9007199254740992).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Divisor {
+    pub value: f64,
+    pub exact: Option<i128>,
+}
+
+impl Divisor {
+    /// From the spec's JSON value; a value that isn't a number becomes NaN, so it is reported.
+    pub fn from_json(v: &serde_json::Value) -> Divisor {
+        let exact = v
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| v.as_u64().map(i128::from))
+            .or_else(|| {
+                v.as_f64()
+                    .filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15)
+                    .map(|f| f as i128)
+            });
+        Divisor {
+            value: v.as_f64().unwrap_or(f64::NAN),
+            exact,
+        }
+    }
 }
 
 /// String formats with a precise definition, checked without extra dependencies.
@@ -108,6 +140,14 @@ impl Constraints {
                 self.formats.push(format);
             }
         }
+        for divisor in other.multiple_of {
+            // `!=` (not `contains`) so a NaN placeholder for an invalid value is kept and
+            // reported once per declaration.
+            if self.multiple_of.iter().all(|d| *d != divisor) {
+                self.multiple_of.push(divisor);
+            }
+        }
+        self.unique_items |= other.unique_items;
         self.items = match (self.items.take(), other.items) {
             (Some(mut a), Some(b)) => {
                 a.merge(*b);
@@ -173,6 +213,9 @@ pub struct Field {
     /// Set by the cycle pass when the type must be boxed to have a finite size.
     pub boxed: bool,
     pub constraints: Constraints,
+    /// The spec's `default`, applied when an optional property is absent. Checked against
+    /// the schema after lowering (see `defaults`); `None` when absent or unusable.
+    pub default: Option<serde_json::Value>,
     pub doc: Option<String>,
 }
 
@@ -206,6 +249,14 @@ pub enum ModelKind {
         additional: Option<Ty>,
         /// Constraints on each value of `additional` (e.g. `additionalProperties: {pattern}`).
         additional_constraints: Constraints,
+        /// `additionalProperties: false` (or `unevaluatedProperties: false`) on the schema or
+        /// one of its `allOf` members: keys other than the fields (and `extra_keys`) are
+        /// rejected. Ignored when `additional` holds the extra keys.
+        closed: bool,
+        /// Keys a closed struct accepts and ignores although it has no field for them: a
+        /// discriminator the struct doesn't declare, and properties dropped from this view
+        /// (`readOnly` ones in an `...Input` model).
+        extra_keys: Vec<String>,
     },
     StringEnum {
         variants: Vec<(String, String)>,
@@ -311,6 +362,8 @@ pub struct Response {
 pub struct Operation {
     /// Trait the operation belongs to, e.g. `PetsApi`.
     pub group: String,
+    /// The operation's first tag in the spec, if any.
+    pub tag: Option<String>,
     /// Trait method name, e.g. `list`.
     pub method_name: String,
     /// Prefix of the generated request/response types and handler, e.g. `PetsList`.
@@ -318,8 +371,9 @@ pub struct Operation {
     pub http_method: String,
     /// The path as the spec writes it, for docs and messages.
     pub path: String,
-    /// The path the router registers: one canonical name per parameter position, each
-    /// parameter a whole segment. Set by `ops::normalize_routes`.
+    /// The path the router registers (what axum's `MatchedPath` shows): the spec's parameter
+    /// names where routable, positional names where routes disagree, each parameter a whole
+    /// segment. Set by `ops::normalize_routes`.
     pub route: String,
     pub params: Vec<Param>,
     pub body: Option<RequestBody>,

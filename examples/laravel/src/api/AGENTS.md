@@ -12,7 +12,7 @@ crabspec generate openapi.yaml -o src/api --module
 
 ## Where things are
 
-- `server/mod.rs`: `router()`, which builds the `axum::Router`.
+- `server/mod.rs`: `router()`, which builds the `axum::Router`, and the `Operation` enum.
 - `server/<tag>.rs`: one per tag. Each holds the `*Api` trait to implement, a `*Request` struct and a `*Response` enum per operation, and the handlers.
 - `models/`: one file per schema, all re-exported from `models`.
 - `rt.rs`: runtime support (validation, errors, auth helpers).
@@ -21,7 +21,7 @@ crabspec generate openapi.yaml -o src/api --module
 
 - Implement each `*Api` trait on your service type, in your own files outside this directory. `crabspec scaffold` writes a stub for every operation.
 - Write methods as plain `async fn(&self, ctx, request)`: `request` is the typed input, `ctx.auth` the caller, `ctx.parts` the raw request (headers, extensions). Build responses with the `*Response` constructors (`ReadResponse::ok(body)`, `.with_etag(..)`); the status code, headers and JSON are handled for you.
-- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, patterns, date/time/uuid formats). Business rules are still yours, and so is anything listed under "Not enforced" below.
+- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, date/time/uuid formats). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under "Not enforced" below.
 - For failures the spec doesn't describe, return `Err(...)`. With `type Error = rt::Error`, `?` works on any std error and answers 500 without leaking details.
 - Every trait method must be implemented: an operation added to the spec is a compile error until it has a handler. `crabspec scaffold` writes stubs that answer `501 Not Implemented` until filled in.
 - Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual.

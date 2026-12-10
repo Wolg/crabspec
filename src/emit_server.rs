@@ -57,6 +57,7 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
     }
     let modules = tag_modules(api);
     let router = router(api, &groups, &modules);
+    let operations = operation_items(api);
     let security = security_items(api);
     let module_items = groups.keys().map(|group| {
         let module = format_ident!("{}", modules[group]);
@@ -84,6 +85,7 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
             use super::{models, rt};
 
             #(#module_items)*
+            #operations
             #security
             #router
         },
@@ -754,24 +756,36 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         quote!(parts)
     };
 
+    let operation = ident(&variant_name(&op.type_prefix));
     quote! {
-        pub(super) async fn #handler<S: #group>(State(service): State<Arc<S>>, request: axum::extract::Request) -> Response {
-            let (#parts_binding, #body_binding) = request.into_parts();
-            #path_step
-            #query_step
-            #auth_step
-            #read_body
-            let request = match #build(#(#build_args),*) {
-                Ok(request) => request,
-                Err(problem) => return problem.into_response(),
-            };
-            let ctx = rt::Ctx::new(auth, parts);
-            let extra_headers = ctx.response_headers();
-            let response = match <S as #group>::#method(&service, ctx, request).await {
-                Ok(response) => response.into_response(),
-                Err(error) => error.into_response(),
-            };
-            rt::with_extra_headers(response, &extra_headers)
+        pub(super) async fn #handler<S: #group>(State(service): State<Arc<S>>, mut request: axum::extract::Request) -> Response {
+            // Which operation this is, for the handler (`ctx.parts.extensions`) and, on the
+            // response, for middleware and layers: every response carries it, rejections too.
+            const OPERATION: Operation = Operation::#operation;
+            request.extensions_mut().insert(OPERATION);
+            request.extensions_mut().insert(OPERATION.info());
+            let mut response = async move {
+                let (#parts_binding, #body_binding) = request.into_parts();
+                #path_step
+                #query_step
+                #auth_step
+                #read_body
+                let request = match #build(#(#build_args),*) {
+                    Ok(request) => request,
+                    Err(problem) => return problem.into_response(),
+                };
+                let ctx = rt::Ctx::new(auth, parts);
+                let extra_headers = ctx.response_headers();
+                let response = match <S as #group>::#method(&service, ctx, request).await {
+                    Ok(response) => response.into_response(),
+                    Err(error) => error.into_response(),
+                };
+                rt::with_extra_headers(response, &extra_headers)
+            }
+            .await;
+            response.extensions_mut().insert(OPERATION);
+            response.extensions_mut().insert(OPERATION.info());
+            response
         }
 
         #auth_fn
@@ -1010,13 +1024,12 @@ fn authenticate_fn(
     }
 }
 
-/// The `Operation` enum and the `Security` trait, when the spec declares security schemes.
-fn security_items(api: &Api) -> TokenStream {
-    if api.security_schemes.is_empty() && api.operations.iter().all(|op| op.security.is_none()) {
-        return quote!();
-    }
+/// The `Operation` enum, for every spec: which operation a request is for, in `Security`
+/// methods, request and response extensions, and middleware.
+fn operation_items(api: &Api) -> TokenStream {
+    let variant = |op: &Operation| ident(&variant_name(&op.type_prefix));
     let variants = api.operations.iter().map(|op| {
-        let variant = ident(&variant_name(&op.type_prefix));
+        let variant = variant(op);
         let doc = format!(
             " `{} {}` (`{}`)",
             op.http_method.to_uppercase(),
@@ -1025,11 +1038,100 @@ fn security_items(api: &Api) -> TokenStream {
         );
         quote!(#[doc = #doc] #variant,)
     });
+    let all = api.operations.iter().map(variant);
     let ids = api.operations.iter().map(|op| {
-        let variant = ident(&variant_name(&op.type_prefix));
+        let variant = variant(op);
         let id = &op.operation_id;
         quote!(Self::#variant => #id,)
     });
+    let infos = api.operations.iter().map(|op| {
+        let variant = variant(op);
+        let id = &op.operation_id;
+        let method = op.http_method.to_uppercase();
+        let template = &op.path;
+        let route = &op.route;
+        let tag = match &op.tag {
+            Some(tag) => quote!(Some(#tag)),
+            None => quote!(None),
+        };
+        let api = &op.group;
+        quote! {
+            Self::#variant => rt::OperationInfo {
+                id: #id,
+                method: #method,
+                template: #template,
+                route: #route,
+                tag: #tag,
+                api: #api,
+            },
+        }
+    });
+    let lookup = if api.operations.is_empty() {
+        quote! {
+            let _ = (method, route);
+            None
+        }
+    } else {
+        let arms = api.operations.iter().map(|op| {
+            let variant = variant(op);
+            let method = op.http_method.to_uppercase();
+            let route = &op.route;
+            quote!((#method, #route) => Some(Self::#variant),)
+        });
+        quote! {
+            let found = match (method.as_str(), route) {
+                #(#arms)*
+                _ => None,
+            };
+            // axum answers `HEAD` with the `GET` handler when the spec has no `HEAD`.
+            if found.is_none() && method == axum::http::Method::HEAD {
+                return Self::from_route(&axum::http::Method::GET, route);
+            }
+            found
+        }
+    };
+    quote! {
+        /// Every operation, for per-operation decisions in [`Security`] and for logs, traces
+        /// and metrics. The handler inserts the operation and its [`rt::OperationInfo`] into
+        /// the request's and the response's extensions.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Operation {
+            #(#variants)*
+        }
+
+        impl Operation {
+            /// Every operation the router serves.
+            pub const ALL: &'static [Operation] = &[#(Self::#all),*];
+
+            /// The `operationId` from the spec.
+            pub fn operation_id(&self) -> &'static str {
+                match *self {
+                    #(#ids)*
+                }
+            }
+
+            /// The operation's id, method, spec path and trait.
+            pub const fn info(self) -> rt::OperationInfo {
+                match self {
+                    #(#infos)*
+                }
+            }
+
+            /// The operation axum routes `method` and `route` (the route as registered, as
+            /// axum's `MatchedPath` shows it) to, for middleware that runs before the
+            /// handler. With `Router::nest`, `MatchedPath` includes the prefix: strip it first.
+            pub fn from_route(method: &axum::http::Method, route: &str) -> Option<Self> {
+                #lookup
+            }
+        }
+    }
+}
+
+/// The `Security` trait, when the spec declares security schemes.
+fn security_items(api: &Api) -> TokenStream {
+    if api.security_schemes.is_empty() && api.operations.iter().all(|op| op.security.is_none()) {
+        return quote!();
+    }
     let methods = api.security_schemes.iter().filter_map(|scheme| {
         let method = ident(&scheme.method);
         let (what, args) = match &scheme.kind {
@@ -1065,21 +1167,6 @@ fn security_items(api: &Api) -> TokenStream {
         })
     });
     quote! {
-        /// Every operation, for per-operation decisions in [`Security`] and for logging.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum Operation {
-            #(#variants)*
-        }
-
-        impl Operation {
-            /// The `operationId` from the spec.
-            pub fn operation_id(&self) -> &'static str {
-                match self {
-                    #(#ids)*
-                }
-            }
-        }
-
         /// The spec's security schemes. Every method must be implemented (there are no
         /// defaults), so a server can't be built with a secured operation left open.
         ///

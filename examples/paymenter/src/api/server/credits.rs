@@ -291,28 +291,38 @@ pub trait CreditsApi: Security {
 }
 pub(super) async fn handle_credits_index<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, _) = request.into_parts();
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_credits_index(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_credits_index(&query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CreditsApi>::index(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CreditsIndex;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, _) = request.into_parts();
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_credits_index(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_credits_index(&query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CreditsApi>::index(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_credits_index<S: Security>(
     service: &S,
@@ -393,28 +403,38 @@ fn build_credits_index(
 }
 pub(super) async fn handle_credits_store<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let auth = match authenticate_credits_store(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_credits_store(&parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CreditsApi>::store(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CreditsStore;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, body) = request.into_parts();
+        let auth = match authenticate_credits_store(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_credits_store(&parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CreditsApi>::store(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_credits_store<S: Security>(
     service: &S,
@@ -457,36 +477,46 @@ fn build_credits_store(
 }
 pub(super) async fn handle_credits_show<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_credits_show(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_credits_show(&path, &query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CreditsApi>::show(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CreditsShow;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_credits_show(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_credits_show(&path, &query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CreditsApi>::show(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_credits_show<S: Security>(
     service: &S,
@@ -523,7 +553,7 @@ fn build_credits_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
 ) -> Result<CreditsShowRequest, rt::Problem> {
-    let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let credit: i64 = match rt::path_param(__path, "credit", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
     };
@@ -538,36 +568,47 @@ fn build_credits_show(
 }
 pub(super) async fn handle_credits_update<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, body) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_credits_update(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_credits_update(&path, &parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CreditsApi>::update(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CreditsUpdate;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, body) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_credits_update(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_credits_update(&path, &parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CreditsApi>::update(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_credits_update<S: Security>(
     service: &S,
@@ -605,7 +646,7 @@ fn build_credits_update(
     __headers: &HeaderMap,
     __body: Bytes,
 ) -> Result<CreditsUpdateRequest, rt::Problem> {
-    let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let credit: i64 = match rt::path_param(__path, "credit", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
     };
@@ -617,32 +658,43 @@ fn build_credits_update(
 }
 pub(super) async fn handle_credits_destroy<S: CreditsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_credits_destroy(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_credits_destroy(&path) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CreditsApi>::destroy(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CreditsDestroy;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_credits_destroy(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_credits_destroy(&path) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CreditsApi>::destroy(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_credits_destroy<S: Security>(
     service: &S,
@@ -678,7 +730,7 @@ async fn authenticate_credits_destroy<S: Security>(
 fn build_credits_destroy(
     __path: &[(String, String)],
 ) -> Result<CreditsDestroyRequest, rt::Problem> {
-    let credit: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let credit: i64 = match rt::path_param(__path, "credit", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "credit", raw)?,
         None => return Err(rt::missing("path", "credit")),
     };

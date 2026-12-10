@@ -290,28 +290,38 @@ pub trait OrdersApi: Security {
 }
 pub(super) async fn handle_orders_index<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, _) = request.into_parts();
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_orders_index(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_orders_index(&query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as OrdersApi>::index(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::OrdersIndex;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, _) = request.into_parts();
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_orders_index(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_orders_index(&query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as OrdersApi>::index(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_orders_index<S: Security>(
     service: &S,
@@ -387,28 +397,38 @@ fn build_orders_index(
 }
 pub(super) async fn handle_orders_store<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let auth = match authenticate_orders_store(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_orders_store(&parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as OrdersApi>::store(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::OrdersStore;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, body) = request.into_parts();
+        let auth = match authenticate_orders_store(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_orders_store(&parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as OrdersApi>::store(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_orders_store<S: Security>(
     service: &S,
@@ -451,36 +471,45 @@ fn build_orders_store(
 }
 pub(super) async fn handle_orders_show<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_orders_show(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_orders_show(&path, &query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as OrdersApi>::show(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::OrdersShow;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_orders_show(&*service, &parts.headers, &[]).await {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_orders_show(&path, &query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as OrdersApi>::show(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_orders_show<S: Security>(
     service: &S,
@@ -517,7 +546,7 @@ fn build_orders_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
 ) -> Result<OrdersShowRequest, rt::Problem> {
-    let order: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let order: i64 = match rt::path_param(__path, "order", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
     };
@@ -532,36 +561,46 @@ fn build_orders_show(
 }
 pub(super) async fn handle_orders_update<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, body) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_orders_update(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_orders_update(&path, &parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as OrdersApi>::update(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::OrdersUpdate;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, body) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_orders_update(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_orders_update(&path, &parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as OrdersApi>::update(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_orders_update<S: Security>(
     service: &S,
@@ -599,7 +638,7 @@ fn build_orders_update(
     __headers: &HeaderMap,
     __body: Bytes,
 ) -> Result<OrdersUpdateRequest, rt::Problem> {
-    let order: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let order: i64 = match rt::path_param(__path, "order", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
     };
@@ -608,32 +647,43 @@ fn build_orders_update(
 }
 pub(super) async fn handle_orders_destroy<S: OrdersApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_orders_destroy(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_orders_destroy(&path) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as OrdersApi>::destroy(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::OrdersDestroy;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_orders_destroy(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_orders_destroy(&path) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as OrdersApi>::destroy(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_orders_destroy<S: Security>(
     service: &S,
@@ -669,7 +719,7 @@ async fn authenticate_orders_destroy<S: Security>(
 fn build_orders_destroy(
     __path: &[(String, String)],
 ) -> Result<OrdersDestroyRequest, rt::Problem> {
-    let order: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let order: i64 = match rt::path_param(__path, "order", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "order", raw)?,
         None => return Err(rt::missing("path", "order")),
     };

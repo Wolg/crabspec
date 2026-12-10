@@ -49,6 +49,24 @@ async fn invoices_and_items_round_trip(app: Application) {
 }
 
 #[laravel::test]
+async fn a_partial_put_keeps_fields_it_leaves_out(app: Application) {
+    // `status` has a spec default (`pending`), but leaving it out of a PUT doesn't reset it:
+    // crabspec keeps "left out" apart from "sent the default".
+    app.post("/api/v1/admin/invoices")
+        .header("authorization", bearer())
+        .json(json!({ "user_id": 7, "currency_code": "EUR", "status": "paid" }))
+        .await
+        .assert_ok();
+    app.put("/api/v1/admin/invoices/1")
+        .header("authorization", bearer())
+        .json(json!({ "currency_code": "USD" }))
+        .await
+        .assert_ok()
+        .assert_json_path("data.attributes.currency_code", json!("USD"))
+        .assert_json_path("data.attributes.status", json!("paid"));
+}
+
+#[laravel::test]
 async fn lists_paginate_and_filter_like_laravel(app: Application) {
     for status in ["paid", "pending", "paid"] {
         app.post("/api/v1/admin/invoices")

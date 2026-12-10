@@ -128,29 +128,39 @@ pub trait CategoriesApi: Security {
 }
 pub(super) async fn handle_categories_index<S: CategoriesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, _) = request.into_parts();
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_categories_index(&*service, &parts.headers, &[]).await
-    {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_categories_index(&query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CategoriesApi>::index(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CategoriesIndex;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, _) = request.into_parts();
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_categories_index(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_categories_index(&query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CategoriesApi>::index(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_categories_index<S: Security>(
     service: &S,
@@ -229,36 +239,47 @@ fn build_categories_index(
 }
 pub(super) async fn handle_categories_show<S: CategoriesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_categories_show(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_categories_show(&path, &query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as CategoriesApi>::show(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::CategoriesShow;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_categories_show(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_categories_show(&path, &query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as CategoriesApi>::show(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_categories_show<S: Security>(
     service: &S,
@@ -295,7 +316,7 @@ fn build_categories_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
 ) -> Result<CategoriesShowRequest, rt::Problem> {
-    let category: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let category: i64 = match rt::path_param(__path, "category", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "category", raw)?,
         None => return Err(rt::missing("path", "category")),
     };

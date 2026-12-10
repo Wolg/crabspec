@@ -23,7 +23,7 @@ Write methods as plain `async fn`. Every method is required: when the spec gains
 Every method gets `ctx: rt::Ctx<A>` before its request:
 
 - `ctx.auth` is the caller: your `Security::Principal` for operations that require authentication, `Option<Principal>` where the spec also allows anonymous access, and `()` (written `Ctx`) without security. See [Security](security.md).
-- `ctx.parts` is the rest of the HTTP request: method, URI, all headers (including ones the spec doesn't declare) and extensions, such as a request id or a tracing span a tower layer added.
+- `ctx.parts` is the rest of the HTTP request: method, URI, all headers (including ones the spec doesn't declare) and extensions, such as a request id or a tracing span a tower layer added, and the operation being served (`rt::OperationInfo` and `Operation`, see [Observability](#observability)).
 
 The request struct is only the spec's input, so it doesn't change when an operation gains or loses security, and tests can build it directly.
 
@@ -137,4 +137,19 @@ let app = handlers::router(App::new(pool)).layer(tower_http::trace::TraceLayer::
 
 Routes are the spec's paths (`/todos`). Mount them under a prefix with `axum::Router::new().nest("/v1", router)`.
 
-Some paths real specs use can't be registered with axum as written, so crabspec adjusts the route (not your types): operations that name the same path position differently (`/things/{id}` and `/things/{digest}`) share one route; a parameter with text around it (`/calls/{sid}.json`) is routed as a whole segment and the `.json` is checked and stripped; `#fragments` are dropped. An operation that still can't be routed (two parameters in one segment, or the same route and method twice) is skipped with a warning, so the router never panics at startup.
+Routes keep the spec's parameter names (`/pets/{petId}`), so `MatchedPath` and tracing show the spec's route. Some paths real specs use can't be registered with axum as written, so crabspec adjusts the route (not your types): operations that name the same path position differently (`/things/{id}` and `/things/{digest}`) share one route, with that position named after its index (`/things/{p1}`); a parameter with text around it (`/calls/{sid}.json`) is routed as a whole segment and the `.json` is checked and stripped; `#fragments` are dropped. An operation that still can't be routed (two parameters in one segment, or the same route and method twice) is skipped with a warning, so the router never panics at startup.
+
+## Observability
+
+Every request a generated handler serves carries an `rt::OperationInfo` (the operation id, method, the spec's path template, tag and trait) in its request and response extensions, next to the generated `Operation` enum. Middleware runs before the handler, so it reads them from the response:
+
+```rust
+let app = handlers::router(app).layer(axum::middleware::map_response(|response: Response| async move {
+    if let Some(operation) = response.extensions().get::<rt::OperationInfo>() {
+        tracing::info!(operation = operation.id, route = operation.template, status = response.status().as_u16());
+    }
+    response
+}));
+```
+
+To know the operation before the handler runs, look it up with `Operation::from_route(method, matched_path)`. See [Observability](observability.md) for `TraceLayer` and metrics.

@@ -232,30 +232,45 @@ pub trait TicketMessagesApi: Security {
 }
 pub(super) async fn handle_ticket_messages_index<S: TicketMessagesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, _) = request.into_parts();
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_ticket_messages_index(&*service, &parts.headers, &[])
-        .await
-    {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_ticket_messages_index(&query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as TicketMessagesApi>::index(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::TicketMessagesIndex;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, _) = request.into_parts();
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_ticket_messages_index(
+                &*service,
+                &parts.headers,
+                &[],
+            )
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_ticket_messages_index(&query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as TicketMessagesApi>::index(&service, ctx, request)
+            .await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_ticket_messages_index<S: Security>(
     service: &S,
@@ -331,30 +346,45 @@ fn build_ticket_messages_index(
 }
 pub(super) async fn handle_ticket_messages_store<S: TicketMessagesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let auth = match authenticate_ticket_messages_store(&*service, &parts.headers, &[])
-        .await
-    {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_ticket_messages_store(&parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as TicketMessagesApi>::store(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::TicketMessagesStore;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, body) = request.into_parts();
+        let auth = match authenticate_ticket_messages_store(
+                &*service,
+                &parts.headers,
+                &[],
+            )
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_ticket_messages_store(&parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as TicketMessagesApi>::store(&service, ctx, request)
+            .await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_ticket_messages_store<S: Security>(
     service: &S,
@@ -399,38 +429,52 @@ fn build_ticket_messages_store(
 }
 pub(super) async fn handle_ticket_messages_show<S: TicketMessagesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_ticket_messages_show(&*service, &parts.headers, &[])
-        .await
-    {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_ticket_messages_show(&path, &query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as TicketMessagesApi>::show(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::TicketMessagesShow;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_ticket_messages_show(
+                &*service,
+                &parts.headers,
+                &[],
+            )
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_ticket_messages_show(&path, &query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as TicketMessagesApi>::show(&service, ctx, request).await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_ticket_messages_show<S: Security>(
     service: &S,
@@ -467,7 +511,7 @@ fn build_ticket_messages_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
 ) -> Result<TicketMessagesShowRequest, rt::Problem> {
-    let ticket_message: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let ticket_message: i64 = match rt::path_param(__path, "ticketMessage", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "ticketMessage", raw)?,
         None => return Err(rt::missing("path", "ticketMessage")),
     };
@@ -482,35 +526,49 @@ fn build_ticket_messages_show(
 }
 pub(super) async fn handle_ticket_messages_destroy<S: TicketMessagesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_ticket_messages_destroy(&*service, &parts.headers, &[])
-        .await
-    {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_ticket_messages_destroy(&path) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as TicketMessagesApi>::destroy(&service, ctx, request).await
-    {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::TicketMessagesDestroy;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_ticket_messages_destroy(
+                &*service,
+                &parts.headers,
+                &[],
+            )
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_ticket_messages_destroy(&path) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as TicketMessagesApi>::destroy(&service, ctx, request)
+            .await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_ticket_messages_destroy<S: Security>(
     service: &S,
@@ -546,7 +604,7 @@ async fn authenticate_ticket_messages_destroy<S: Security>(
 fn build_ticket_messages_destroy(
     __path: &[(String, String)],
 ) -> Result<TicketMessagesDestroyRequest, rt::Problem> {
-    let ticket_message: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let ticket_message: i64 = match rt::path_param(__path, "ticketMessage", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "ticketMessage", raw)?,
         None => return Err(rt::missing("path", "ticketMessage")),
     };

@@ -82,25 +82,34 @@ pub trait TreesApi: Send + Sync + 'static {
 }
 pub(super) async fn handle_trees_plant<S: TreesApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, body) = request.into_parts();
-    let auth = ();
-    let body = match rt::read_body(&parts, body).await {
-        Ok(body) => body,
-        Err(problem) => return problem.into_response(),
-    };
-    let request = match build_trees_plant(&parts.headers, body) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as TreesApi>::plant(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::TreesPlant;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, body) = request.into_parts();
+        let auth = ();
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return problem.into_response(),
+        };
+        let request = match build_trees_plant(&parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as TreesApi>::plant(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 fn build_trees_plant(
     __headers: &HeaderMap,

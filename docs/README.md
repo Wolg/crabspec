@@ -19,4 +19,5 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to Ope
 
 - [Working with coding agents](agents.md)
 - [Frameworks: Axum and Laravel for Rust](frameworks.md)
+- [Observability: routes, tracing and metrics](observability.md)
 - [Limitations](limitations.md)

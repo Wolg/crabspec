@@ -33,7 +33,9 @@ mod tickets;
 pub use tickets::*;
 mod ticket_messages;
 pub use ticket_messages::*;
-/// Every operation, for per-operation decisions in [`Security`] and for logging.
+/// Every operation, for per-operation decisions in [`Security`] and for logs, traces
+/// and metrics. The handler inserts the operation and its [`rt::OperationInfo`] into
+/// the request's and the response's extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Operation {
     /// `GET /v1/admin/affiliates` (`affiliates.index`)
@@ -134,9 +136,60 @@ pub enum Operation {
     TicketMessagesDestroy,
 }
 impl Operation {
+    /// Every operation the router serves.
+    pub const ALL: &'static [Operation] = &[
+        Self::AffiliatesIndex,
+        Self::AffiliatesStore,
+        Self::AffiliatesShow,
+        Self::AffiliatesUpdate,
+        Self::AffiliatesDestroy,
+        Self::CategoriesIndex,
+        Self::CategoriesShow,
+        Self::UsersIndex,
+        Self::UsersStore,
+        Self::UsersShow,
+        Self::UsersUpdate,
+        Self::UsersDestroy,
+        Self::OrdersIndex,
+        Self::OrdersStore,
+        Self::OrdersShow,
+        Self::OrdersUpdate,
+        Self::OrdersDestroy,
+        Self::ProductsIndex,
+        Self::ProductsShow,
+        Self::ServicesIndex,
+        Self::ServicesStore,
+        Self::ServicesShow,
+        Self::ServicesUpdate,
+        Self::ServicesDestroy,
+        Self::CreditsIndex,
+        Self::CreditsStore,
+        Self::CreditsShow,
+        Self::CreditsUpdate,
+        Self::CreditsDestroy,
+        Self::InvoicesIndex,
+        Self::InvoicesStore,
+        Self::InvoicesShow,
+        Self::InvoicesUpdate,
+        Self::InvoicesDestroy,
+        Self::InvoiceItemsIndex,
+        Self::InvoiceItemsStore,
+        Self::InvoiceItemsShow,
+        Self::InvoiceItemsUpdate,
+        Self::InvoiceItemsDestroy,
+        Self::TicketsIndex,
+        Self::TicketsStore,
+        Self::TicketsShow,
+        Self::TicketsUpdate,
+        Self::TicketsDestroy,
+        Self::TicketMessagesIndex,
+        Self::TicketMessagesStore,
+        Self::TicketMessagesShow,
+        Self::TicketMessagesDestroy,
+    ];
     /// The `operationId` from the spec.
     pub fn operation_id(&self) -> &'static str {
-        match self {
+        match *self {
             Self::AffiliatesIndex => "affiliates.index",
             Self::AffiliatesStore => "affiliates.store",
             Self::AffiliatesShow => "affiliates.show",
@@ -187,6 +240,563 @@ impl Operation {
             Self::TicketMessagesDestroy => "v1.admin.ticket-messages.destroy",
         }
     }
+    /// The operation's id, method, spec path and trait.
+    pub const fn info(self) -> rt::OperationInfo {
+        match self {
+            Self::AffiliatesIndex => {
+                rt::OperationInfo {
+                    id: "affiliates.index",
+                    method: "GET",
+                    template: "/v1/admin/affiliates",
+                    route: "/v1/admin/affiliates",
+                    tag: Some("Affiliates"),
+                    api: "AffiliatesApi",
+                }
+            }
+            Self::AffiliatesStore => {
+                rt::OperationInfo {
+                    id: "affiliates.store",
+                    method: "POST",
+                    template: "/v1/admin/affiliates",
+                    route: "/v1/admin/affiliates",
+                    tag: Some("Affiliates"),
+                    api: "AffiliatesApi",
+                }
+            }
+            Self::AffiliatesShow => {
+                rt::OperationInfo {
+                    id: "affiliates.show",
+                    method: "GET",
+                    template: "/v1/admin/affiliates/{affiliate}",
+                    route: "/v1/admin/affiliates/{affiliate}",
+                    tag: Some("Affiliates"),
+                    api: "AffiliatesApi",
+                }
+            }
+            Self::AffiliatesUpdate => {
+                rt::OperationInfo {
+                    id: "affiliates.update",
+                    method: "PUT",
+                    template: "/v1/admin/affiliates/{affiliate}",
+                    route: "/v1/admin/affiliates/{affiliate}",
+                    tag: Some("Affiliates"),
+                    api: "AffiliatesApi",
+                }
+            }
+            Self::AffiliatesDestroy => {
+                rt::OperationInfo {
+                    id: "affiliates.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/affiliates/{affiliate}",
+                    route: "/v1/admin/affiliates/{affiliate}",
+                    tag: Some("Affiliates"),
+                    api: "AffiliatesApi",
+                }
+            }
+            Self::CategoriesIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.categories.index",
+                    method: "GET",
+                    template: "/v1/admin/categories",
+                    route: "/v1/admin/categories",
+                    tag: Some("Categories"),
+                    api: "CategoriesApi",
+                }
+            }
+            Self::CategoriesShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.categories.show",
+                    method: "GET",
+                    template: "/v1/admin/categories/{category}",
+                    route: "/v1/admin/categories/{category}",
+                    tag: Some("Categories"),
+                    api: "CategoriesApi",
+                }
+            }
+            Self::UsersIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.users.index",
+                    method: "GET",
+                    template: "/v1/admin/users",
+                    route: "/v1/admin/users",
+                    tag: Some("Users"),
+                    api: "UsersApi",
+                }
+            }
+            Self::UsersStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.users.store",
+                    method: "POST",
+                    template: "/v1/admin/users",
+                    route: "/v1/admin/users",
+                    tag: Some("Users"),
+                    api: "UsersApi",
+                }
+            }
+            Self::UsersShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.users.show",
+                    method: "GET",
+                    template: "/v1/admin/users/{user}",
+                    route: "/v1/admin/users/{user}",
+                    tag: Some("Users"),
+                    api: "UsersApi",
+                }
+            }
+            Self::UsersUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.users.update",
+                    method: "PUT",
+                    template: "/v1/admin/users/{user}",
+                    route: "/v1/admin/users/{user}",
+                    tag: Some("Users"),
+                    api: "UsersApi",
+                }
+            }
+            Self::UsersDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.users.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/users/{user}",
+                    route: "/v1/admin/users/{user}",
+                    tag: Some("Users"),
+                    api: "UsersApi",
+                }
+            }
+            Self::OrdersIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.orders.index",
+                    method: "GET",
+                    template: "/v1/admin/orders",
+                    route: "/v1/admin/orders",
+                    tag: Some("Orders"),
+                    api: "OrdersApi",
+                }
+            }
+            Self::OrdersStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.orders.store",
+                    method: "POST",
+                    template: "/v1/admin/orders",
+                    route: "/v1/admin/orders",
+                    tag: Some("Orders"),
+                    api: "OrdersApi",
+                }
+            }
+            Self::OrdersShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.orders.show",
+                    method: "GET",
+                    template: "/v1/admin/orders/{order}",
+                    route: "/v1/admin/orders/{order}",
+                    tag: Some("Orders"),
+                    api: "OrdersApi",
+                }
+            }
+            Self::OrdersUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.orders.update",
+                    method: "PUT",
+                    template: "/v1/admin/orders/{order}",
+                    route: "/v1/admin/orders/{order}",
+                    tag: Some("Orders"),
+                    api: "OrdersApi",
+                }
+            }
+            Self::OrdersDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.orders.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/orders/{order}",
+                    route: "/v1/admin/orders/{order}",
+                    tag: Some("Orders"),
+                    api: "OrdersApi",
+                }
+            }
+            Self::ProductsIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.products.index",
+                    method: "GET",
+                    template: "/v1/admin/products",
+                    route: "/v1/admin/products",
+                    tag: Some("Products"),
+                    api: "ProductsApi",
+                }
+            }
+            Self::ProductsShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.products.show",
+                    method: "GET",
+                    template: "/v1/admin/products/{product}",
+                    route: "/v1/admin/products/{product}",
+                    tag: Some("Products"),
+                    api: "ProductsApi",
+                }
+            }
+            Self::ServicesIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.services.index",
+                    method: "GET",
+                    template: "/v1/admin/services",
+                    route: "/v1/admin/services",
+                    tag: Some("Services"),
+                    api: "ServicesApi",
+                }
+            }
+            Self::ServicesStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.services.store",
+                    method: "POST",
+                    template: "/v1/admin/services",
+                    route: "/v1/admin/services",
+                    tag: Some("Services"),
+                    api: "ServicesApi",
+                }
+            }
+            Self::ServicesShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.services.show",
+                    method: "GET",
+                    template: "/v1/admin/services/{service}",
+                    route: "/v1/admin/services/{service}",
+                    tag: Some("Services"),
+                    api: "ServicesApi",
+                }
+            }
+            Self::ServicesUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.services.update",
+                    method: "PUT",
+                    template: "/v1/admin/services/{service}",
+                    route: "/v1/admin/services/{service}",
+                    tag: Some("Services"),
+                    api: "ServicesApi",
+                }
+            }
+            Self::ServicesDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.services.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/services/{service}",
+                    route: "/v1/admin/services/{service}",
+                    tag: Some("Services"),
+                    api: "ServicesApi",
+                }
+            }
+            Self::CreditsIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.credits.index",
+                    method: "GET",
+                    template: "/v1/admin/credits",
+                    route: "/v1/admin/credits",
+                    tag: Some("Credits"),
+                    api: "CreditsApi",
+                }
+            }
+            Self::CreditsStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.credits.store",
+                    method: "POST",
+                    template: "/v1/admin/credits",
+                    route: "/v1/admin/credits",
+                    tag: Some("Credits"),
+                    api: "CreditsApi",
+                }
+            }
+            Self::CreditsShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.credits.show",
+                    method: "GET",
+                    template: "/v1/admin/credits/{credit}",
+                    route: "/v1/admin/credits/{credit}",
+                    tag: Some("Credits"),
+                    api: "CreditsApi",
+                }
+            }
+            Self::CreditsUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.credits.update",
+                    method: "PUT",
+                    template: "/v1/admin/credits/{credit}",
+                    route: "/v1/admin/credits/{credit}",
+                    tag: Some("Credits"),
+                    api: "CreditsApi",
+                }
+            }
+            Self::CreditsDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.credits.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/credits/{credit}",
+                    route: "/v1/admin/credits/{credit}",
+                    tag: Some("Credits"),
+                    api: "CreditsApi",
+                }
+            }
+            Self::InvoicesIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoices.index",
+                    method: "GET",
+                    template: "/v1/admin/invoices",
+                    route: "/v1/admin/invoices",
+                    tag: Some("Invoices"),
+                    api: "InvoicesApi",
+                }
+            }
+            Self::InvoicesStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoices.store",
+                    method: "POST",
+                    template: "/v1/admin/invoices",
+                    route: "/v1/admin/invoices",
+                    tag: Some("Invoices"),
+                    api: "InvoicesApi",
+                }
+            }
+            Self::InvoicesShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoices.show",
+                    method: "GET",
+                    template: "/v1/admin/invoices/{invoice}",
+                    route: "/v1/admin/invoices/{invoice}",
+                    tag: Some("Invoices"),
+                    api: "InvoicesApi",
+                }
+            }
+            Self::InvoicesUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoices.update",
+                    method: "PUT",
+                    template: "/v1/admin/invoices/{invoice}",
+                    route: "/v1/admin/invoices/{invoice}",
+                    tag: Some("Invoices"),
+                    api: "InvoicesApi",
+                }
+            }
+            Self::InvoicesDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoices.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/invoices/{invoice}",
+                    route: "/v1/admin/invoices/{invoice}",
+                    tag: Some("Invoices"),
+                    api: "InvoicesApi",
+                }
+            }
+            Self::InvoiceItemsIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoice-items.index",
+                    method: "GET",
+                    template: "/v1/admin/invoice-items",
+                    route: "/v1/admin/invoice-items",
+                    tag: Some("InvoiceItems"),
+                    api: "InvoiceItemsApi",
+                }
+            }
+            Self::InvoiceItemsStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoice-items.store",
+                    method: "POST",
+                    template: "/v1/admin/invoice-items",
+                    route: "/v1/admin/invoice-items",
+                    tag: Some("InvoiceItems"),
+                    api: "InvoiceItemsApi",
+                }
+            }
+            Self::InvoiceItemsShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoice-items.show",
+                    method: "GET",
+                    template: "/v1/admin/invoice-items/{invoiceItem}",
+                    route: "/v1/admin/invoice-items/{invoiceItem}",
+                    tag: Some("InvoiceItems"),
+                    api: "InvoiceItemsApi",
+                }
+            }
+            Self::InvoiceItemsUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoice-items.update",
+                    method: "PUT",
+                    template: "/v1/admin/invoice-items/{invoiceItem}",
+                    route: "/v1/admin/invoice-items/{invoiceItem}",
+                    tag: Some("InvoiceItems"),
+                    api: "InvoiceItemsApi",
+                }
+            }
+            Self::InvoiceItemsDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.invoice-items.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/invoice-items/{invoiceItem}",
+                    route: "/v1/admin/invoice-items/{invoiceItem}",
+                    tag: Some("InvoiceItems"),
+                    api: "InvoiceItemsApi",
+                }
+            }
+            Self::TicketsIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.tickets.index",
+                    method: "GET",
+                    template: "/v1/admin/tickets",
+                    route: "/v1/admin/tickets",
+                    tag: Some("Tickets"),
+                    api: "TicketsApi",
+                }
+            }
+            Self::TicketsStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.tickets.store",
+                    method: "POST",
+                    template: "/v1/admin/tickets",
+                    route: "/v1/admin/tickets",
+                    tag: Some("Tickets"),
+                    api: "TicketsApi",
+                }
+            }
+            Self::TicketsShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.tickets.show",
+                    method: "GET",
+                    template: "/v1/admin/tickets/{ticket}",
+                    route: "/v1/admin/tickets/{ticket}",
+                    tag: Some("Tickets"),
+                    api: "TicketsApi",
+                }
+            }
+            Self::TicketsUpdate => {
+                rt::OperationInfo {
+                    id: "v1.admin.tickets.update",
+                    method: "PUT",
+                    template: "/v1/admin/tickets/{ticket}",
+                    route: "/v1/admin/tickets/{ticket}",
+                    tag: Some("Tickets"),
+                    api: "TicketsApi",
+                }
+            }
+            Self::TicketsDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.tickets.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/tickets/{ticket}",
+                    route: "/v1/admin/tickets/{ticket}",
+                    tag: Some("Tickets"),
+                    api: "TicketsApi",
+                }
+            }
+            Self::TicketMessagesIndex => {
+                rt::OperationInfo {
+                    id: "v1.admin.ticket-messages.index",
+                    method: "GET",
+                    template: "/v1/admin/ticket-messages",
+                    route: "/v1/admin/ticket-messages",
+                    tag: Some("Ticket Messages"),
+                    api: "TicketMessagesApi",
+                }
+            }
+            Self::TicketMessagesStore => {
+                rt::OperationInfo {
+                    id: "v1.admin.ticket-messages.store",
+                    method: "POST",
+                    template: "/v1/admin/ticket-messages",
+                    route: "/v1/admin/ticket-messages",
+                    tag: Some("Ticket Messages"),
+                    api: "TicketMessagesApi",
+                }
+            }
+            Self::TicketMessagesShow => {
+                rt::OperationInfo {
+                    id: "v1.admin.ticket-messages.show",
+                    method: "GET",
+                    template: "/v1/admin/ticket-messages/{ticketMessage}",
+                    route: "/v1/admin/ticket-messages/{ticketMessage}",
+                    tag: Some("Ticket Messages"),
+                    api: "TicketMessagesApi",
+                }
+            }
+            Self::TicketMessagesDestroy => {
+                rt::OperationInfo {
+                    id: "v1.admin.ticket-messages.destroy",
+                    method: "DELETE",
+                    template: "/v1/admin/ticket-messages/{ticketMessage}",
+                    route: "/v1/admin/ticket-messages/{ticketMessage}",
+                    tag: Some("Ticket Messages"),
+                    api: "TicketMessagesApi",
+                }
+            }
+        }
+    }
+    /// The operation axum routes `method` and `route` (the route as registered, as
+    /// axum's `MatchedPath` shows it) to, for middleware that runs before the
+    /// handler. With `Router::nest`, `MatchedPath` includes the prefix: strip it first.
+    pub fn from_route(method: &axum::http::Method, route: &str) -> Option<Self> {
+        let found = match (method.as_str(), route) {
+            ("GET", "/v1/admin/affiliates") => Some(Self::AffiliatesIndex),
+            ("POST", "/v1/admin/affiliates") => Some(Self::AffiliatesStore),
+            ("GET", "/v1/admin/affiliates/{affiliate}") => Some(Self::AffiliatesShow),
+            ("PUT", "/v1/admin/affiliates/{affiliate}") => Some(Self::AffiliatesUpdate),
+            ("DELETE", "/v1/admin/affiliates/{affiliate}") => {
+                Some(Self::AffiliatesDestroy)
+            }
+            ("GET", "/v1/admin/categories") => Some(Self::CategoriesIndex),
+            ("GET", "/v1/admin/categories/{category}") => Some(Self::CategoriesShow),
+            ("GET", "/v1/admin/users") => Some(Self::UsersIndex),
+            ("POST", "/v1/admin/users") => Some(Self::UsersStore),
+            ("GET", "/v1/admin/users/{user}") => Some(Self::UsersShow),
+            ("PUT", "/v1/admin/users/{user}") => Some(Self::UsersUpdate),
+            ("DELETE", "/v1/admin/users/{user}") => Some(Self::UsersDestroy),
+            ("GET", "/v1/admin/orders") => Some(Self::OrdersIndex),
+            ("POST", "/v1/admin/orders") => Some(Self::OrdersStore),
+            ("GET", "/v1/admin/orders/{order}") => Some(Self::OrdersShow),
+            ("PUT", "/v1/admin/orders/{order}") => Some(Self::OrdersUpdate),
+            ("DELETE", "/v1/admin/orders/{order}") => Some(Self::OrdersDestroy),
+            ("GET", "/v1/admin/products") => Some(Self::ProductsIndex),
+            ("GET", "/v1/admin/products/{product}") => Some(Self::ProductsShow),
+            ("GET", "/v1/admin/services") => Some(Self::ServicesIndex),
+            ("POST", "/v1/admin/services") => Some(Self::ServicesStore),
+            ("GET", "/v1/admin/services/{service}") => Some(Self::ServicesShow),
+            ("PUT", "/v1/admin/services/{service}") => Some(Self::ServicesUpdate),
+            ("DELETE", "/v1/admin/services/{service}") => Some(Self::ServicesDestroy),
+            ("GET", "/v1/admin/credits") => Some(Self::CreditsIndex),
+            ("POST", "/v1/admin/credits") => Some(Self::CreditsStore),
+            ("GET", "/v1/admin/credits/{credit}") => Some(Self::CreditsShow),
+            ("PUT", "/v1/admin/credits/{credit}") => Some(Self::CreditsUpdate),
+            ("DELETE", "/v1/admin/credits/{credit}") => Some(Self::CreditsDestroy),
+            ("GET", "/v1/admin/invoices") => Some(Self::InvoicesIndex),
+            ("POST", "/v1/admin/invoices") => Some(Self::InvoicesStore),
+            ("GET", "/v1/admin/invoices/{invoice}") => Some(Self::InvoicesShow),
+            ("PUT", "/v1/admin/invoices/{invoice}") => Some(Self::InvoicesUpdate),
+            ("DELETE", "/v1/admin/invoices/{invoice}") => Some(Self::InvoicesDestroy),
+            ("GET", "/v1/admin/invoice-items") => Some(Self::InvoiceItemsIndex),
+            ("POST", "/v1/admin/invoice-items") => Some(Self::InvoiceItemsStore),
+            ("GET", "/v1/admin/invoice-items/{invoiceItem}") => {
+                Some(Self::InvoiceItemsShow)
+            }
+            ("PUT", "/v1/admin/invoice-items/{invoiceItem}") => {
+                Some(Self::InvoiceItemsUpdate)
+            }
+            ("DELETE", "/v1/admin/invoice-items/{invoiceItem}") => {
+                Some(Self::InvoiceItemsDestroy)
+            }
+            ("GET", "/v1/admin/tickets") => Some(Self::TicketsIndex),
+            ("POST", "/v1/admin/tickets") => Some(Self::TicketsStore),
+            ("GET", "/v1/admin/tickets/{ticket}") => Some(Self::TicketsShow),
+            ("PUT", "/v1/admin/tickets/{ticket}") => Some(Self::TicketsUpdate),
+            ("DELETE", "/v1/admin/tickets/{ticket}") => Some(Self::TicketsDestroy),
+            ("GET", "/v1/admin/ticket-messages") => Some(Self::TicketMessagesIndex),
+            ("POST", "/v1/admin/ticket-messages") => Some(Self::TicketMessagesStore),
+            ("GET", "/v1/admin/ticket-messages/{ticketMessage}") => {
+                Some(Self::TicketMessagesShow)
+            }
+            ("DELETE", "/v1/admin/ticket-messages/{ticketMessage}") => {
+                Some(Self::TicketMessagesDestroy)
+            }
+            _ => None,
+        };
+        if found.is_none() && method == axum::http::Method::HEAD {
+            return Self::from_route(&axum::http::Method::GET, route);
+        }
+        found
+    }
 }
 /// The spec's security schemes. Every method must be implemented (there are no
 /// defaults), so a server can't be built with a secured operation left open.
@@ -232,7 +842,7 @@ where
                 .post(affiliates::handle_affiliates_store::<S>),
         )
         .route(
-            "/v1/admin/affiliates/{p3}",
+            "/v1/admin/affiliates/{affiliate}",
             axum::routing::get(affiliates::handle_affiliates_show::<S>)
                 .put(affiliates::handle_affiliates_update::<S>)
                 .delete(affiliates::handle_affiliates_destroy::<S>),
@@ -242,7 +852,7 @@ where
             axum::routing::get(categories::handle_categories_index::<S>),
         )
         .route(
-            "/v1/admin/categories/{p3}",
+            "/v1/admin/categories/{category}",
             axum::routing::get(categories::handle_categories_show::<S>),
         )
         .route(
@@ -251,7 +861,7 @@ where
                 .post(users::handle_users_store::<S>),
         )
         .route(
-            "/v1/admin/users/{p3}",
+            "/v1/admin/users/{user}",
             axum::routing::get(users::handle_users_show::<S>)
                 .put(users::handle_users_update::<S>)
                 .delete(users::handle_users_destroy::<S>),
@@ -262,7 +872,7 @@ where
                 .post(orders::handle_orders_store::<S>),
         )
         .route(
-            "/v1/admin/orders/{p3}",
+            "/v1/admin/orders/{order}",
             axum::routing::get(orders::handle_orders_show::<S>)
                 .put(orders::handle_orders_update::<S>)
                 .delete(orders::handle_orders_destroy::<S>),
@@ -272,7 +882,7 @@ where
             axum::routing::get(products::handle_products_index::<S>),
         )
         .route(
-            "/v1/admin/products/{p3}",
+            "/v1/admin/products/{product}",
             axum::routing::get(products::handle_products_show::<S>),
         )
         .route(
@@ -281,7 +891,7 @@ where
                 .post(services::handle_services_store::<S>),
         )
         .route(
-            "/v1/admin/services/{p3}",
+            "/v1/admin/services/{service}",
             axum::routing::get(services::handle_services_show::<S>)
                 .put(services::handle_services_update::<S>)
                 .delete(services::handle_services_destroy::<S>),
@@ -292,7 +902,7 @@ where
                 .post(credits::handle_credits_store::<S>),
         )
         .route(
-            "/v1/admin/credits/{p3}",
+            "/v1/admin/credits/{credit}",
             axum::routing::get(credits::handle_credits_show::<S>)
                 .put(credits::handle_credits_update::<S>)
                 .delete(credits::handle_credits_destroy::<S>),
@@ -303,7 +913,7 @@ where
                 .post(invoices::handle_invoices_store::<S>),
         )
         .route(
-            "/v1/admin/invoices/{p3}",
+            "/v1/admin/invoices/{invoice}",
             axum::routing::get(invoices::handle_invoices_show::<S>)
                 .put(invoices::handle_invoices_update::<S>)
                 .delete(invoices::handle_invoices_destroy::<S>),
@@ -314,7 +924,7 @@ where
                 .post(invoice_items::handle_invoice_items_store::<S>),
         )
         .route(
-            "/v1/admin/invoice-items/{p3}",
+            "/v1/admin/invoice-items/{invoiceItem}",
             axum::routing::get(invoice_items::handle_invoice_items_show::<S>)
                 .put(invoice_items::handle_invoice_items_update::<S>)
                 .delete(invoice_items::handle_invoice_items_destroy::<S>),
@@ -325,7 +935,7 @@ where
                 .post(tickets::handle_tickets_store::<S>),
         )
         .route(
-            "/v1/admin/tickets/{p3}",
+            "/v1/admin/tickets/{ticket}",
             axum::routing::get(tickets::handle_tickets_show::<S>)
                 .put(tickets::handle_tickets_update::<S>)
                 .delete(tickets::handle_tickets_destroy::<S>),
@@ -336,7 +946,7 @@ where
                 .post(ticket_messages::handle_ticket_messages_store::<S>),
         )
         .route(
-            "/v1/admin/ticket-messages/{p3}",
+            "/v1/admin/ticket-messages/{ticketMessage}",
             axum::routing::get(ticket_messages::handle_ticket_messages_show::<S>)
                 .delete(ticket_messages::handle_ticket_messages_destroy::<S>),
         )

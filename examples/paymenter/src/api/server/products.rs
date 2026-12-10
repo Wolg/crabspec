@@ -131,28 +131,39 @@ pub trait ProductsApi: Security {
 }
 pub(super) async fn handle_products_index<S: ProductsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (parts, _) = request.into_parts();
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_products_index(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_products_index(&query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as ProductsApi>::index(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::ProductsIndex;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (parts, _) = request.into_parts();
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_products_index(&*service, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_products_index(&query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as ProductsApi>::index(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_products_index<S: Security>(
     service: &S,
@@ -256,36 +267,46 @@ fn build_products_index(
 }
 pub(super) async fn handle_products_show<S: ProductsApi>(
     State(service): State<Arc<S>>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _) = request.into_parts();
-    let path = match axum::extract::Path::<
-        Vec<(String, String)>,
-    >::from_request_parts(&mut parts, &())
-        .await
-    {
-        Ok(axum::extract::Path(path)) => path,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
-        Ok(Query(query)) => query,
-        Err(rejection) => return rejection.into_response(),
-    };
-    let auth = match authenticate_products_show(&*service, &parts.headers, &[]).await {
-        Ok(auth) => auth,
-        Err(response) => return response,
-    };
-    let request = match build_products_show(&path, &query) {
-        Ok(request) => request,
-        Err(problem) => return problem.into_response(),
-    };
-    let ctx = rt::Ctx::new(auth, parts);
-    let extra_headers = ctx.response_headers();
-    let response = match <S as ProductsApi>::show(&service, ctx, request).await {
-        Ok(response) => response.into_response(),
-        Err(error) => error.into_response(),
-    };
-    rt::with_extra_headers(response, &extra_headers)
+    const OPERATION: Operation = Operation::ProductsShow;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (mut parts, _) = request.into_parts();
+        let path = match axum::extract::Path::<
+            Vec<(String, String)>,
+        >::from_request_parts(&mut parts, &())
+            .await
+        {
+            Ok(axum::extract::Path(path)) => path,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
+            Ok(Query(query)) => query,
+            Err(rejection) => return rejection.into_response(),
+        };
+        let auth = match authenticate_products_show(&*service, &parts.headers, &[]).await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_products_show(&path, &query) {
+            Ok(request) => request,
+            Err(problem) => return problem.into_response(),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as ProductsApi>::show(&service, ctx, request).await {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
 }
 async fn authenticate_products_show<S: Security>(
     service: &S,
@@ -322,7 +343,7 @@ fn build_products_show(
     __path: &[(String, String)],
     __query: &[(String, String)],
 ) -> Result<ProductsShowRequest, rt::Problem> {
-    let product: i64 = match rt::path_param(__path, "p3", "", "")? {
+    let product: i64 = match rt::path_param(__path, "product", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "product", raw)?,
         None => return Err(rt::missing("path", "product")),
     };

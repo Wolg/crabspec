@@ -3,7 +3,47 @@ info:
   title: Validation extras
   version: 1.0.0
   description: Constraints in places that are easy to miss.
-paths: {}
+paths:
+  /widgets:
+    post:
+      operationId: createWidget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Widget"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Widget"}
+  /collections:
+    post:
+      operationId: createCollections
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Collections"}
+      responses:
+        "204": {description: Stored.}
+  /widgets/{id}:
+    patch:
+      operationId: patchWidget
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: {$ref: "#/components/schemas/WidgetPatch"}
+      responses:
+        "200":
+          description: Patched.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Widget"}
 components:
   schemas:
     Level: {type: string, enum: [alpha, beta]}
@@ -32,3 +72,221 @@ components:
       oneOf:
         - {type: number, format: float}
         - {type: string}
+
+    # ------------------------------------------------------------------ defaults
+    Settings:
+      type: object
+      properties:
+        theme: {type: string, default: dark, minLength: 2}
+        retries: {type: integer, format: int32, default: 3, minimum: 0, multipleOf: 3}
+        ratio: {type: number, default: 0.5}
+        enabled: {type: boolean, default: true}
+        level: {$ref: "#/components/schemas/Level", default: beta}
+        tags: {type: array, items: {type: string}, default: [a, b], uniqueItems: true}
+        meta: {type: object, additionalProperties: {type: integer}, default: {x: 1}}
+        window: {$ref: "#/components/schemas/Window", default: {start: 1}}
+        anyValue: {default: {k: 1}}
+        # absent -> "auto", null -> null
+        nickname: {type: [string, "null"], default: auto}
+        # `default: null` says nothing absent doesn't: no accessor.
+        note: {type: [string, "null"], default: null}
+        # A field named like another field's accessor.
+        theme_or_default: {type: string, default: other}
+        # Required: the default can never apply.
+        name: {type: string, default: unnamed}
+        # Invalid defaults: warned about, and no accessor.
+        badPattern: {type: string, pattern: "^[0-9]+$", default: abc}
+        badType: {type: integer, default: "3"}
+        badRange: {type: integer, maximum: 10, default: 11}
+        badEnum: {$ref: "#/components/schemas/Level", default: gamma}
+        badMultiple: {type: integer, multipleOf: 5, default: 7}
+        badNull: {type: string, default: null}
+        badUnion: {$ref: "#/components/schemas/FloatOrText", default: 1.5}
+        badObject: {$ref: "#/components/schemas/Window", default: {stop: 1}}
+        # 16777217 is 16777216 once it is an `f32`, which breaks `minimum`.
+        badFloat: {type: number, format: float, minimum: 16777217, default: 16777217}
+        goodFloat: {type: number, format: float, minimum: 16777216, default: 16777216}
+        # Unique as written, not once the items are `f32`s.
+        badFloats: {type: array, items: {type: number, format: float}, uniqueItems: true, default: [16777216, 16777217]}
+        badNestedFloats:
+          type: array
+          items: {type: array, items: {type: number, format: float}, uniqueItems: true}
+          default: [[1, 16777216, 16777217]]
+        goodFloats: {type: array, items: {type: number, format: float}, uniqueItems: true, default: [1.5, 2.5]}
+        # 2^53 and 2^53 + 1 are one `f64`.
+        badDoubles: {type: array, items: {type: number}, uniqueItems: true, default: [9007199254740992, 9007199254740993]}
+        goodDoubles: {type: array, items: {type: number}, uniqueItems: true, default: [9007199254740992, 9007199254740994]}
+        # Integers and untyped values hold the JSON number exactly: these stay distinct.
+        goodIntegers: {type: array, items: {type: integer}, uniqueItems: true, default: [9007199254740992, 9007199254740993]}
+        goodAnything: {type: array, uniqueItems: true, default: [9007199254740992, 9007199254740993]}
+        badEnumMultiple: {$ref: "#/components/schemas/Pair", default: 3}
+      required: [name]
+    Window:
+      type: object
+      required: [start]
+      properties:
+        start: {type: integer}
+        size: {type: integer, default: 10}
+    Widget:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        id: {type: string, readOnly: true}
+        name: {type: string}
+        color: {type: string, default: red}
+        size: {type: [integer, "null"], default: 1}
+        parts:
+          type: array
+          items: {$ref: "#/components/schemas/Part"}
+    WidgetPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        color: {type: string, default: red}
+        size: {type: [integer, "null"], default: 1}
+        part: {$ref: "#/components/schemas/PatchPart"}
+    PatchPart:
+      type: object
+      properties:
+        label: {type: string, default: plain}
+    Node:
+      # A default that would expand forever if defaults were filled in while parsing.
+      type: object
+      properties:
+        label: {type: string, default: leaf}
+        child: {$ref: "#/components/schemas/Node", default: {}}
+        children:
+          type: array
+          items: {$ref: "#/components/schemas/Node"}
+          default: [{}, {label: x}]
+
+    # ------------------------------------------------------------------ closed objects
+    Part:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: {type: string}
+    Outer:
+      type: object
+      additionalProperties: false
+      properties:
+        inner: {$ref: "#/components/schemas/Part"}
+        open: {type: object, properties: {x: {type: integer}}}
+        nothing: {type: object, additionalProperties: false}
+    ClosedBase:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: integer}
+    ClosedChild:
+      allOf:
+        - $ref: "#/components/schemas/ClosedBase"
+        - type: object
+          properties:
+            extra: {type: string}
+    TypeSpecClosed:
+      type: object
+      properties:
+        a: {type: string}
+      unevaluatedProperties: false
+    ClosedWithMap:
+      allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            a: {type: string}
+        - type: object
+          additionalProperties: {type: integer}
+    Shape:
+      oneOf:
+        - $ref: "#/components/schemas/Circle"
+        - $ref: "#/components/schemas/Square"
+      discriminator:
+        propertyName: kind
+        mapping:
+          circle: "#/components/schemas/Circle"
+          square: "#/components/schemas/Square"
+    Circle:
+      type: object
+      additionalProperties: false
+      required: [kind, radius]
+      properties:
+        kind: {type: string}
+        radius: {type: number}
+    Square:
+      # Doesn't declare the tag: it is still accepted.
+      type: object
+      additionalProperties: false
+      required: [side]
+      properties:
+        side: {type: number}
+    ClosedOrText:
+      oneOf:
+        - $ref: "#/components/schemas/Part"
+        - $ref: "#/components/schemas/Outer"
+
+    # ------------------------------------------------------------------ uniqueItems, multipleOf
+    Collections:
+      type: object
+      properties:
+        names: {type: array, items: {type: string}, uniqueItems: true}
+        counts: {type: array, items: {type: integer}, uniqueItems: true}
+        ratios: {type: array, items: {type: number}, uniqueItems: true}
+        levels: {type: array, items: {$ref: "#/components/schemas/Level"}, uniqueItems: true}
+        anything: {type: array, uniqueItems: true}
+        windows: {type: array, items: {$ref: "#/components/schemas/Window"}, uniqueItems: true}
+        grid:
+          type: array
+          items: {type: array, items: {type: integer}, uniqueItems: true}
+          uniqueItems: true
+        windowGrid:
+          type: array
+          items: {type: array, items: {$ref: "#/components/schemas/Window"}, uniqueItems: true}
+        widgets: {type: array, items: {$ref: "#/components/schemas/Widget"}, uniqueItems: true}
+        maybeWindows:
+          type: [array, "null"]
+          items: {$ref: "#/components/schemas/Window"}
+          uniqueItems: true
+        windowsOrText: {$ref: "#/components/schemas/WindowsOrText"}
+      additionalProperties:
+        type: array
+        items: {$ref: "#/components/schemas/Window"}
+        uniqueItems: true
+    NeedsWindows:
+      type: object
+      required: [windows, maybe]
+      properties:
+        windows: {type: array, items: {$ref: "#/components/schemas/Window"}, uniqueItems: true}
+        maybe:
+          type: [array, "null"]
+          items: {$ref: "#/components/schemas/Window"}
+          uniqueItems: true
+        later:
+          type: [array, "null"]
+          items: {$ref: "#/components/schemas/Window"}
+          uniqueItems: true
+    WindowsOrText:
+      oneOf:
+        - {type: array, items: {$ref: "#/components/schemas/Window"}, uniqueItems: true}
+        - {type: string}
+    Even: {type: integer, multipleOf: 2}
+    Pair: {type: integer, enum: [2, 3], multipleOf: 2}
+    Multiples:
+      type: object
+      properties:
+        five: {type: integer, multipleOf: 5}
+        half: {type: integer, multipleOf: 0.5}
+        cents: {type: number, multipleOf: 0.01}
+        tenth: {type: number, format: float, multipleOf: 0.1}
+        both: {$ref: "#/components/schemas/Even", multipleOf: 3}
+        items: {type: array, items: {type: integer, multipleOf: 4}}
+        huge: {type: integer, format: int64, multipleOf: 9007199254740993}
+        big: {type: number, multipleOf: 0.1}
+        huger: {type: number, multipleOf: 1e300}
+        pair: {$ref: "#/components/schemas/Pair"}
+        inlinePair: {type: integer, enum: [2, 3], multipleOf: 2, minimum: 2}
+        zero: {type: integer, multipleOf: 0}
+        negative: {type: number, multipleOf: -1}

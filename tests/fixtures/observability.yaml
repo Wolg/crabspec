@@ -1,0 +1,24 @@
+openapi: 3.1.0
+info:
+  title: Observability
+  version: 1.0.0
+  description: No security, so the `Operation` enum must exist anyway; one route position that two operations name differently.
+paths:
+  /pets/{petId}:
+    get:
+      operationId: getPet
+      tags: [Pets]
+      parameters: [{name: petId, in: path, required: true, schema: {type: integer}}]
+      responses: {"204": {description: ok}}
+  /things/{id}:
+    get:
+      operationId: getThing
+      tags: [Things]
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"204": {description: ok}}
+  /things/{digest}/parts:
+    get:
+      operationId: listParts
+      tags: [Things]
+      parameters: [{name: digest, in: path, required: true, schema: {type: string}}]
+      responses: {"204": {description: ok}}

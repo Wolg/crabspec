@@ -23,6 +23,19 @@ impl<'de> Deserialize<'de> for NewTodo {
         NewTodo::deserialize(rt::MapOnly(d))
     }
 }
+/// The spec's default for `done`: `false`.
+fn default_done() -> bool {
+    false
+}
+impl NewTodo {
+    /// `done` as sent, or the spec's default `false` when it was left out.
+    pub fn done_or_default(&self) -> bool {
+        match &self.done {
+            Some(v) => *v,
+            None => default_done(),
+        }
+    }
+}
 impl rt::Validate for NewTodo {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {

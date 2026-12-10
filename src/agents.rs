@@ -47,9 +47,9 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     let _ = writeln!(w, "## Where things are\n");
     let _ = writeln!(
         w,
-        "- `{src}server/mod.rs`: `router()`, which builds the `axum::Router`{}.",
+        "- `{src}server/mod.rs`: `router()`, which builds the `axum::Router`, and the `Operation` enum{}.",
         if secured {
-            ", plus the `Security` trait and the `Operation` enum"
+            ", plus the `Security` trait"
         } else {
             ""
         }
@@ -77,7 +77,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     );
     let _ = writeln!(
         w,
-        "- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, patterns, date/time/uuid formats). Business rules are still yours, and so is anything listed under \"Not enforced\" below."
+        "- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, date/time/uuid formats). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under \"Not enforced\" below."
     );
     let _ = writeln!(
         w,

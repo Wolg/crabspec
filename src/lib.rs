@@ -1,6 +1,7 @@
 //! crabspec: OpenAPI (and TypeSpec, via its OpenAPI output) in, idiomatic Axum out.
 
 mod agents;
+mod defaults;
 mod ecma;
 mod emit_models;
 mod emit_server;
@@ -60,14 +61,17 @@ pub(crate) fn lower(doc: &Value) -> ir::Api {
         security_schemes,
         warnings: lowerer.warnings,
     };
-    drop_unsupported_patterns(&mut api);
+    drop_unsupported_constraints(&mut api);
+    defaults::apply(&mut api);
     api
 }
 
 /// OpenAPI patterns are ECMAScript regular expressions. Each is translated to Rust's
 /// dialect (see `ecma`); those that can't be (lookaround, backreferences) are skipped with
-/// a warning, so the generated code never panics compiling them.
-fn drop_unsupported_patterns(api: &mut ir::Api) {
+/// a warning, so the generated code never panics compiling them. A `multipleOf` that isn't
+/// a positive number can't be satisfied sensibly (JSON Schema requires it to be > 0): it is
+/// dropped with a warning too.
+fn drop_unsupported_constraints(api: &mut ir::Api) {
     fn check(
         c: &mut ir::Constraints,
         warned: &mut std::collections::BTreeSet<String>,
@@ -81,6 +85,21 @@ fn drop_unsupported_patterns(api: &mut ir::Api) {
                 }
                 false
             }
+        });
+        c.multiple_of.retain(|d| {
+            let divisor = d.value;
+            let ok = divisor.is_finite() && divisor > 0.0 && d.exact.is_none_or(|n| n > 0);
+            if !ok && warned.insert(format!("multipleOf {divisor}")) {
+                let shown = if divisor.is_nan() {
+                    "a non-number".to_string()
+                } else {
+                    divisor.to_string()
+                };
+                warnings.push(format!(
+                    "`multipleOf: {shown}` isn't a positive number; it is not enforced"
+                ));
+            }
+            ok
         });
         if let Some(items) = &mut c.items {
             check(items, warned, warnings);
@@ -690,5 +709,98 @@ components:
         assert_eq!(level.patterns, ["^a$"]);
         // A recursive schema ends instead of looping (reaching here is the test).
         let _ = &field(&api, "S", "tree").constraints;
+    }
+
+    fn validation_extras() -> Api {
+        let text = include_str!("../tests/fixtures/validation-extras.yaml");
+        super::lower(&super::spec::load(text).unwrap())
+    }
+
+    #[test]
+    fn defaults_are_kept_only_when_valid() {
+        let api = validation_extras();
+        let kept = |model: &str, wire: &str| field(&api, model, wire).default.is_some();
+        for wire in [
+            "theme", "retries", "level", "tags", "meta", "window", "nickname",
+        ] {
+            assert!(kept("Settings", wire), "{wire}");
+        }
+        for wire in [
+            "note",
+            "name",
+            "badPattern",
+            "badType",
+            "badRange",
+            "badEnum",
+            "badMultiple",
+            "badNull",
+            "badUnion",
+            "badObject",
+            "badFloat",
+            "badFloats",
+            "badNestedFloats",
+            "badDoubles",
+            "badEnumMultiple",
+        ] {
+            assert!(!kept("Settings", wire), "{wire}");
+        }
+        assert!(kept("WidgetInput", "color"));
+        // Accessors don't change what a merge patch means: PATCH bodies keep theirs.
+        assert!(kept("WidgetPatch", "color") && kept("PatchPart", "label"));
+        let warned = |needle: &str| api.warnings.iter().any(|w| w.contains(needle));
+        assert!(warned("Settings.badPattern: default"));
+        assert!(warned("Settings.badUnion: default"));
+        assert!(warned("Settings.badFloat: default"));
+        assert!(warned("Settings.badEnumMultiple: default"));
+        assert!(kept("Settings", "goodFloat") && kept("Settings", "goodFloats"));
+        assert!(warned("Settings.badFloats: default"));
+        assert!(warned("Settings.badNestedFloats: default"));
+        assert!(warned("Settings.badDoubles: default"));
+        for wire in ["goodDoubles", "goodIntegers", "goodAnything"] {
+            assert!(kept("Settings", wire), "{wire}");
+        }
+        assert!(
+            !warned("Settings.note"),
+            "`default: null` on a nullable field is fine"
+        );
+        assert!(warned("`multipleOf: 0` isn't a positive number"));
+        assert!(warned("`multipleOf: -1` isn't a positive number"));
+        assert!(
+            field(&api, "Multiples", "zero")
+                .constraints
+                .multiple_of
+                .is_empty()
+        );
+        let divisors = |wire: &str| {
+            field(&api, "Multiples", wire)
+                .constraints
+                .multiple_of
+                .iter()
+                .map(|d| (d.value, d.exact))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(divisors("both"), [(3.0, Some(3)), (2.0, Some(2))]);
+        // 2^53 + 1 isn't an f64: the exact integer is kept beside it.
+        assert_eq!(divisors("huge")[0].1, Some(9_007_199_254_740_993));
+        assert_eq!(divisors("big"), [(0.1, None)]);
+    }
+
+    #[test]
+    fn closed_structs_know_their_extra_keys() {
+        let api = validation_extras();
+        let closed = |model: &str| match &api.models[model].kind {
+            ModelKind::Struct {
+                closed, extra_keys, ..
+            } => (*closed, extra_keys.clone()),
+            other => panic!("{model} is not a struct: {other:?}"),
+        };
+        assert_eq!(closed("Part"), (true, vec![]));
+        assert_eq!(closed("WidgetInput"), (true, vec!["id".to_string()]));
+        assert_eq!(closed("Square"), (true, vec!["kind".to_string()]));
+        assert!(closed("ClosedChild").0, "closed through allOf");
+        assert!(closed("TypeSpecClosed").0, "unevaluatedProperties: false");
+        assert!(!closed("ClosedWithMap").0, "extra keys go to the map");
+        assert!(!closed("Settings").0);
+        assert!(closed("OuterNothing").0);
     }
 }

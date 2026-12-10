@@ -17,6 +17,174 @@ mod pets;
 pub use pets::*;
 mod trees;
 pub use trees::*;
+/// Every operation, for per-operation decisions in [`Security`] and for logs, traces
+/// and metrics. The handler inserts the operation and its [`rt::OperationInfo`] into
+/// the request's and the response's extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operation {
+    /// `POST /notifications` (`Notifications_send`)
+    NotificationsSend,
+    /// `GET /pets` (`Pets_list`)
+    PetsList,
+    /// `POST /pets` (`Pets_create`)
+    PetsCreate,
+    /// `POST /pets/search` (`Pets_search`)
+    PetsSearch,
+    /// `GET /pets/{petId}` (`Pets_read`)
+    PetsRead,
+    /// `DELETE /pets/{petId}` (`Pets_delete`)
+    PetsDelete,
+    /// `PATCH /pets/{petId}` (`Pets_update`)
+    PetsUpdate,
+    /// `POST /pets/{petId}/photo` (`Pets_uploadPhoto`)
+    PetsUploadPhoto,
+    /// `POST /trees` (`Trees_plant`)
+    TreesPlant,
+}
+impl Operation {
+    /// Every operation the router serves.
+    pub const ALL: &'static [Operation] = &[
+        Self::NotificationsSend,
+        Self::PetsList,
+        Self::PetsCreate,
+        Self::PetsSearch,
+        Self::PetsRead,
+        Self::PetsDelete,
+        Self::PetsUpdate,
+        Self::PetsUploadPhoto,
+        Self::TreesPlant,
+    ];
+    /// The `operationId` from the spec.
+    pub fn operation_id(&self) -> &'static str {
+        match *self {
+            Self::NotificationsSend => "Notifications_send",
+            Self::PetsList => "Pets_list",
+            Self::PetsCreate => "Pets_create",
+            Self::PetsSearch => "Pets_search",
+            Self::PetsRead => "Pets_read",
+            Self::PetsDelete => "Pets_delete",
+            Self::PetsUpdate => "Pets_update",
+            Self::PetsUploadPhoto => "Pets_uploadPhoto",
+            Self::TreesPlant => "Trees_plant",
+        }
+    }
+    /// The operation's id, method, spec path and trait.
+    pub const fn info(self) -> rt::OperationInfo {
+        match self {
+            Self::NotificationsSend => {
+                rt::OperationInfo {
+                    id: "Notifications_send",
+                    method: "POST",
+                    template: "/notifications",
+                    route: "/notifications",
+                    tag: Some("Notifications"),
+                    api: "NotificationsApi",
+                }
+            }
+            Self::PetsList => {
+                rt::OperationInfo {
+                    id: "Pets_list",
+                    method: "GET",
+                    template: "/pets",
+                    route: "/pets",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsCreate => {
+                rt::OperationInfo {
+                    id: "Pets_create",
+                    method: "POST",
+                    template: "/pets",
+                    route: "/pets",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsSearch => {
+                rt::OperationInfo {
+                    id: "Pets_search",
+                    method: "POST",
+                    template: "/pets/search",
+                    route: "/pets/search",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsRead => {
+                rt::OperationInfo {
+                    id: "Pets_read",
+                    method: "GET",
+                    template: "/pets/{petId}",
+                    route: "/pets/{petId}",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsDelete => {
+                rt::OperationInfo {
+                    id: "Pets_delete",
+                    method: "DELETE",
+                    template: "/pets/{petId}",
+                    route: "/pets/{petId}",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsUpdate => {
+                rt::OperationInfo {
+                    id: "Pets_update",
+                    method: "PATCH",
+                    template: "/pets/{petId}",
+                    route: "/pets/{petId}",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::PetsUploadPhoto => {
+                rt::OperationInfo {
+                    id: "Pets_uploadPhoto",
+                    method: "POST",
+                    template: "/pets/{petId}/photo",
+                    route: "/pets/{petId}/photo",
+                    tag: Some("Pets"),
+                    api: "PetsApi",
+                }
+            }
+            Self::TreesPlant => {
+                rt::OperationInfo {
+                    id: "Trees_plant",
+                    method: "POST",
+                    template: "/trees",
+                    route: "/trees",
+                    tag: Some("Trees"),
+                    api: "TreesApi",
+                }
+            }
+        }
+    }
+    /// The operation axum routes `method` and `route` (the route as registered, as
+    /// axum's `MatchedPath` shows it) to, for middleware that runs before the
+    /// handler. With `Router::nest`, `MatchedPath` includes the prefix: strip it first.
+    pub fn from_route(method: &axum::http::Method, route: &str) -> Option<Self> {
+        let found = match (method.as_str(), route) {
+            ("POST", "/notifications") => Some(Self::NotificationsSend),
+            ("GET", "/pets") => Some(Self::PetsList),
+            ("POST", "/pets") => Some(Self::PetsCreate),
+            ("POST", "/pets/search") => Some(Self::PetsSearch),
+            ("GET", "/pets/{petId}") => Some(Self::PetsRead),
+            ("DELETE", "/pets/{petId}") => Some(Self::PetsDelete),
+            ("PATCH", "/pets/{petId}") => Some(Self::PetsUpdate),
+            ("POST", "/pets/{petId}/photo") => Some(Self::PetsUploadPhoto),
+            ("POST", "/trees") => Some(Self::TreesPlant),
+            _ => None,
+        };
+        if found.is_none() && method == axum::http::Method::HEAD {
+            return Self::from_route(&axum::http::Method::GET, route);
+        }
+        found
+    }
+}
 /// Routes for every operation in Pet Store.
 ///
 /// ```ignore
@@ -41,13 +209,13 @@ where
         )
         .route("/pets/search", axum::routing::post(pets::handle_pets_search::<S>))
         .route(
-            "/pets/{p1}",
+            "/pets/{petId}",
             axum::routing::get(pets::handle_pets_read::<S>)
                 .delete(pets::handle_pets_delete::<S>)
                 .patch(pets::handle_pets_update::<S>),
         )
         .route(
-            "/pets/{p1}/photo",
+            "/pets/{petId}/photo",
             axum::routing::post(pets::handle_pets_upload_photo::<S>),
         )
         .route("/trees", axum::routing::post(trees::handle_trees_plant::<S>))

@@ -13,7 +13,9 @@ use axum::response::{IntoResponse, Response};
 use super::{models, rt};
 mod default;
 pub use default::*;
-/// Every operation, for per-operation decisions in [`Security`] and for logging.
+/// Every operation, for per-operation decisions in [`Security`] and for logs, traces
+/// and metrics. The handler inserts the operation and its [`rt::OperationInfo`] into
+/// the request's and the response's extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Operation {
     /// `GET /health` (`health`)
@@ -46,9 +48,26 @@ pub enum Operation {
     Reports,
 }
 impl Operation {
+    /// Every operation the router serves.
+    pub const ALL: &'static [Operation] = &[
+        Self::Health,
+        Self::Me,
+        Self::AdminStats,
+        Self::Feed,
+        Self::Upload,
+        Self::Partner,
+        Self::TlsOnly,
+        Self::Combo,
+        Self::Self_,
+        Self::AuthenticateFeed,
+        Self::BuildMe,
+        Self::PartialUndeclared,
+        Self::CookieOptional,
+        Self::Reports,
+    ];
     /// The `operationId` from the spec.
     pub fn operation_id(&self) -> &'static str {
-        match self {
+        match *self {
             Self::Health => "health",
             Self::Me => "me",
             Self::AdminStats => "adminStats",
@@ -64,6 +83,177 @@ impl Operation {
             Self::CookieOptional => "cookieOptional",
             Self::Reports => "reports",
         }
+    }
+    /// The operation's id, method, spec path and trait.
+    pub const fn info(self) -> rt::OperationInfo {
+        match self {
+            Self::Health => {
+                rt::OperationInfo {
+                    id: "health",
+                    method: "GET",
+                    template: "/health",
+                    route: "/health",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Me => {
+                rt::OperationInfo {
+                    id: "me",
+                    method: "GET",
+                    template: "/me",
+                    route: "/me",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::AdminStats => {
+                rt::OperationInfo {
+                    id: "adminStats",
+                    method: "GET",
+                    template: "/admin/stats",
+                    route: "/admin/stats",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Feed => {
+                rt::OperationInfo {
+                    id: "feed",
+                    method: "GET",
+                    template: "/feed",
+                    route: "/feed",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Upload => {
+                rt::OperationInfo {
+                    id: "upload",
+                    method: "POST",
+                    template: "/uploads",
+                    route: "/uploads",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Partner => {
+                rt::OperationInfo {
+                    id: "partner",
+                    method: "GET",
+                    template: "/partner",
+                    route: "/partner",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::TlsOnly => {
+                rt::OperationInfo {
+                    id: "tlsOnly",
+                    method: "GET",
+                    template: "/tls",
+                    route: "/tls",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Combo => {
+                rt::OperationInfo {
+                    id: "combo",
+                    method: "GET",
+                    template: "/combo",
+                    route: "/combo",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Self_ => {
+                rt::OperationInfo {
+                    id: "self",
+                    method: "GET",
+                    template: "/self",
+                    route: "/self",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::AuthenticateFeed => {
+                rt::OperationInfo {
+                    id: "authenticateFeed",
+                    method: "GET",
+                    template: "/authenticate-feed",
+                    route: "/authenticate-feed",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::BuildMe => {
+                rt::OperationInfo {
+                    id: "buildMe",
+                    method: "GET",
+                    template: "/build-me",
+                    route: "/build-me",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::PartialUndeclared => {
+                rt::OperationInfo {
+                    id: "partialUndeclared",
+                    method: "GET",
+                    template: "/partial-undeclared",
+                    route: "/partial-undeclared",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::CookieOptional => {
+                rt::OperationInfo {
+                    id: "cookieOptional",
+                    method: "GET",
+                    template: "/cookie-optional",
+                    route: "/cookie-optional",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::Reports => {
+                rt::OperationInfo {
+                    id: "reports",
+                    method: "GET",
+                    template: "/reports",
+                    route: "/reports",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+        }
+    }
+    /// The operation axum routes `method` and `route` (the route as registered, as
+    /// axum's `MatchedPath` shows it) to, for middleware that runs before the
+    /// handler. With `Router::nest`, `MatchedPath` includes the prefix: strip it first.
+    pub fn from_route(method: &axum::http::Method, route: &str) -> Option<Self> {
+        let found = match (method.as_str(), route) {
+            ("GET", "/health") => Some(Self::Health),
+            ("GET", "/me") => Some(Self::Me),
+            ("GET", "/admin/stats") => Some(Self::AdminStats),
+            ("GET", "/feed") => Some(Self::Feed),
+            ("POST", "/uploads") => Some(Self::Upload),
+            ("GET", "/partner") => Some(Self::Partner),
+            ("GET", "/tls") => Some(Self::TlsOnly),
+            ("GET", "/combo") => Some(Self::Combo),
+            ("GET", "/self") => Some(Self::Self_),
+            ("GET", "/authenticate-feed") => Some(Self::AuthenticateFeed),
+            ("GET", "/build-me") => Some(Self::BuildMe),
+            ("GET", "/partial-undeclared") => Some(Self::PartialUndeclared),
+            ("GET", "/cookie-optional") => Some(Self::CookieOptional),
+            ("GET", "/reports") => Some(Self::Reports),
+            _ => None,
+        };
+        if found.is_none() && method == axum::http::Method::HEAD {
+            return Self::from_route(&axum::http::Method::GET, route);
+        }
+        found
     }
 }
 /// The spec's security schemes. Every method must be implemented (there are no

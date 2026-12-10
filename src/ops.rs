@@ -131,6 +131,7 @@ pub fn lower_operations(
                 operation_id: op_id.clone(),
                 security,
                 group,
+                tag: tag.map(str::to_string),
                 method_name,
                 type_prefix,
                 http_method: method.to_string(),
@@ -497,10 +498,22 @@ fn lower_responses(
     out
 }
 
+/// One segment of a path, as the router will see it.
+enum Segment {
+    Literal(String),
+    /// A parameter, with the literal text around it in its segment (`{sid}.json`).
+    Param {
+        wire: String,
+        prefix: String,
+        suffix: String,
+    },
+}
+
 /// Makes every operation's path routable by axum, whose router (matchit) requires:
 /// - one parameter name per position under the same prefix (`/a/{id}` and `/a/{digest}`
-///   can't both be registered), so every capture is named after its position (`p1`) and each
-///   operation reads its parameters under those names;
+///   can't both be registered). Captures keep the spec's names (`/pets/{petId}`), so
+///   `MatchedPath` and tracing show the spec's route; only a position where routes disagree
+///   is renamed after the position (`/a/{p1}`), for every route through it;
 /// - parameters that fill a whole segment, so `/calls/{sid}.json` is routed as `/calls/{sid}`
 ///   and the `.json` is checked and stripped when the parameter is read.
 ///
@@ -508,10 +521,9 @@ fn lower_responses(
 /// (several parameters in one segment, two operations on the same route and method, any
 /// other conflict) is skipped with a warning, so the generated router never panics.
 pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
-    let mut router: matchit::Router<()> = matchit::Router::new();
-    let mut registered: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut kept = Vec::with_capacity(ops.len());
-    'ops: for mut op in ops.drain(..) {
+    // 1. Split each path into segments; drop what can't be routed at all.
+    let mut parsed: Vec<(Operation, String, Vec<Segment>)> = Vec::with_capacity(ops.len());
+    'ops: for op in ops.drain(..) {
         let label = format!("{} {}", op.http_method.to_uppercase(), op.path);
         let mut path = op.path.clone();
         if let Some(at) = path.find('#') {
@@ -522,11 +534,10 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
             path.truncate(at);
         }
         let mut segments = Vec::new();
-        // wire name -> (canonical name, prefix, suffix)
-        let mut found: HashMap<String, (String, String, String)> = HashMap::new();
-        for (position, segment) in path.trim_start_matches('/').split('/').enumerate() {
+        let mut seen = HashSet::new();
+        for segment in path.trim_start_matches('/').split('/') {
             match segment.matches('{').count() {
-                0 => segments.push(segment.to_string()),
+                0 => segments.push(Segment::Literal(segment.to_string())),
                 1 => {
                     let (Some(open), Some(close)) = (segment.find('{'), segment.find('}')) else {
                         warnings.push(format!(
@@ -541,25 +552,17 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
                         ));
                         continue 'ops;
                     }
-                    // Captures are named by position, not by the spec's names: a position
-                    // has the same name in every route, as matchit requires, and names can't
-                    // collide within a route.
-                    let canon = format!("p{position}");
-                    if found.contains_key(name) {
+                    if !seen.insert(name.to_string()) {
                         warnings.push(format!(
                             "{label}: path parameter `{name}` appears twice; operation skipped"
                         ));
                         continue 'ops;
                     }
-                    found.insert(
-                        name.to_string(),
-                        (
-                            canon.clone(),
-                            segment[..open].to_string(),
-                            segment[close + 1..].to_string(),
-                        ),
-                    );
-                    segments.push(format!("{{{canon}}}"));
+                    segments.push(Segment::Param {
+                        wire: name.to_string(),
+                        prefix: segment[..open].to_string(),
+                        suffix: segment[close + 1..].to_string(),
+                    });
                 }
                 _ => {
                     warnings.push(format!(
@@ -569,7 +572,93 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
                 }
             }
         }
-        let route = format!("/{}", segments.join("/"));
+        parsed.push((op, label, segments));
+    }
+
+    // 2. Name every parameter position. A position is the route up to it, with parameters
+    // abstracted (`/things/{}`): routes through the same position share a node in matchit's
+    // tree, so they must agree on its name. Where they do, the spec's name is kept; where
+    // they don't, the position is named after its index (`p1`) in every route through it.
+    let position_key = |segments: &[Segment], at: usize| -> String {
+        let mut key = String::new();
+        for segment in &segments[..at] {
+            key.push('/');
+            match segment {
+                Segment::Literal(text) => key.push_str(text),
+                Segment::Param { .. } => key.push_str("{}"),
+            }
+        }
+        key
+    };
+    let mut spec_names: HashMap<String, Vec<String>> = HashMap::new();
+    for (_, _, segments) in &parsed {
+        for (at, segment) in segments.iter().enumerate() {
+            if let Segment::Param { wire, .. } = segment {
+                let names = spec_names.entry(position_key(segments, at)).or_default();
+                if !names.contains(wire) {
+                    names.push(wire.clone());
+                }
+            }
+        }
+    }
+    let mut names: HashMap<String, String> = spec_names
+        .iter()
+        .filter(|(_, names)| names.len() == 1)
+        .map(|(key, names)| (key.clone(), names[0].clone()))
+        .collect();
+    // A positional name must not collide with a spec name kept elsewhere in the same route
+    // (`/a/{x}`, `/a/{y}/b/{p1}`): add underscores until it doesn't. Positional names can't
+    // collide with each other, as their positions differ.
+    let mut conflicting: Vec<(&String, usize)> = spec_names
+        .iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|(key, _)| (key, key.matches('/').count()))
+        .collect();
+    conflicting.sort();
+    for (key, position) in conflicting {
+        let mut taken = HashSet::new();
+        for (_, _, segments) in &parsed {
+            let passes = segments.iter().enumerate().any(|(at, s)| {
+                matches!(s, Segment::Param { .. }) && &position_key(segments, at) == key
+            });
+            if passes {
+                for at in 0..segments.len() {
+                    if let Some(name) = names.get(&position_key(segments, at)) {
+                        taken.insert(name.clone());
+                    }
+                }
+            }
+        }
+        let mut name = format!("p{position}");
+        while taken.contains(&name) {
+            name.push('_');
+        }
+        names.insert(key.clone(), name);
+    }
+
+    // 3. Register the routes, checking each with matchit, as axum will.
+    let mut router: matchit::Router<()> = matchit::Router::new();
+    let mut registered: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut kept = Vec::with_capacity(parsed.len());
+    for (mut op, label, segments) in parsed {
+        // wire name -> (route name, prefix, suffix)
+        let mut found: HashMap<String, (String, String, String)> = HashMap::new();
+        let mut rendered = Vec::with_capacity(segments.len());
+        for (at, segment) in segments.iter().enumerate() {
+            match segment {
+                Segment::Literal(text) => rendered.push(text.clone()),
+                Segment::Param {
+                    wire,
+                    prefix,
+                    suffix,
+                } => {
+                    let name = names[&position_key(&segments, at)].clone();
+                    rendered.push(format!("{{{name}}}"));
+                    found.insert(wire.clone(), (name, prefix.clone(), suffix.clone()));
+                }
+            }
+        }
+        let route = format!("/{}", rendered.join("/"));
         let methods = registered.entry(route.clone()).or_default();
         if methods.contains(&op.http_method) {
             warnings.push(format!(
@@ -602,11 +691,14 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
             .iter_mut()
             .filter(|p| p.location == ParamLocation::Path)
         {
-            let (canon, prefix, suffix) = found[&p.wire].clone();
-            p.route_name = canon;
+            let (name, prefix, suffix) = found[&p.wire].clone();
+            p.route_name = name;
             p.affix = (prefix, suffix);
         }
-        for name in found.keys() {
+        for name in segments.iter().filter_map(|s| match s {
+            Segment::Param { wire, .. } => Some(wire),
+            Segment::Literal(_) => None,
+        }) {
             if !op
                 .params
                 .iter()
@@ -621,4 +713,123 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
         kept.push(op);
     }
     *ops = kept;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ir::{Api, Operation, ParamLocation};
+
+    fn lower(paths: &str) -> Api {
+        let text = format!("openapi: 3.1.0\ninfo: {{title: t, version: '1'}}\npaths:\n{paths}");
+        crate::lower(&crate::spec::load(&text).unwrap())
+    }
+
+    fn op<'a>(api: &'a Api, id: &str) -> &'a Operation {
+        api.operations
+            .iter()
+            .find(|op| op.operation_id == id)
+            .unwrap_or_else(|| panic!("`{id}` was skipped: {:?}", api.warnings))
+    }
+
+    fn route_name(op: &Operation, wire: &str) -> String {
+        op.params
+            .iter()
+            .find(|p| p.location == ParamLocation::Path && p.wire == wire)
+            .unwrap()
+            .route_name
+            .clone()
+    }
+
+    fn get(path: &str, id: &str, params: &[&str]) -> String {
+        let params: Vec<String> = params
+            .iter()
+            .map(|p| format!("{{name: {p}, in: path, required: true, schema: {{type: string}}}}"))
+            .collect();
+        format!(
+            "  {path}:\n    get:\n      operationId: {id}\n      parameters: [{}]\n      responses: {{\"204\": {{description: ok}}}}\n",
+            params.join(", ")
+        )
+    }
+
+    #[test]
+    fn spec_parameter_names_are_kept_when_routable() {
+        let api = lower(
+            &[
+                get("/pets/{petId}", "getPet", &["petId"]),
+                get("/pets/{petId}/toys/{toyId}", "getToy", &["petId", "toyId"]),
+                get("/calls/{Sid}.json", "fetchCall", &["Sid"]),
+            ]
+            .concat(),
+        );
+        assert_eq!(op(&api, "getPet").route, "/pets/{petId}");
+        assert_eq!(op(&api, "getToy").route, "/pets/{petId}/toys/{toyId}");
+        assert_eq!(route_name(op(&api, "getToy"), "toyId"), "toyId");
+        // Text around a parameter is stripped from the route, not from its name.
+        assert_eq!(op(&api, "fetchCall").route, "/calls/{Sid}");
+        assert_eq!(op(&api, "fetchCall").path, "/calls/{Sid}.json");
+    }
+
+    #[test]
+    fn only_conflicting_positions_fall_back_to_positional_names() {
+        let api = lower(
+            &[
+                get("/things/{id}", "getThing", &["id"]),
+                get("/things/{digest}/blob", "getBlob", &["digest"]),
+                get(
+                    "/things/{key}/parts/{partId}",
+                    "getPart",
+                    &["key", "partId"],
+                ),
+                get("/nested/{id}", "nestedOne", &["id"]),
+                get(
+                    "/nested/{parent}/children/{id}",
+                    "nestedChild",
+                    &["parent", "id"],
+                ),
+                get("/files/{fileId}", "getFile", &["fileId"]),
+            ]
+            .concat(),
+        );
+        assert_eq!(op(&api, "getThing").route, "/things/{p1}");
+        assert_eq!(op(&api, "getBlob").route, "/things/{p1}/blob");
+        // Only position 1 conflicts: `partId` keeps its name.
+        assert_eq!(op(&api, "getPart").route, "/things/{p1}/parts/{partId}");
+        assert_eq!(route_name(op(&api, "getPart"), "key"), "p1");
+        assert_eq!(route_name(op(&api, "getPart"), "partId"), "partId");
+        assert_eq!(op(&api, "nestedOne").route, "/nested/{p1}");
+        assert_eq!(op(&api, "nestedChild").route, "/nested/{p1}/children/{id}");
+        // Unrelated routes are untouched.
+        assert_eq!(op(&api, "getFile").route, "/files/{fileId}");
+        assert_eq!(api.operations.len(), 6, "{:?}", api.warnings);
+    }
+
+    #[test]
+    fn positional_names_avoid_spec_names_in_the_same_route() {
+        let api = lower(
+            &[
+                get("/a/{x}", "one", &["x"]),
+                get("/a/{w}/b/{p1}", "two", &["w", "p1"]),
+            ]
+            .concat(),
+        );
+        assert_eq!(op(&api, "one").route, "/a/{p1_}");
+        assert_eq!(op(&api, "two").route, "/a/{p1_}/b/{p1}");
+        assert_eq!(route_name(op(&api, "two"), "w"), "p1_");
+        assert_eq!(route_name(op(&api, "two"), "p1"), "p1");
+    }
+
+    #[test]
+    fn same_shape_and_method_is_still_skipped() {
+        let api = lower(
+            &[
+                get("/a/{x}", "one", &["x"]),
+                "  /a/{y}:\n    get:\n      operationId: two\n      parameters: [{name: y, in: path, required: true, schema: {type: string}}]\n      responses: {\"204\": {description: ok}}\n    delete:\n      operationId: three\n      parameters: [{name: y, in: path, required: true, schema: {type: string}}]\n      responses: {\"204\": {description: ok}}\n".to_string(),
+            ]
+            .concat(),
+        );
+        assert_eq!(op(&api, "one").route, "/a/{p1}");
+        assert_eq!(op(&api, "three").route, "/a/{p1}");
+        assert!(api.operations.iter().all(|op| op.operation_id != "two"));
+        assert!(api.warnings.iter().any(|w| w.contains("routes the same")));
+    }
 }

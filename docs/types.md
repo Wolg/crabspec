@@ -30,12 +30,40 @@ Required and nullable are separate in the spec, and crabspec keeps all four comb
 
 The optional nullable case keeps "absent" and `null` apart (a value is `Presence::Value(v)`), which is what JSON merge-patch bodies need. `value()`, `into_value()`, `patch(&mut Option<T>)` and `merge(&mut Presence<T>)` cover the usual cases.
 
+### Defaults
+
+A `default` never changes a field's type. An optional property stays `Option<T>` (or `rt::Presence<T>` when nullable), so your handler can still tell "left out" from "sent the default value". That matters for a partial `PUT` and for merge-patch `PATCH` bodies, where a left-out key means "keep what is stored": filling in the default while parsing would silently overwrite it.
+
+Instead, each optional property with a usable default gets an accessor on its struct, `<field>_or_default()`:
+
+| Field | Accessor | Left out | `null` | Sent `v` |
+|---|---|---|---|---|
+| `Option<T>` | `fn done_or_default(&self) -> T` | the default | rejected when parsing | `v` |
+| `rt::Presence<T>` | `fn note_or_default(&self) -> Option<T>` | `Some(default)` | `None` | `Some(v)` |
+
+```rust
+let done = request.body.done_or_default(); // `false` when the client left it out
+```
+
+- The default is built on each call from a private function in the model's file (`fn default_done() -> bool`). An object default is built one level at a time: in `Node.child: Node` with `default: {}`, `child_or_default()` is a `Node` whose own `child` is `None` until you ask for its default too.
+- Defaults are checked against their schema when generating, as the field's Rust type holds them (`16777217` is `16777216.0` in an `f32`, so it fails `minimum: 16777217`): type, enum values, lengths, ranges, `multipleOf`, `uniqueItems`, patterns, formats and, for objects, required and unknown properties. A default that fails, or whose type is a union, gets no accessor, with a warning. Strings, numbers, booleans and enum values become literals; arrays, maps and objects are parsed from the spec's JSON.
+- `default: null`, and defaults on required properties, get no accessor: they never say anything the field doesn't.
+- Accessor names can't collide: a field named `theme_or_default` gets `theme_or_default_or_default()`, and methods don't share a namespace with fields.
+- Serializing a model writes only what it holds: a default is never added to a response unless your handler puts it there.
+
 `additionalProperties` (or `unevaluatedProperties`, which TypeSpec emits for 3.1) with a schema:
 
 - on a schema that is only a map, becomes `HashMap<String, T>`, with values validated;
 - on an object that also declares properties, becomes a struct with a flattened `additional_properties: HashMap<String, T>` field.
 
-Without a typed `additionalProperties` schema, an object with no properties is `HashMap<String, serde_json::Value>`. `additionalProperties: false` isn't enforced: structs without an additional-properties map ignore unknown keys, and map-shaped schemas keep them.
+Without a typed `additionalProperties` schema, an object with no properties is `HashMap<String, serde_json::Value>`, and a struct ignores keys it has no field for.
+
+`additionalProperties: false` (or `unevaluatedProperties: false`) makes a struct **closed**: an unknown key is rejected with `422` at its path (`body.owner.nickname`; see [Validation](validation.md#unknown-properties)).
+
+- `false` on any `allOf` member closes the merged struct over all of the merged properties, as TypeSpec's `unevaluatedProperties: false` means. (Read literally, a closed base would reject every property its subtypes add.)
+- A struct that also gets a typed `additionalProperties` map, from another `allOf` member, keeps unknown keys in the map.
+- The discriminator of a union is always accepted, even by a member that doesn't declare it. So are `readOnly` properties sent to an `...Input` model: a client may send back the `id` it read; it is ignored.
+- `{type: object, additionalProperties: false}` without properties is an empty struct that only accepts `{}`.
 
 ## Read-only and write-only
 

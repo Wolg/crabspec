@@ -36,6 +36,19 @@ impl<'de> Deserialize<'de> for UpdateInvoiceRequest {
         UpdateInvoiceRequest::deserialize(rt::MapOnly(d))
     }
 }
+/// The spec's default for `status`: `"pending"`.
+fn default_status() -> UpdateInvoiceRequestStatus {
+    UpdateInvoiceRequestStatus::Pending
+}
+impl UpdateInvoiceRequest {
+    /// `status` as sent, or the spec's default `"pending"` when it was left out.
+    pub fn status_or_default(&self) -> UpdateInvoiceRequestStatus {
+        match &self.status {
+            Some(v) => *v,
+            None => default_status(),
+        }
+    }
+}
 impl rt::Validate for UpdateInvoiceRequest {
     #[allow(unused_variables)]
     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {

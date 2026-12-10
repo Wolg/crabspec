@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Wolg/crabspec/actions/workflows/ci.yml/badge.svg)](https://github.com/Wolg/crabspec/actions/workflows/ci.yml)
 
-**Spec in. Fast, correct Rust out.**
+**Generate an Axum server from your OpenAPI or TypeSpec spec.**
 
 crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. The spec is the contract: crabspec generates the routing, parsing, validation and typed responses, and you (or your coding agent) write one plain `async fn` per operation.
 
@@ -192,9 +192,9 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
   - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
+  - Body-field defaults aren't filled in: fields stay `Option`, and `<field>_or_default()` returns the default, so "left out" stays distinguishable (a partial `PUT` or a `PATCH` needs that).
 - **Validation not enforced yet:**
   - Constraints directly on a request body's root schema.
-  - `multipleOf`, `uniqueItems` and `additionalProperties: false`.
   - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected.
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.

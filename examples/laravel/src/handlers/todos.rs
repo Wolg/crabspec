@@ -32,11 +32,12 @@ impl TodosApi for App {
     async fn create(&self, _ctx: Ctx, request: CreateRequest) -> Result<CreateResponse, Self::Error> {
         let mut store = self.store.lock().unwrap();
         store.next_id += 1;
+        // `false` when left out: the spec's `default: false`.
+        let done = request.body.done_or_default();
         let todo = Todo {
             id: store.next_id,
             title: request.body.title,
-            // The spec's `default: false`: defaults are applied to parameters, not body fields.
-            done: request.body.done.unwrap_or(false),
+            done,
         };
         store.todos.insert(todo.id, todo.clone());
         Ok(CreateResponse::created(todo.clone()).with_location(format!("/api/todos/{}", todo.id)))
