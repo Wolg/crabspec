@@ -51,12 +51,132 @@ enum Command {
         /// Rust path to the generated API module from this crate.
         #[arg(long, default_value = "crate::api")]
         api: String,
+        /// A handlers manifest (`crabspec.handlers.yaml`): operations it assigns to a
+        /// generator get a one-line delegate to the generated function instead of a stub.
+        #[arg(long, value_name = "MANIFEST")]
+        handlers: Option<PathBuf>,
     },
+    /// Generate handler bodies for the operations a handlers manifest assigns to a generator,
+    /// into each generator's `out` directory (generated files, like the API's).
+    Handlers {
+        /// OpenAPI document; defaults to the manifest's `spec` (relative to the manifest).
+        spec: Option<PathBuf>,
+        /// The handlers manifest.
+        #[arg(long, default_value = "crabspec.handlers.yaml")]
+        manifest: PathBuf,
+        /// Fail instead of writing if the generated files differ from what is on disk (for CI).
+        #[arg(long)]
+        check: bool,
+    },
+}
+
+fn read_manifest(path: &Path) -> Result<crabspec::Manifest> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    crabspec::Manifest::parse(&text).with_context(|| format!("in {}", path.display()))
+}
+
+/// Refuses an output directory reached through a symlink: it could lead outside `base`.
+/// (`out` itself is checked to be relative and free of `..` when the manifest is read.)
+fn no_symlinks(base: &Path, out: &str) -> Result<()> {
+    let mut path = base.to_path_buf();
+    for part in Path::new(out).components() {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => bail!(
+                "{} is a symlink; a generator's `out` must be a real directory below the manifest",
+                path.display()
+            ),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Lexically normalized absolute form of `path`, for comparing directories.
+fn absolute(path: &Path) -> PathBuf {
+    let joined = std::env::current_dir().unwrap_or_default().join(path);
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `crabspec handlers`: runs every generator first, so nothing is written unless all succeed.
+fn handlers(spec: Option<PathBuf>, manifest_path: &Path, check: bool) -> Result<()> {
+    let manifest = read_manifest(manifest_path)?;
+    let base = manifest_path.parent().unwrap_or(Path::new(""));
+    let spec = match (spec, &manifest.spec) {
+        (Some(spec), _) => spec,
+        (None, Some(spec)) => base.join(spec),
+        (None, None) => bail!(
+            "no spec: pass it on the command line or set `spec:` in {}",
+            manifest_path.display()
+        ),
+    };
+    let text =
+        std::fs::read_to_string(&spec).with_context(|| format!("reading {}", spec.display()))?;
+    let outputs = crabspec::handlers(&text, &manifest)?;
+    let mut planned = Vec::new();
+    for output in &outputs {
+        no_symlinks(base, &output.out)?;
+        let out = base.join(&output.out);
+        let leftovers = stale_files_in(&out, &output.files, owned_rust_files(&out))?;
+        planned.push((out, leftovers));
+    }
+    if check {
+        let mut failures = Vec::new();
+        for (output, (out, leftovers)) in outputs.iter().zip(&planned) {
+            if let Err(e) = check_files(out, &output.files, leftovers, "crabspec handlers") {
+                failures.push(format!("{} ({}): {e}", output.name, out.display()));
+            }
+        }
+        if !failures.is_empty() {
+            bail!("{}", failures.join("\n"));
+        }
+        return Ok(());
+    }
+    for (output, (out, leftovers)) in outputs.iter().zip(&planned) {
+        write_files(out, &output.files)?;
+        for path in leftovers {
+            std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+            eprintln!("removed {}: no longer generated", path.display());
+        }
+        eprintln!(
+            "generated {} files in {} ({})",
+            output.files.len(),
+            out.display(),
+            output.name
+        );
+        for line in &output.setup {
+            eprintln!("  setup: {line}");
+        }
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Scaffold { spec, out, api } => {
+        Command::Handlers {
+            spec,
+            manifest,
+            check,
+        } => handlers(spec, &manifest, check),
+        Command::Scaffold {
+            spec,
+            out,
+            api,
+            handlers,
+        } => {
             let text = std::fs::read_to_string(&spec)
                 .with_context(|| format!("reading {}", spec.display()))?;
             let mut command = format!(
@@ -67,12 +187,52 @@ fn main() -> Result<()> {
             if api != "crate::api" {
                 command.push_str(&format!(" --api {}", shell_quote(&api)));
             }
+            let manifest = match &handlers {
+                Some(path) => {
+                    command.push_str(&format!(" --handlers {}", command_path(path)));
+                    let manifest = read_manifest(path)?;
+                    let base = path.parent().unwrap_or(Path::new(""));
+                    for (name, generator_out) in manifest.outputs() {
+                        let (a, b) = (absolute(&base.join(&generator_out)), absolute(&out));
+                        if a.starts_with(&b) || b.starts_with(&a) {
+                            bail!(
+                                "generator `{name}` writes {}, which overlaps the scaffold's {}",
+                                a.display(),
+                                b.display()
+                            );
+                        }
+                    }
+                    Some(manifest)
+                }
+                None => None,
+            };
             let files = crabspec::scaffold(
                 &text,
-                &crabspec::ScaffoldOptions { api_path: api },
+                &crabspec::ScaffoldOptions {
+                    api_path: api,
+                    handlers: manifest.clone(),
+                },
                 &command,
             )?;
-            scaffold_files(&out, &files)
+            let mod_existed = read_existing(&out.join("mod.rs"))?.is_some();
+            scaffold_files(&out, &files)?;
+            if let Some(manifest) = &manifest {
+                let notes = crabspec::scaffold_setup(&text, manifest)?;
+                if !notes.is_empty() {
+                    eprintln!(
+                        "methods assigned in the manifest delegate to generated code; it needs:"
+                    );
+                    for (module, dependency) in notes {
+                        eprintln!(
+                            "  - `mod {module};` in the crate root (run `crabspec handlers` to generate it)"
+                        );
+                        if mod_existed {
+                            eprintln!("  - in {}: {dependency}", out.join("mod.rs").display());
+                        }
+                    }
+                }
+            }
+            Ok(())
         }
         Command::Generate {
             spec,
@@ -121,7 +281,7 @@ fn main() -> Result<()> {
                 eprintln!("warning: {warning}");
             }
             if check {
-                return check_files(&out, &output.files, &leftovers).map_err(|e| {
+                return check_files(&out, &output.files, &leftovers, "crabspec generate").map_err(|e| {
                     match recorded_format_types(&base) {
                         Some(recorded) if recorded != format_arg => e.context(format!(
                             "the code on disk was generated with `--format-types {recorded}`; pass the same option to `--check`"
@@ -434,10 +594,6 @@ fn legacy_conflicts(base: &Path) -> Result<()> {
 /// removed from the spec, and `models.rs`/`server.rs` from the single-file layout. Only files
 /// that start with crabspec's generated header count: anything else is left alone.
 fn stale_files(out: &Path, base: &Path, files: &[(String, String)]) -> Result<Vec<PathBuf>> {
-    let produced: std::collections::HashSet<PathBuf> = files
-        .iter()
-        .map(|(relative, _)| out.join(relative))
-        .collect();
     // `formats.rs` exists only with `--format-types`.
     let mut candidates = vec![
         base.join("models.rs"),
@@ -449,6 +605,44 @@ fn stale_files(out: &Path, base: &Path, files: &[(String, String)]) -> Result<Ve
             candidates.extend(entries.flatten().map(|e| e.path()));
         }
     }
+    stale_files_in(out, files, candidates)
+}
+
+/// Every `.rs` file under `dir`, recursively: a generator owns its whole output directory.
+fn owned_rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Symlinks are never followed or collected: they may point anywhere.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                found.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The `candidates` that this run doesn't produce and that start with crabspec's generated
+/// header (anything else is the user's and stays).
+fn stale_files_in(
+    out: &Path,
+    files: &[(String, String)],
+    candidates: Vec<PathBuf>,
+) -> Result<Vec<PathBuf>> {
+    let produced: std::collections::HashSet<PathBuf> = files
+        .iter()
+        .map(|(relative, _)| out.join(relative))
+        .collect();
     let mut stale = Vec::new();
     for path in candidates {
         if path.extension().is_none_or(|e| e != "rs") || produced.contains(&path) || !path.is_file()
@@ -465,7 +659,12 @@ fn stale_files(out: &Path, base: &Path, files: &[(String, String)]) -> Result<Ve
 /// Lists generated files that are missing or differ from what would be generated now, and
 /// leftovers that regeneration would remove. Files without the marker were taken over by
 /// hand and are not checked.
-fn check_files(out: &Path, files: &[(String, String)], leftovers: &[PathBuf]) -> Result<()> {
+fn check_files(
+    out: &Path,
+    files: &[(String, String)],
+    leftovers: &[PathBuf],
+    command: &str,
+) -> Result<()> {
     let mut stale = Vec::new();
     for (relative, contents) in files {
         let outdated = match read_existing(&out.join(relative))? {
@@ -488,7 +687,7 @@ fn check_files(out: &Path, files: &[(String, String)], leftovers: &[PathBuf]) ->
         Ok(())
     } else {
         bail!(
-            "generated code is stale; run `crabspec generate` again. Out of date: {}",
+            "generated code is stale; run `{command}` again. Out of date: {}",
             stale.join(", ")
         )
     }

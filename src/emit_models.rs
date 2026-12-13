@@ -5,6 +5,7 @@ use quote::quote;
 
 use crate::ir::*;
 use crate::naming::ident;
+use crate::shape::{field_shape, shaped};
 
 /// Tokens for a type. `prefix` qualifies model names (`models::` from the server module).
 pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
@@ -838,24 +839,16 @@ fn field_def(f: &Field, prefix: &TokenStream, models: &Models) -> TokenStream {
     // `wire_fns`). Only plain arrays and maps hold them, so `raw` never applies too.
     if !f.boxed && wire_tokens(&f.ty, models).is_some() {
         let ser = format!("ser_{}", f.ident);
-        let (ty, attrs) = match (f.required, f.nullable) {
-            (true, false) => (
-                ty,
-                quote!(#[serde(deserialize_with = #de, serialize_with = #ser)]),
-            ),
-            (true, true) => (
-                quote!(Option<#ty>),
-                quote!(#[serde(deserialize_with = #de, serialize_with = #ser)]),
-            ),
-            (false, false) => (
-                quote!(Option<#ty>),
-                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "Option::is_none")]),
-            ),
-            (false, true) => (
-                quote!(rt::Presence<#ty>),
-                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "rt::Presence::is_absent")]),
-            ),
+        let attrs = match (f.required, f.nullable) {
+            (true, _) => quote!(#[serde(deserialize_with = #de, serialize_with = #ser)]),
+            (false, false) => {
+                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "Option::is_none")])
+            }
+            (false, true) => {
+                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "rt::Presence::is_absent")])
+            }
         };
+        let ty = shaped(field_shape(f), ty);
         return quote! {
             #doc
             #rename
@@ -863,36 +856,29 @@ fn field_def(f: &Field, prefix: &TokenStream, models: &Models) -> TokenStream {
             pub #name: #ty,
         };
     }
-    let (ty, attrs) = match (f.required, f.nullable) {
-        (true, false) if raw => (ty, quote!(#[serde(deserialize_with = #de)])),
-        (true, false) => (ty, quote!()),
+    let attrs = match (f.required, f.nullable) {
+        (true, false) if raw => quote!(#[serde(deserialize_with = #de)]),
+        (true, false) => quote!(),
         (true, true) => {
             let with = if raw {
                 de.as_str()
             } else {
                 "rt::required_nullable"
             };
-            (
-                quote!(Option<#ty>),
-                quote!(#[serde(deserialize_with = #with)]),
-            )
+            quote!(#[serde(deserialize_with = #with)])
         }
         (false, false) => {
             let with = if raw { de.as_str() } else { "rt::non_null" };
-            (
-                quote!(Option<#ty>),
-                quote!(#[serde(default, deserialize_with = #with, skip_serializing_if = "Option::is_none")]),
-            )
+            quote!(#[serde(default, deserialize_with = #with, skip_serializing_if = "Option::is_none")])
         }
-        (false, true) if raw => (
-            quote!(rt::Presence<#ty>),
-            quote!(#[serde(default, deserialize_with = #de, skip_serializing_if = "rt::Presence::is_absent")]),
-        ),
-        (false, true) => (
-            quote!(rt::Presence<#ty>),
-            quote!(#[serde(default, skip_serializing_if = "rt::Presence::is_absent")]),
-        ),
+        (false, true) if raw => {
+            quote!(#[serde(default, deserialize_with = #de, skip_serializing_if = "rt::Presence::is_absent")])
+        }
+        (false, true) => {
+            quote!(#[serde(default, skip_serializing_if = "rt::Presence::is_absent")])
+        }
     };
+    let ty = shaped(field_shape(f), ty);
     quote! {
         #doc
         #rename

@@ -10,10 +10,10 @@ use crate::emit_models::{
 };
 use crate::ir::*;
 use crate::naming::{ident, snake, variant_name};
-
-fn models_prefix() -> TokenStream {
-    quote!(models::)
-}
+use crate::shape::{
+    body_ty, constructor_name, constructor_takes_status, method_ident, models_prefix, param_ty,
+};
+pub(crate) use crate::shape::{request_name, response_name};
 
 /// Names that tag modules must not take: they are already used in `server/mod.rs`.
 const RESERVED_MODULES: &[&str] = &[
@@ -128,37 +128,6 @@ pub(crate) fn ctx_ty(op: &Operation, principal: TokenStream) -> TokenStream {
     }
 }
 
-pub(crate) fn request_name(op: &Operation) -> proc_macro2::Ident {
-    format_ident!("{}Request", op.type_prefix)
-}
-
-pub(crate) fn response_name(op: &Operation) -> proc_macro2::Ident {
-    format_ident!("{}Response", op.type_prefix)
-}
-
-fn param_ty(p: &Param) -> TokenStream {
-    let ty = ty_tokens(&p.ty, &models_prefix());
-    if p.required || p.default.is_some() {
-        ty
-    } else {
-        quote!(Option<#ty>)
-    }
-}
-
-fn body_ty(body: &RequestBody) -> TokenStream {
-    match &body.kind {
-        BodyKind::Json(ty) => {
-            let ty = ty_tokens(ty, &models_prefix());
-            if body.required {
-                ty
-            } else {
-                quote!(Option<#ty>)
-            }
-        }
-        BodyKind::Raw(_) => quote!(Bytes),
-    }
-}
-
 fn op_types(op: &Operation, models: &Models) -> TokenStream {
     let request = request_name(op);
     let response = response_name(op);
@@ -220,8 +189,8 @@ fn response_constructors(op: &Operation) -> TokenStream {
     let response = response_name(op);
     let constructors = op.responses.iter().map(|r| {
         let variant = ident(&r.variant);
-        let method = ident(&snake(&r.variant));
-        let fixed = matches!(r.status, Status::Code(_));
+        let method = ident(&constructor_name(r));
+        let fixed = !constructor_takes_status(r);
         let mut params = Vec::new();
         let mut fields = Vec::new();
         if !fixed {
@@ -285,7 +254,7 @@ fn response_constructors(op: &Operation) -> TokenStream {
         }
     }
     let mut taken: std::collections::HashSet<String> =
-        op.responses.iter().map(|r| snake(&r.variant)).collect();
+        op.responses.iter().map(constructor_name).collect();
     let all = op.responses.len();
     let mut setters = Vec::new();
     for (wire, targets) in &by_wire {
@@ -512,7 +481,7 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
     let name = ident(group);
     let secured = ops.iter().any(|op| op.security.is_some());
     let methods = ops.iter().map(|op| {
-        let method = ident(&op.method_name);
+        let method = method_ident(op);
         let request = request_name(op);
         let ctx = ctx_ty(op, quote!(Self::Principal));
         let response = response_name(op);
@@ -646,7 +615,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     let build = format_ident!("build_{}", snake(&op.type_prefix));
     let request = request_name(op);
     let group = ident(&op.group);
-    let method = ident(&op.method_name);
+    let method = method_ident(op);
 
     let has = |loc: ParamLocation| op.params.iter().any(|p| p.location == loc);
     let (uses_path, uses_query) = (has(ParamLocation::Path), has(ParamLocation::Query));

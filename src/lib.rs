@@ -5,6 +5,7 @@ mod defaults;
 mod ecma;
 mod emit_models;
 mod emit_server;
+mod handler_gen;
 mod ir;
 mod lower;
 mod naming;
@@ -15,11 +16,13 @@ mod ops;
 mod rt_formats;
 mod scaffold;
 mod security;
+mod shape;
 mod spec;
 mod typed;
 
 use anyhow::{Context, Result};
 
+pub use handler_gen::{GeneratorOutput, Manifest};
 pub use ir::{DateCrate, FormatTypes};
 use proc_macro2::TokenStream;
 pub use scaffold::{ScaffoldFile, ScaffoldOptions};
@@ -232,6 +235,21 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
     files.push(("AGENTS.md".to_string(), agents_md));
     files.push(("CLAUDE.md".to_string(), claude_md));
     Ok(Output { files, warnings })
+}
+
+/// Handler bodies from a handlers manifest (see `crabspec handlers`): one output per
+/// generator. Every generator succeeds or nothing is returned.
+pub fn handlers(spec_text: &str, manifest: &Manifest) -> Result<Vec<GeneratorOutput>> {
+    let doc = spec::load(spec_text)?;
+    let api = lower(&doc);
+    handler_gen::generate(&api, manifest)
+}
+
+/// After `scaffold` with a handlers manifest: `(module to declare in the crate root, what
+/// `App` needs)` for each generator that has operations.
+pub fn scaffold_setup(spec_text: &str, manifest: &Manifest) -> Result<Vec<(String, String)>> {
+    let doc = spec::load(spec_text)?;
+    manifest.setup(&lower(&doc))
 }
 
 /// The handler files you own (see `crabspec scaffold`): stubs for every operation, written

@@ -22,7 +22,7 @@ Warnings (patterns that can't be enforced, unsupported schemes, ambiguous unions
 ## `crabspec scaffold`
 
 ```
-crabspec scaffold <SPEC> -o <OUT> [--api <PATH>]
+crabspec scaffold <SPEC> -o <OUT> [--api <PATH>] [--handlers <MANIFEST>]
 ```
 
 Writes the handler files you own: `mod.rs`, one file per tag, `AGENTS.md` and `CLAUDE.md`.
@@ -32,7 +32,24 @@ Writes the handler files you own: `mod.rs`, one file per tag, `AGENTS.md` and `C
 | `<SPEC>` | The same spec passed to `generate`. |
 | `-o, --out <OUT>` | Output directory, such as `src/handlers`. |
 | `--api <PATH>` | Rust path to the generated module from this crate. Default: `crate::api`. |
+| `--handlers <MANIFEST>` | A [handlers manifest](handlers.md): operations it assigns to a generator get a one-line delegate to the generated function instead of a stub, and a new `mod.rs` gets the generator's `App` field and trait impl. |
 
 Existing files are never overwritten. If rustfmt is installed, new files are formatted with it.
+
+## `crabspec handlers`
+
+```
+crabspec handlers [SPEC] [--manifest <MANIFEST>] [--check]
+```
+
+Generates handler bodies for the operations a [handlers manifest](handlers.md) assigns to a generator, into each generator's `out` directory.
+
+| Option | |
+|---|---|
+| `[SPEC]` | The spec. Default: the manifest's `spec`, relative to the manifest. |
+| `--manifest <MANIFEST>` | Default: `crabspec.handlers.yaml`. Output directories are relative to it. |
+| `--check` | Write nothing; fail if a generated file is missing, differs, or would be removed. |
+
+Every generator must succeed before anything is written. The command prints what your crate needs (the module declaration, the `App` field and trait impl); it never edits `Cargo.toml` or your files.
 
 See [Project layout and regeneration](layout.md) for what each command writes and keeps.

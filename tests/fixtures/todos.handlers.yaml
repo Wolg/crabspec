@@ -1,0 +1,18 @@
+version: 1
+spec: todos.yaml
+api: crate
+generators:
+  memory:
+    builtin: memory
+    out: src/memory
+    module: crate::memory
+operations:
+  listTodos: { generator: memory, kind: index, model: Todo }
+  createTodo: { generator: memory, kind: store, model: Todo }
+  getTodo: { generator: memory, kind: show, model: Todo }
+  updateTodo: { generator: memory, kind: update, model: Todo }
+  deleteTodo: { generator: memory, kind: destroy, model: Todo }
+  exportTodo: { mode: custom }
+  listLabels: { generator: memory, kind: index, model: Label, key: name }
+  createLabel: { generator: memory, kind: store, model: Label, key: name }
+  getLabel: { generator: memory, kind: show, model: Label }

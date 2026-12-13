@@ -42,6 +42,7 @@ fn check(name: &str, format_types: &str, behaviour: &str) {
         &spec,
         &crabspec::ScaffoldOptions {
             api_path: "crate".into(),
+            handlers: None,
         },
         "crabspec scaffold spec.yaml -o src/handlers --api crate",
     )

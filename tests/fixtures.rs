@@ -51,6 +51,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
         &spec,
         &crabspec::ScaffoldOptions {
             api_path: "crate".into(),
+            handlers: None,
         },
         "crabspec scaffold spec.yaml -o src/handlers --api crate",
     )
