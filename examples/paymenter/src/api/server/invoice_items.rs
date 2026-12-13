@@ -291,20 +291,34 @@ pub trait InvoiceItemsApi: Security {
         request: InvoiceItemsDestroyRequest,
     ) -> impl Future<Output = Result<InvoiceItemsDestroyResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_invoice_items_index<S: InvoiceItemsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_invoice_items_index<
+    S: InvoiceItemsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::InvoiceItemsIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_invoice_items_index(&*service, &parts.headers, &[])
+        let auth = match authenticate_invoice_items_index(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -312,12 +326,11 @@ pub(super) async fn handle_invoice_items_index<S: InvoiceItemsApi>(
         };
         let request = match build_invoice_items_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as InvoiceItemsApi>::index(&service, ctx, request).await
-        {
+        let response = match <S as InvoiceItemsApi>::index(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -328,8 +341,9 @@ pub(super) async fn handle_invoice_items_index<S: InvoiceItemsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_index<S: Security>(
+async fn authenticate_invoice_items_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -349,15 +363,17 @@ async fn authenticate_invoice_items_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_invoice_items_index(
     __query: &[(String, String)],
@@ -420,16 +436,25 @@ fn build_invoice_items_index(
         filter_reference_id,
     })
 }
-pub(super) async fn handle_invoice_items_store<S: InvoiceItemsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_invoice_items_store<
+    S: InvoiceItemsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::InvoiceItemsStore;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
-        let auth = match authenticate_invoice_items_store(&*service, &parts.headers, &[])
+        let auth = match authenticate_invoice_items_store(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -437,16 +462,15 @@ pub(super) async fn handle_invoice_items_store<S: InvoiceItemsApi>(
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_invoice_items_store(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as InvoiceItemsApi>::store(&service, ctx, request).await
-        {
+        let response = match <S as InvoiceItemsApi>::store(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -457,8 +481,9 @@ pub(super) async fn handle_invoice_items_store<S: InvoiceItemsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_store<S: Security>(
+async fn authenticate_invoice_items_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -478,15 +503,17 @@ async fn authenticate_invoice_items_store<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_invoice_items_store(
     __headers: &HeaderMap,
@@ -498,14 +525,18 @@ fn build_invoice_items_store(
         .expect("required body checked");
     Ok(InvoiceItemsStoreRequest { body })
 }
-pub(super) async fn handle_invoice_items_show<S: InvoiceItemsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_invoice_items_show<
+    S: InvoiceItemsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::InvoiceItemsShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -513,13 +544,28 @@ pub(super) async fn handle_invoice_items_show<S: InvoiceItemsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_invoice_items_show(&*service, &parts.headers, &[])
+        let auth = match authenticate_invoice_items_show(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -527,11 +573,11 @@ pub(super) async fn handle_invoice_items_show<S: InvoiceItemsApi>(
         };
         let request = match build_invoice_items_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as InvoiceItemsApi>::show(&service, ctx, request).await {
+        let response = match <S as InvoiceItemsApi>::show(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -542,8 +588,9 @@ pub(super) async fn handle_invoice_items_show<S: InvoiceItemsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_show<S: Security>(
+async fn authenticate_invoice_items_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -563,15 +610,17 @@ async fn authenticate_invoice_items_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_invoice_items_show(
     __path: &[(String, String)],
@@ -590,14 +639,18 @@ fn build_invoice_items_show(
         include,
     })
 }
-pub(super) async fn handle_invoice_items_update<S: InvoiceItemsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_invoice_items_update<
+    S: InvoiceItemsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::InvoiceItemsUpdate;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -605,10 +658,16 @@ pub(super) async fn handle_invoice_items_update<S: InvoiceItemsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = match authenticate_invoice_items_update(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -619,15 +678,15 @@ pub(super) async fn handle_invoice_items_update<S: InvoiceItemsApi>(
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_invoice_items_update(&path, &parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as InvoiceItemsApi>::update(&service, ctx, request).await
+        let response = match <S as InvoiceItemsApi>::update(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -639,8 +698,9 @@ pub(super) async fn handle_invoice_items_update<S: InvoiceItemsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_update<S: Security>(
+async fn authenticate_invoice_items_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -660,15 +720,17 @@ async fn authenticate_invoice_items_update<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_invoice_items_update(
     __path: &[(String, String)],
@@ -687,14 +749,18 @@ fn build_invoice_items_update(
         body,
     })
 }
-pub(super) async fn handle_invoice_items_destroy<S: InvoiceItemsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_invoice_items_destroy<
+    S: InvoiceItemsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::InvoiceItemsDestroy;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -702,10 +768,16 @@ pub(super) async fn handle_invoice_items_destroy<S: InvoiceItemsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = match authenticate_invoice_items_destroy(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -716,12 +788,11 @@ pub(super) async fn handle_invoice_items_destroy<S: InvoiceItemsApi>(
         };
         let request = match build_invoice_items_destroy(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as InvoiceItemsApi>::destroy(&service, ctx, request)
-            .await
+        let response = match <S as InvoiceItemsApi>::destroy(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -733,8 +804,9 @@ pub(super) async fn handle_invoice_items_destroy<S: InvoiceItemsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_destroy<S: Security>(
+async fn authenticate_invoice_items_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -754,15 +826,17 @@ async fn authenticate_invoice_items_destroy<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_invoice_items_destroy(
     __path: &[(String, String)],

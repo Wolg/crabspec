@@ -58,7 +58,98 @@ pub fn apply(api: &mut Api) {
             }
         }
     }
+    // Parameter defaults are filled in by the generated code when the parameter is left out,
+    // so one that doesn't fit would be rejected (or fail to parse) on every such request.
+    // Dropped instead: the parameter becomes an `Option` without a default.
+    for op in &mut api.operations {
+        for param in &mut op.params {
+            let Some(value) = param.default.clone() else {
+                continue;
+            };
+            if param.required {
+                // Always sent: the default never applies.
+                param.default = None;
+                continue;
+            }
+            let held = as_held(&value, &param.ty, &models, 0);
+            if let Err(reason) = check(&held, &param.ty, false, &param.constraints, &models, 0) {
+                warnings.push(format!(
+                    "{}: parameter `{}` default `{}` is not used ({reason}); the parameter is an `Option` instead",
+                    op.type_prefix,
+                    param.wire,
+                    crate::naming::one_line(&value.to_string(), 80)
+                ));
+                param.default = None;
+            }
+        }
+    }
     api.warnings.extend(warnings);
+}
+
+/// An item's identity for `uniqueItems` as the generated type compares it: typed formats
+/// by value (`held_format`), everything else as canonical JSON.
+fn unique_key(value: &Value, ty: &Ty, models: &Models, depth: usize) -> String {
+    if depth > 32 {
+        return canonical(value);
+    }
+    match (resolve(ty, models), value) {
+        (Ty::Format(format), Value::String(s)) => held_format(*format, s),
+        (Ty::Vec(inner), Value::Array(items)) => {
+            let keys: Vec<String> = items
+                .iter()
+                .map(|item| unique_key(item, inner, models, depth + 1))
+                .collect();
+            format!("[{}]", keys.join(","))
+        }
+        (Ty::Map(inner), Value::Object(map)) => {
+            let mut keys: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{k:?}:{}", unique_key(v, inner, models, depth + 1)))
+                .collect();
+            keys.sort();
+            format!("{{{}}}", keys.join(","))
+        }
+        _ => canonical(value),
+    }
+}
+
+/// The one text per value a typed format holds; invalid text is returned unchanged (the
+/// check rejects it anyway).
+fn held_format(format: TypedFormat, s: &str) -> String {
+    use crate::rt_formats as f;
+    match format {
+        TypedFormat::Uuid => s.to_ascii_lowercase(),
+        TypedFormat::Ipv4 => s
+            .parse::<std::net::Ipv4Addr>()
+            .map_or_else(|_| s.to_owned(), |ip| ip.to_string()),
+        TypedFormat::Ipv6 => s
+            .parse::<std::net::Ipv6Addr>()
+            .map_or_else(|_| s.to_owned(), |ip| ip.to_string()),
+        TypedFormat::ChronoDateTime | TypedFormat::TimeDateTime => {
+            let Some(((y, mo, d), t)) = f::date_time_parts(s) else {
+                return s.to_owned();
+            };
+            // Days from civil (proleptic Gregorian), then seconds, minus the offset.
+            let (y, mo) = if mo <= 2 {
+                (i64::from(y) - 1, i64::from(mo) + 9)
+            } else {
+                (i64::from(y), i64::from(mo) - 3)
+            };
+            let era = y.div_euclid(400);
+            let yoe = y - era * 400;
+            let doy = (153 * mo + 2) / 5 + i64::from(d) - 1;
+            let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            let secs = days * 86_400
+                + i64::from(t.hour) * 3600
+                + i64::from(t.minute) * 60
+                + i64::from(t.second)
+                - i64::from(t.offset_minutes) * 60;
+            // A leap second is held apart from the next second's :00, so mark it.
+            let leap = if t.second == 60 { "L" } else { "" };
+            format!("{secs}.{:09}{leap}", t.nanosecond)
+        }
+        TypedFormat::ChronoDate | TypedFormat::TimeDate | TypedFormat::Bytes => s.to_owned(),
+    }
 }
 
 /// `value` as the generated type holds it once parsed: numbers in `f32` positions rounded
@@ -148,6 +239,15 @@ pub fn check(
             let s = value.as_str().ok_or("not a string")?;
             check_string(s, c)
         }
+        // Read by the same checks the generated code runs (`rt_formats`), so a default that
+        // passes them parses.
+        Ty::Format(format) => {
+            let s = value.as_str().ok_or("not a string")?;
+            if !format.format().matches(s) {
+                return Err(format!("not a valid {:?}", format.format()));
+            }
+            check_string(s, c)
+        }
         Ty::I32 | Ty::I64 => {
             // Strict, as the generated code is: `3.0` doesn't deserialize into an integer.
             let n = value.as_i64().ok_or("not an integer (or out of range)")?;
@@ -176,7 +276,10 @@ pub fn check(
             }
             if c.unique_items {
                 let mut seen = HashSet::new();
-                if !items.iter().all(|item| seen.insert(canonical(item))) {
+                if !items
+                    .iter()
+                    .all(|item| seen.insert(unique_key(item, inner, models, depth)))
+                {
                     return Err("items aren't unique".into());
                 }
             }
@@ -287,13 +390,7 @@ fn check_string(s: &str, c: &Constraints) -> Result<(), String> {
         }
     }
     for format in &c.formats {
-        let ok = match format {
-            StringFormat::DateTime => formats::is_date_time(s),
-            StringFormat::Date => formats::is_date(s),
-            StringFormat::Time => formats::is_time(s),
-            StringFormat::Uuid => formats::is_uuid(s),
-        };
-        if !ok {
+        if !format.matches(s) {
             return Err(format!("not a valid {format:?}"));
         }
     }
@@ -463,99 +560,50 @@ fn canonical(value: &Value) -> String {
     out
 }
 
-/// The string formats `rt` checks, mirrored here to check defaults when generating.
-mod formats {
-    fn digits(s: &str) -> Option<u32> {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse().ok())
-            .flatten()
-    }
-
-    pub fn is_date(s: &str) -> bool {
-        let b = s.as_bytes();
-        if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-            return false;
-        }
-        let (Some(year), Some(month), Some(day)) =
-            (digits(&s[0..4]), digits(&s[5..7]), digits(&s[8..10]))
-        else {
-            return false;
-        };
-        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-        let days = match month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 if leap => 29,
-            2 => 28,
-            _ => return false,
-        };
-        (1..=days).contains(&day)
-    }
-
-    pub fn is_time(s: &str) -> bool {
-        let b = s.as_bytes();
-        if b.len() < 9 || b[2] != b':' || b[5] != b':' || !s.is_char_boundary(8) {
-            return false;
-        }
-        let (Some(hour), Some(minute), Some(second)) =
-            (digits(&s[0..2]), digits(&s[3..5]), digits(&s[6..8]))
-        else {
-            return false;
-        };
-        if hour > 23 || minute > 59 || second > 60 {
-            return false;
-        }
-        let local_minute = (hour * 60 + minute) as i32;
-        let mut rest = &s[8..];
-        if let Some(fraction) = rest.strip_prefix('.') {
-            let end = fraction
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(fraction.len());
-            if end == 0 {
-                return false;
-            }
-            rest = &fraction[end..];
-        }
-        let offset_minutes: i32 = if rest.eq_ignore_ascii_case("z") {
-            0
-        } else {
-            let rb = rest.as_bytes();
-            if rb.len() != 6 || !(rb[0] == b'+' || rb[0] == b'-') || rb[3] != b':' {
-                return false;
-            }
-            let (Some(h), Some(m)) = (digits(&rest[1..3]), digits(&rest[4..6])) else {
-                return false;
-            };
-            if h > 23 || m > 59 {
-                return false;
-            }
-            let total = (h * 60 + m) as i32;
-            if rb[0] == b'-' { -total } else { total }
-        };
-        second < 60 || (local_minute - offset_minutes).rem_euclid(24 * 60) == 23 * 60 + 59
-    }
-
-    pub fn is_date_time(s: &str) -> bool {
-        s.len() > 11
-            && s.is_char_boundary(10)
-            && matches!(s.as_bytes()[10], b'T' | b't')
-            && is_date(&s[..10])
-            && is_time(&s[11..])
-    }
-
-    pub fn is_uuid(s: &str) -> bool {
-        let b = s.as_bytes();
-        b.len() == 36
-            && b.iter().enumerate().all(|(i, c)| match i {
-                8 | 13 | 18 | 23 => *c == b'-',
-                _ => c.is_ascii_hexdigit(),
-            })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_defaults_are_unique_by_value() {
+        let models = Models::default();
+        let key = |format: TypedFormat, text: &str| {
+            unique_key(&Value::String(text.into()), &Ty::Format(format), &models, 0)
+        };
+        let uuid = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
+        assert_eq!(
+            key(TypedFormat::Uuid, uuid),
+            key(TypedFormat::Uuid, &uuid.to_uppercase())
+        );
+        assert_eq!(
+            key(TypedFormat::Ipv6, "::0:1"),
+            key(TypedFormat::Ipv6, "::1")
+        );
+        let dt = TypedFormat::ChronoDateTime;
+        assert_eq!(
+            key(dt, "2024-01-01T02:00:00+02:00"),
+            key(dt, "2024-01-01T00:00:00Z")
+        );
+        assert_ne!(
+            key(dt, "2024-01-01T00:00:01Z"),
+            key(dt, "2024-01-01T00:00:00Z")
+        );
+        assert_ne!(
+            key(dt, "2016-12-31T23:59:60Z"),
+            key(dt, "2017-01-01T00:00:00Z")
+        );
+        let list = |a: &str, b: &str| {
+            let v = serde_json::json!([a, b]);
+            let ty = Ty::Vec(Box::new(Ty::Format(TypedFormat::Uuid)));
+            let c = Constraints {
+                unique_items: true,
+                ..Default::default()
+            };
+            check(&v, &ty, false, &c, &models, 0)
+        };
+        assert!(list(uuid, &uuid.to_uppercase()).is_err());
+        assert!(list(uuid, "00000000-0000-0000-0000-000000000000").is_ok());
+    }
 
     #[test]
     fn canonical_json_equality() {

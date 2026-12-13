@@ -17,10 +17,12 @@ fn generate_and_check(fixture: &str) {
     generate_and_check_file(
         fixture,
         &root.join("tests/fixtures").join(format!("{fixture}.yaml")),
+        "",
     );
 }
 
-fn generate_and_check_file(fixture: &str, spec_path: &Path) {
+/// Generates a spec with `--format-types format_types` ("" for none) and checks the crate.
+fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) {
     let spec = std::fs::read_to_string(spec_path).unwrap();
     let crate_name = fixture.replace('-', "_");
     let output = crabspec::generate(
@@ -29,6 +31,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path) {
             crate_name,
             module_only: false,
             command: None,
+            format_types: crabspec::FormatTypes::parse(format_types).unwrap(),
         },
     )
     .unwrap();
@@ -734,6 +737,689 @@ fn multiples_are_exact() {
     );
 }
 
+/// Generates `fixture`, adds tokio and tower as dev-dependencies, and runs `source` as an
+/// integration test of the generated crate.
+fn run_in_generated_crate(fixture: &str, test: &str, source: &str) {
+    run_in_typed_crate(fixture, fixture, "", test, source);
+}
+
+/// [`run_in_generated_crate`] for `spec` (a fixture name) generated as crate `fixture` with
+/// `--format-types format_types`.
+fn run_in_typed_crate(fixture: &str, spec: &str, format_types: &str, test: &str, source: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    generate_and_check_file(
+        fixture,
+        &root.join("tests/fixtures").join(format!("{spec}.yaml")),
+        format_types,
+    );
+    let out = work_dir().join(fixture);
+    let manifest = out.join("Cargo.toml");
+    let deps = "\n[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n";
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    if !text.contains("[dev-dependencies]") {
+        std::fs::write(&manifest, text + deps).unwrap();
+    }
+    std::fs::write(out.join("tests").join(format!("{test}.rs")), source).unwrap();
+    let result = Command::new(env!("CARGO"))
+        .args(["test", "--quiet", "--test", test])
+        .current_dir(&out)
+        .env("CARGO_TARGET_DIR", work_dir().join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{fixture}: {test} failed:\n{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+/// `deepObject` and form-style object query parameters parse into structs and maps, are
+/// validated at `name.property`, and report problems like other parameters.
+#[test]
+fn query_objects_parse_and_validate() {
+    run_in_generated_crate(
+        "query-objects",
+        "query_objects",
+        r###"
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use query_objects::models::*;
+use query_objects::rt::{self, Ctx};
+use query_objects::server::*;
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct Probe {
+    orders: Mutex<Option<ListOrdersRequest>>,
+    search: Mutex<Option<SearchRequest>>,
+    counts: Mutex<Option<CountsRequest>>,
+    closed: Mutex<Option<ClosedFilterRequest>>,
+    spread: Mutex<Option<SpreadRequest>>,
+    flat: Mutex<Option<FlatRequest>>,
+    extra: Mutex<Option<ExtraRequest>>,
+    mix: Mutex<Option<MixRequest>>,
+    two: Mutex<Option<TwoRequest>>,
+}
+
+impl DefaultApi for Probe {
+    type Error = rt::Error;
+    async fn list_orders(&self, _: Ctx, request: ListOrdersRequest) -> Result<ListOrdersResponse, Self::Error> {
+        *self.orders.lock().unwrap() = Some(request);
+        Ok(ListOrdersResponse::no_content())
+    }
+    async fn search(&self, _: Ctx, request: SearchRequest) -> Result<SearchResponse, Self::Error> {
+        *self.search.lock().unwrap() = Some(request);
+        Ok(SearchResponse::no_content())
+    }
+    async fn counts(&self, _: Ctx, request: CountsRequest) -> Result<CountsResponse, Self::Error> {
+        *self.counts.lock().unwrap() = Some(request);
+        Ok(CountsResponse::no_content())
+    }
+    async fn closed_filter(&self, _: Ctx, request: ClosedFilterRequest) -> Result<ClosedFilterResponse, Self::Error> {
+        *self.closed.lock().unwrap() = Some(request);
+        Ok(ClosedFilterResponse::no_content())
+    }
+    async fn spread(&self, _: Ctx, request: SpreadRequest) -> Result<SpreadResponse, Self::Error> {
+        *self.spread.lock().unwrap() = Some(request);
+        Ok(SpreadResponse::no_content())
+    }
+    async fn flat(&self, _: Ctx, request: FlatRequest) -> Result<FlatResponse, Self::Error> {
+        *self.flat.lock().unwrap() = Some(request);
+        Ok(FlatResponse::no_content())
+    }
+    async fn extra(&self, _: Ctx, request: ExtraRequest) -> Result<ExtraResponse, Self::Error> {
+        *self.extra.lock().unwrap() = Some(request);
+        Ok(ExtraResponse::no_content())
+    }
+    async fn mix(&self, _: Ctx, request: MixRequest) -> Result<MixResponse, Self::Error> {
+        *self.mix.lock().unwrap() = Some(request);
+        Ok(MixResponse::no_content())
+    }
+    async fn two(&self, _: Ctx, request: TwoRequest) -> Result<TwoResponse, Self::Error> {
+        *self.two.lock().unwrap() = Some(request);
+        Ok(TwoResponse::no_content())
+    }
+}
+
+/// Sends `GET uri`: the status, the body as JSON (`null` when empty), and the probe.
+async fn get(uri: &str) -> (StatusCode, serde_json::Value, Arc<Probe>) {
+    let probe = Arc::new(Probe::default());
+    let app = router(probe.clone());
+    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body = if bytes.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&bytes).unwrap() };
+    (status, body, probe)
+}
+
+/// The rejection's title and its errors as `(path, message)`.
+async fn rejected(uri: &str) -> (StatusCode, String, Vec<(String, String)>) {
+    let (status, body, probe) = get(uri).await;
+    assert!(probe.orders.lock().unwrap().is_none() && probe.search.lock().unwrap().is_none(), "{uri} reached the handler");
+    let errors = body["errors"].as_array().cloned().unwrap_or_default();
+    let errors = errors.iter().map(|e| (e["path"].as_str().unwrap().to_string(), e["message"].as_str().unwrap().to_string())).collect();
+    (status, body["title"].as_str().unwrap().to_string(), errors)
+}
+
+#[tokio::test]
+async fn deep_objects_parse_into_the_schema_type() {
+    let (status, _, probe) = get("/orders?filter[status]=paid&filter[user_id]=3&filter[ids]=1&filter[ids][]=2&filter[price]=9.5&filter[active]=true&page=2&other=x").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let request = probe.orders.lock().unwrap().clone().unwrap();
+    let filter = request.filter.unwrap();
+    assert_eq!(filter.status, Some(OrderFilterStatus::Paid));
+    assert_eq!(filter.user_id, Some(3));
+    assert_eq!(filter.ids, Some(vec![1, 2]), "repeated keys, and PHP's `[]`, make an array in the order sent");
+    assert_eq!(filter.price, Some(9.5));
+    assert_eq!(filter.active, Some(true));
+    assert_eq!(filter.name, None);
+    assert_eq!(request.page, Some(2));
+    // Percent-encoded brackets are the same keys.
+    let (status, _, probe) = get("/orders?filter%5Bstatus%5D=open").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(probe.orders.lock().unwrap().clone().unwrap().filter.unwrap().status, Some(OrderFilterStatus::Open));
+}
+
+#[tokio::test]
+async fn optional_objects_are_none_without_their_keys() {
+    let (status, _, probe) = get("/orders?page=1&filter=paid").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(probe.orders.lock().unwrap().clone().unwrap().filter.is_none());
+    let (status, _, probe) = get("/counts").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(probe.counts.lock().unwrap().clone().unwrap().min.is_none());
+}
+
+#[tokio::test]
+async fn required_objects_must_be_sent() {
+    let (status, title, errors) = rejected("/search").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "missing required query parameter `filter`");
+    assert!(errors.is_empty(), "the title says it all, as for other parameters");
+    let (status, title, _) = rejected("/closed?status=paid").await;
+    assert_eq!((status, title.as_str()), (StatusCode::BAD_REQUEST, "missing required query parameter `f`"));
+}
+
+#[tokio::test]
+async fn maps_take_any_key() {
+    let (status, _, probe) = get("/search?filter[name]=rex&filter[city]=paris").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let filter = probe.search.lock().unwrap().clone().unwrap().filter;
+    assert_eq!(filter, HashMap::from([("name".to_string(), "rex".to_string()), ("city".to_string(), "paris".to_string())]));
+    let (status, _, probe) = get("/counts?min[a]=1&min[b]=0").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(probe.counts.lock().unwrap().clone().unwrap().min.unwrap(), HashMap::from([("a".to_string(), 1), ("b".to_string(), 0)]));
+}
+
+#[tokio::test]
+async fn values_are_validated_at_their_property() {
+    let (status, title, errors) = rejected("/orders?filter[user_id]=0&filter[name]=a&filter[ids]=1&filter[ids]=2&filter[ids]=3&filter[ids]=4").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid request parameters");
+    let mut errors = errors;
+    errors.sort();
+    assert_eq!(
+        errors,
+        vec![
+            ("filter.ids".to_string(), "must have at most 3 items".to_string()),
+            ("filter.name".to_string(), "must be at least 2 characters long".to_string()),
+            ("filter.user_id".to_string(), "must be at least 1".to_string()),
+        ]
+    );
+    let (_, _, errors) = rejected("/search?filter[name]=toolong").await;
+    assert_eq!(errors, vec![("filter.name".to_string(), "must be at most 5 characters long".to_string())]);
+    let (_, _, errors) = rejected("/counts?min[a]=-1").await;
+    assert_eq!(errors, vec![("min.a".to_string(), "must be at least 0".to_string())]);
+}
+
+#[tokio::test]
+async fn values_that_do_not_parse_are_400s() {
+    let (status, title, _) = rejected("/orders?filter[user_id]=abc").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid query parameter `filter[user_id]`: expected an integer, got `abc`");
+    let (_, title, _) = rejected("/orders?filter[status]=gone").await;
+    assert!(title.starts_with("invalid query parameter `filter[status]`: unknown variant `gone`"), "{title}");
+    let (_, title, _) = rejected("/orders?filter[active]=yes").await;
+    assert_eq!(title, "invalid query parameter `filter[active]`: expected `true` or `false`, got `yes`");
+    let (_, title, _) = rejected("/orders?filter[price]=inf").await;
+    assert_eq!(title, "invalid query parameter `filter[price]`: `inf` is out of range", "as for plain parameters");
+    let (_, title, _) = rejected("/orders?filter[ids]=1&filter[ids]=x").await;
+    assert_eq!(title, "invalid query parameter `filter[ids]`: expected an integer, got `x`");
+    let (_, title, _) = rejected("/counts?min[a]=1.5").await;
+    assert_eq!(title, "invalid query parameter `min[a]`: expected an integer, got `1.5`");
+}
+
+#[tokio::test]
+async fn a_single_value_sent_twice_is_rejected() {
+    let (status, title, _) = rejected("/orders?filter[status]=paid&filter[status]=open").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid query parameter `filter[status]`: expected one value, got 2");
+}
+
+#[tokio::test]
+async fn nested_keys_are_rejected() {
+    let (status, title, _) = rejected("/orders?filter[user][id]=3").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid query parameter `filter[user][id]`: nested keys aren't supported: send `name[property]=value`");
+}
+
+#[tokio::test]
+async fn closed_objects_reject_unknown_keys_and_need_required_ones() {
+    let (status, _, probe) = get("/closed?f[status]=open&f[min]=2").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let f = probe.closed.lock().unwrap().clone().unwrap().f;
+    assert_eq!((f.status, f.min), (ClosedFilterFStatus::Open, Some(2)));
+    let (status, title, _) = rejected("/closed?f[status]=open&f[colour]=red").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid query parameter `f[colour]`: unknown property; expected one of `status`, `min`");
+    let (_, title, _) = rejected("/closed?f[min]=2").await;
+    assert_eq!(title, "invalid query parameter `f`: missing field `status`");
+}
+
+#[tokio::test]
+async fn form_objects_spread_their_properties() {
+    let (status, _, probe) = get("/spread?x=1&y=2&label=a").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let request = probe.spread.lock().unwrap().clone().unwrap();
+    let point = request.point.unwrap();
+    assert_eq!((point.x, point.y, request.label.as_deref()), (Some(1), Some(2), Some("a")));
+    let (status, _, probe) = get("/spread?label=a").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(probe.spread.lock().unwrap().clone().unwrap().point.is_none(), "other parameters' keys aren't the object's");
+    let (_, title, errors) = rejected("/spread?y=101").await;
+    assert_eq!((title.as_str(), errors), ("invalid request parameters", vec![("point.y".to_string(), "must be at most 100".to_string())]));
+    let (_, title, _) = rejected("/spread?x=a").await;
+    assert_eq!(title, "invalid query parameter `x` (in `point`): expected an integer, got `a`");
+}
+
+#[tokio::test]
+async fn numbers_parse_as_plain_parameters_do() {
+    for bad in ["05", "+5", "5.0", "-"] {
+        let (status, title, _) = rejected(&format!("/orders?filter[user_id]={}", bad.replace('+', "%2B"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(title, format!("invalid query parameter `filter[user_id]`: expected an integer, got `{bad}`"));
+        let (status, _, _) = get(&format!("/orders?page={}", bad.replace('+', "%2B"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "plain parameters agree: {bad}");
+    }
+    let (_, title, _) = rejected("/orders?filter[price]=1e999").await;
+    assert_eq!(title, "invalid query parameter `filter[price]`: `1e999` is out of range");
+}
+
+#[tokio::test]
+async fn empty_property_names_are_rejected() {
+    let (status, title, _) = rejected("/orders?filter[]=x").await;
+    assert_eq!((status, title.as_str()), (StatusCode::BAD_REQUEST, "invalid query parameter `filter[]`: empty property name"));
+    let (status, title, _) = rejected("/search?filter[]=x").await;
+    assert_eq!((status, title.as_str()), (StatusCode::BAD_REQUEST, "invalid query parameter `filter[]`: empty property name"));
+}
+
+#[tokio::test]
+async fn declared_and_additional_properties_are_both_typed() {
+    let (status, _, probe) = get("/extra?filter[name]=rex&filter[count]=3&filter[age]=7").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let filter = probe.extra.lock().unwrap().clone().unwrap().filter.unwrap();
+    assert_eq!(filter.name.as_deref(), Some("rex"));
+    assert_eq!(filter.additional_properties, HashMap::from([("count".to_string(), 3), ("age".to_string(), 7)]));
+    let (_, title, _) = rejected("/extra?filter[count]=x").await;
+    assert_eq!(title, "invalid query parameter `filter[count]`: expected an integer, got `x`");
+    let (_, _, errors) = rejected("/extra?filter[count]=-1").await;
+    assert_eq!(errors, vec![("filter.count".to_string(), "must be at least 0".to_string())]);
+}
+
+#[tokio::test]
+async fn keys_belong_to_the_parameter_that_declares_them() {
+    // A deepObject's keys never reach an exploded (and closed) object.
+    let (status, _, probe) = get("/mix?filter[a]=s&x=1").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let request = probe.mix.lock().unwrap().clone().unwrap();
+    assert_eq!(request.filter.unwrap().a.as_deref(), Some("s"));
+    assert_eq!(request.point.unwrap().x, Some(1));
+    // Two exploded objects each take the properties they declare.
+    let (status, _, probe) = get("/two?x=1&y=2&shared=s").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let request = probe.two.lock().unwrap().clone().unwrap();
+    let (a, b) = (request.a.unwrap(), request.b.unwrap());
+    assert_eq!((a.x, a.shared.as_deref(), b.y, b.shared.as_deref()), (Some(1), Some("s"), Some(2), Some("s")));
+    // A key no parameter declares is rejected by the closed object it reaches.
+    let (status, title, _) = rejected("/two?x=1&utm_source=mail").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(title, "invalid query parameter `utm_source` (in `a`): unknown property; expected one of `x`, `shared`");
+}
+
+#[tokio::test]
+async fn unexploded_form_objects_are_key_value_lists() {
+    let (status, _, probe) = get("/flat?color=R,100,G,200").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let color = probe.flat.lock().unwrap().clone().unwrap().color;
+    assert_eq!((color.r, color.g), (Some(100), Some(200)));
+    let (_, title, _) = rejected("/flat?color=R,100,G").await;
+    assert_eq!(title, "invalid query parameter `color`: expected comma-separated `key,value` pairs");
+}
+"###,
+    );
+}
+
+/// Object query parameters holding typed formats (`--format-types chrono,uuid,ip`) read
+/// them through `rt::Wire`, in structs, maps and `additionalProperties`.
+#[test]
+fn typed_query_objects_parse() {
+    run_in_typed_crate(
+        "query-objects-typed",
+        "query-objects-typed",
+        "chrono,uuid,ip",
+        "typed",
+        r###"
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use query_objects_typed::rt::{self, Ctx};
+use query_objects_typed::server::*;
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct Probe(Mutex<Option<ListEventsRequest>>);
+
+impl DefaultApi for Probe {
+    type Error = rt::Error;
+    async fn list_events(&self, _: Ctx, request: ListEventsRequest) -> Result<ListEventsResponse, Self::Error> {
+        *self.0.lock().unwrap() = Some(request);
+        Ok(ListEventsResponse::no_content())
+    }
+}
+
+const ID: &str = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+
+async fn get(uri: &str) -> (StatusCode, String, Option<ListEventsRequest>) {
+    let probe = Arc::new(Probe::default());
+    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+    let response = router(probe.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let request = probe.0.lock().unwrap().clone();
+    (status, String::from_utf8(bytes.to_vec()).unwrap(), request)
+}
+
+#[tokio::test]
+async fn typed_values_are_parsed() {
+    let uri = format!(
+        "/events?owners[alice]={ID}&filter[day]=2024-02-29&filter[from]=192.0.2.1&filter[ids]={ID}&filter[at]=2026-12-05T13:02:00Z&start=2024-01-01"
+    );
+    let (status, body, request) = get(&uri).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let request = request.unwrap();
+    let id: uuid::Uuid = ID.parse().unwrap();
+    assert_eq!(request.owners.unwrap()["alice"], id);
+    let filter = request.filter.unwrap();
+    assert_eq!(filter.day, Some(chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap()));
+    assert_eq!(filter.from, Some(std::net::Ipv4Addr::new(192, 0, 2, 1)));
+    assert_eq!(filter.ids, Some(vec![id]));
+    assert_eq!(filter.additional_properties["at"], chrono::DateTime::parse_from_rfc3339("2026-12-05T13:02:00Z").unwrap());
+    assert_eq!(request.window.unwrap().start, Some(chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap()));
+}
+
+#[tokio::test]
+async fn typed_values_are_checked() {
+    for uri in [
+        "/events?owners[alice]=nope",
+        "/events?filter[day]=2024-02-30",
+        "/events?filter[from]=300.0.0.1",
+        "/events?filter[at]=2026-12-05",
+        "/events?start=1",
+    ] {
+        let (status, body, _) = get(uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+    let (_, body, _) = get("/events?owners[alice]=nope").await;
+    assert!(body.contains("owners[alice]"), "{body}");
+}
+"###,
+    );
+}
+
+/// Every request crabspec rejects goes through the router's `ProblemRenderer`; the default
+/// one keeps crabspec's own body.
+#[test]
+fn problems_can_be_rendered_by_the_app() {
+    run_in_generated_crate(
+        "problems",
+        "problems",
+        r###"
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use problems::rt::{self, AuthError, Ctx, Problem, ProblemKind, ProblemRenderer};
+use problems::server::*;
+use tower::ServiceExt;
+
+struct App;
+
+impl Security for App {
+    type Principal = ();
+    async fn bearer(&self, _: Operation, token: &str, _: &[&str]) -> Result<(), AuthError> {
+        match token {
+            "ok" => Ok(()),
+            "no" => Err(AuthError::Forbidden),
+            _ => Err(AuthError::Invalid),
+        }
+    }
+}
+
+impl DefaultApi for App {
+    type Error = rt::Error;
+    async fn put_todo(&self, _: Ctx<()>, _: PutTodoRequest) -> Result<PutTodoResponse, Self::Error> {
+        Ok(PutTodoResponse::no_content())
+    }
+    async fn secret(&self, _: Ctx<()>, _: SecretRequest) -> Result<SecretResponse, Self::Error> {
+        Ok(SecretResponse::no_content())
+    }
+}
+
+/// `{message, errors: {field: [messages]}}`, with the kind in a header for the tests.
+#[derive(Clone)]
+struct FieldErrors;
+
+impl ProblemRenderer for FieldErrors {
+    fn render(&self, problem: Problem) -> Response {
+        let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for error in &problem.errors {
+            let field = error.segments.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(".");
+            let location = error.location.map_or("", |l| l.as_str());
+            errors.entry(field).or_default().push(format!("{location}:{}:{}", error.code.as_str(), error.message));
+        }
+        let body = serde_json::json!({ "message": problem.title, "errors": errors });
+        let mut response = (problem.status, axum::Json(body)).into_response();
+        response.headers_mut().insert("x-kind", HeaderValue::from_str(&format!("{:?}", problem.kind)).unwrap());
+        response
+    }
+}
+
+struct Sent {
+    status: StatusCode,
+    kind: Option<String>,
+    challenge: Option<String>,
+    body: String,
+}
+
+async fn send(app: axum::Router, request: Request<Body>) -> Sent {
+    let response = app.layer(DefaultBodyLimit::max(64)).oneshot(request).await.unwrap();
+    let header = |name| response.headers().get(name).map(|v: &HeaderValue| v.to_str().unwrap().to_string());
+    let (status, kind, challenge) = (response.status(), header("x-kind"), header("www-authenticate"));
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    Sent { status, kind, challenge, body: String::from_utf8(bytes.to_vec()).unwrap() }
+}
+
+fn put(uri: &str, content_type: Option<&str>, body: &str) -> Request<Body> {
+    let mut request = Request::builder().method(Method::PUT).uri(uri);
+    if let Some(content_type) = content_type {
+        request = request.header(header::CONTENT_TYPE, content_type);
+    }
+    request.body(Body::from(body.to_string())).unwrap()
+}
+
+const JSON: Option<&str> = Some("application/json");
+
+fn secret(token: Option<&str>) -> Request<Body> {
+    let mut request = Request::builder().uri("/secret");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(Body::empty()).unwrap()
+}
+
+/// Every kind of rejection: the request, its status, kind, the default body and the custom one.
+fn cases() -> Vec<(Request<Body>, StatusCode, &'static str, &'static str, &'static str)> {
+    vec![
+        (
+            put("/todos/%FF.json?limit=1", JSON, r#"{"title":"ok"}"#),
+            StatusCode::BAD_REQUEST,
+            "MalformedUri",
+            "Invalid URL: Invalid UTF-8 in `id`",
+            r#"{"errors":{},"message":"Invalid URL: Invalid UTF-8 in `id`"}"#,
+        ),
+        (
+            put("/todos/1.xml?limit=1", JSON, r#"{"title":"ok"}"#),
+            StatusCode::NOT_FOUND,
+            "NotFound",
+            r#"{"title":"not found"}"#,
+            r#"{"errors":{},"message":"not found"}"#,
+        ),
+        (
+            put("/todos/1.json", JSON, r#"{"title":"ok"}"#),
+            StatusCode::BAD_REQUEST,
+            "MissingParameter",
+            r#"{"title":"missing required query parameter `limit`"}"#,
+            r#"{"errors":{"limit":["query:required:is required"]},"message":"missing required query parameter `limit`"}"#,
+        ),
+        (
+            put("/todos/x.json?limit=1", JSON, r#"{"title":"ok"}"#),
+            StatusCode::BAD_REQUEST,
+            "MalformedParameter",
+            r#"{"title":"invalid path parameter `id`: expected an integer, got `x`"}"#,
+            r#"{"errors":{"id":["path:invalid:expected an integer, got `x`"]},"message":"invalid path parameter `id`: expected an integer, got `x`"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1&filter[user_id]=me", JSON, r#"{"title":"ok"}"#),
+            StatusCode::BAD_REQUEST,
+            "MalformedParameter",
+            r#"{"title":"invalid query parameter `filter[user_id]`: expected an integer, got `me`"}"#,
+            r#"{"errors":{"filter.user_id":["query:invalid:expected an integer, got `me`"]},"message":"invalid query parameter `filter[user_id]`: expected an integer, got `me`"}"#,
+        ),
+        (
+            {
+                let mut request = put("/todos/1.json?limit=1", JSON, r#"{"title":"ok"}"#);
+                request.headers_mut().insert("x-trace", HeaderValue::from_bytes(b"\xff").unwrap());
+                request
+            },
+            StatusCode::BAD_REQUEST,
+            "MalformedParameter",
+            r#"{"title":"header `X-Trace` is not valid text"}"#,
+            r#"{"errors":{"X-Trace":["header:invalid:is not valid text"]},"message":"header `X-Trace` is not valid text"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=11", JSON, r#"{"title":"ok"}"#),
+            StatusCode::BAD_REQUEST,
+            "InvalidParameters",
+            r#"{"title":"invalid request parameters","errors":[{"path":"limit","message":"must be at most 10"}]}"#,
+            r#"{"errors":{"limit":["query:maximum:must be at most 10"]},"message":"invalid request parameters"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", None, ""),
+            StatusCode::BAD_REQUEST,
+            "MissingBody",
+            r#"{"title":"request body is required"}"#,
+            r#"{"errors":{},"message":"request body is required"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", JSON, "{"),
+            StatusCode::BAD_REQUEST,
+            "MalformedBody",
+            r#"{"title":"request body is not valid JSON: EOF while parsing an object"}"#,
+            r#"{"errors":{},"message":"request body is not valid JSON: EOF while parsing an object"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", Some("text/plain"), r#"{"title":"ok"}"#),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UnsupportedMediaType",
+            r#"{"title":"expected a JSON request body, got `text/plain`"}"#,
+            r#"{"errors":{},"message":"expected a JSON request body, got `text/plain`"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", JSON, &format!(r#"{{"title":"{}"}}"#, "x".repeat(100))),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "BodyTooLarge",
+            r#"{"title":"Failed to buffer the request body: length limit exceeded"}"#,
+            r#"{"errors":{},"message":"Failed to buffer the request body: length limit exceeded"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", JSON, r#"{"tags":[]}"#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "BodyMismatch",
+            r#"{"title":"request body does not match the schema","errors":[{"path":"body","message":"missing field `title`"}]}"#,
+            r#"{"errors":{"title":["body:required:missing field `title`"]},"message":"request body does not match the schema"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", JSON, r#"{"title":"ok","colour":1}"#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "BodyMismatch",
+            r#"{"title":"request body does not match the schema","errors":[{"path":"body.colour","message":"unknown property; expected one of `title`, `tags`"}]}"#,
+            r#"{"errors":{"colour":["body:unknown_property:unknown property; expected one of `title`, `tags`"]},"message":"request body does not match the schema"}"#,
+        ),
+        (
+            put("/todos/1.json?limit=1", JSON, r#"{"title":"a","tags":["ok","long"]}"#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "InvalidBody",
+            r#"{"title":"request body failed validation","errors":[{"path":"body.title","message":"must be at least 2 characters long"},{"path":"body.tags[1]","message":"must be at most 3 characters long"}]}"#,
+            r#"{"errors":{"tags.1":["body:max_length:must be at most 3 characters long"],"title":["body:min_length:must be at least 2 characters long"]},"message":"request body failed validation"}"#,
+        ),
+        (
+            secret(None),
+            StatusCode::UNAUTHORIZED,
+            "Unauthenticated",
+            r#"{"title":"authentication required"}"#,
+            r#"{"errors":{},"message":"authentication required"}"#,
+        ),
+        (
+            secret(Some("bad")),
+            StatusCode::UNAUTHORIZED,
+            "Unauthenticated",
+            r#"{"title":"authentication required"}"#,
+            r#"{"errors":{},"message":"authentication required"}"#,
+        ),
+        (
+            secret(Some("no")),
+            StatusCode::FORBIDDEN,
+            "Forbidden",
+            r#"{"title":"not allowed"}"#,
+            r#"{"errors":{},"message":"not allowed"}"#,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn the_default_body_is_crabspecs_own() {
+    for (request, status, kind, default, _) in cases() {
+        let sent = send(router(Arc::new(App)), request).await;
+        assert_eq!((sent.status, sent.body.as_str()), (status, default), "{kind}");
+        assert_eq!(sent.kind, None);
+        assert_eq!(sent.challenge.is_some(), status == StatusCode::UNAUTHORIZED, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_renderer_answers_every_rejection() {
+    for (request, status, kind, _, custom) in cases() {
+        let sent = send(router_with_problems(Arc::new(App), FieldErrors), request).await;
+        assert_eq!((sent.status, sent.kind.as_deref(), sent.body.as_str()), (status, Some(kind), custom), "{kind}");
+        // A 401 keeps its challenge, though the renderer doesn't set it.
+        if status == StatusCode::UNAUTHORIZED {
+            assert_eq!(sent.challenge.as_deref(), Some("Bearer"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn closures_are_renderers_and_valid_requests_never_reach_them() {
+    let app = || router_with_problems(Arc::new(App), |problem: Problem| (StatusCode::IM_A_TEAPOT, problem.title).into_response());
+    let sent = send(app(), put("/todos/1.json?limit=11", JSON, r#"{"title":"ok"}"#)).await;
+    assert_eq!((sent.status, sent.body.as_str()), (StatusCode::IM_A_TEAPOT, "invalid request parameters"));
+    let sent = send(app(), put("/todos/1.json?limit=1&filter[user_id]=3", JSON, r#"{"title":"ok"}"#)).await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let sent = send(app(), secret(Some("ok"))).await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    assert_eq!(ProblemKind::BodyTooLarge, ProblemKind::BodyTooLarge);
+}
+
+#[tokio::test]
+async fn challenges_are_only_added_to_a_401() {
+    let app = router_with_problems(Arc::new(App), |problem: Problem| (StatusCode::BAD_REQUEST, problem.title).into_response());
+    let sent = send(app, secret(None)).await;
+    assert_eq!((sent.status, sent.challenge), (StatusCode::BAD_REQUEST, None));
+}
+
+#[tokio::test]
+async fn a_renderer_may_set_its_own_challenge() {
+    let app = router_with_problems(Arc::new(App), |problem: Problem| {
+        let mut response = problem.status.into_response();
+        response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"mine\""));
+        response
+    });
+    let sent = send(app, secret(None)).await;
+    assert_eq!(sent.challenge.as_deref(), Some("Bearer realm=\"mine\""));
+}
+"###,
+    );
+}
+
 /// Each example's checked-in generated code must match what the generator produces today.
 #[test]
 fn examples_are_up_to_date() {
@@ -754,6 +1440,7 @@ fn examples_are_up_to_date() {
                 module_only: true,
                 // What the CLI records when run from the example's directory.
                 command: Some(format!("crabspec generate {spec_file} -o src/api --module")),
+                format_types: Default::default(),
             },
         )
         .unwrap();
@@ -793,6 +1480,6 @@ fn extra_specs_compile() {
                 .replace('.', "-")
         );
         eprintln!("checking {}", spec.display());
-        generate_and_check_file(&name, &spec);
+        generate_and_check_file(&name, &spec, "");
     }
 }

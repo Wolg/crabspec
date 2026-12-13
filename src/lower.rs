@@ -36,6 +36,8 @@ pub struct Lowerer<'a> {
     differs: HashMap<String, bool>,
     /// Polymorphic base pointer -> child pointers (children list the base in `allOf`).
     children: HashMap<String, Vec<String>>,
+    /// Which string formats become Rust types (`--format-types`).
+    pub format_types: FormatTypes,
 }
 
 impl<'a> Lowerer<'a> {
@@ -49,6 +51,7 @@ impl<'a> Lowerer<'a> {
             component_names: HashMap::new(),
             differs: HashMap::new(),
             children: HashMap::new(),
+            format_types: FormatTypes::default(),
         };
         let components: Vec<String> = lowerer.component_pointers();
         for ptr in &components {
@@ -390,6 +393,15 @@ impl<'a> Lowerer<'a> {
                     Ty::Vec(_) => "Array".into(),
                     Ty::Map(_) => "Object".into(),
                     Ty::Json => "Any".into(),
+                    Ty::Format(f) => match f.format() {
+                        StringFormat::DateTime => "DateTime",
+                        StringFormat::Date => "Date",
+                        StringFormat::Uuid => "Uuid",
+                        StringFormat::Ipv4 => "Ipv4",
+                        StringFormat::Ipv6 => "Ipv6",
+                        _ => "Bytes",
+                    }
+                    .into(),
                 };
                 UntaggedVariant {
                     ident: unique(&variant_name(&base), &mut idents),
@@ -721,7 +733,19 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let ty = match str_field(s, "type") {
-            Some("string") => Ty::String,
+            // A format with a Rust type (`--format-types`), unless the schema also constrains
+            // the text: lengths and patterns apply to what was sent, which the type doesn't keep.
+            Some("string") => match str_field(s, "format").and_then(|f| self.format_types.typed(f))
+            {
+                Some(typed)
+                    if ["minLength", "maxLength", "pattern"]
+                        .iter()
+                        .all(|k| s.get(*k).is_none()) =>
+                {
+                    Ty::Format(typed)
+                }
+                _ => Ty::String,
+            },
             Some("boolean") => Ty::Bool,
             Some("integer") => match str_field(s, "format") {
                 Some("int32" | "int16" | "int8" | "uint8" | "uint16") => Ty::I32,
@@ -1069,13 +1093,10 @@ pub fn constraints(s: &Value) -> Constraints {
             .map(str::to_string)
             .into_iter()
             .collect();
-        c.formats = match str_field(s, "format") {
-            Some("date-time") => vec![StringFormat::DateTime],
-            Some("date") => vec![StringFormat::Date],
-            Some("time") => vec![StringFormat::Time],
-            Some("uuid") => vec![StringFormat::Uuid],
-            _ => Vec::new(),
-        };
+        c.formats = str_field(s, "format")
+            .and_then(StringFormat::from_name)
+            .into_iter()
+            .collect();
     }
     if let Some(v) = num("exclusiveMinimum") {
         c.minimum = Some(v);

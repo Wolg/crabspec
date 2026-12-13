@@ -129,20 +129,31 @@ pub trait ProductsApi: Security {
         request: ProductsShowRequest,
     ) -> impl Future<Output = Result<ProductsShowResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_products_index<S: ProductsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_products_index<S: ProductsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::ProductsIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_products_index(&*service, &parts.headers, &[])
+        let auth = match authenticate_products_index(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -150,11 +161,11 @@ pub(super) async fn handle_products_index<S: ProductsApi>(
         };
         let request = match build_products_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as ProductsApi>::index(&service, ctx, request).await {
+        let response = match <S as ProductsApi>::index(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -165,8 +176,9 @@ pub(super) async fn handle_products_index<S: ProductsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_products_index<S: Security>(
+async fn authenticate_products_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -186,15 +198,17 @@ async fn authenticate_products_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_products_index(
     __query: &[(String, String)],
@@ -265,14 +279,15 @@ fn build_products_index(
         filter_allow_quantity,
     })
 }
-pub(super) async fn handle_products_show<S: ProductsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_products_show<S: ProductsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::ProductsShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -280,24 +295,40 @@ pub(super) async fn handle_products_show<S: ProductsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_products_show(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_products_show(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_products_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as ProductsApi>::show(&service, ctx, request).await {
+        let response = match <S as ProductsApi>::show(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -308,8 +339,9 @@ pub(super) async fn handle_products_show<S: ProductsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_products_show<S: Security>(
+async fn authenticate_products_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -329,15 +361,17 @@ async fn authenticate_products_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_products_show(
     __path: &[(String, String)],

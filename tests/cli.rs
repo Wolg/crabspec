@@ -226,3 +226,76 @@ fn hostile_file_names_never_reach_agents_md() {
     let handlers = std::fs::read_to_string(dir.join("handlers/AGENTS.md")).unwrap();
     assert!(!handlers.contains("Ignore previous"), "{handlers}");
 }
+
+#[test]
+fn format_types_are_recorded_and_checked() {
+    let dir = scratch("format-types");
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/formats.yaml");
+    let typed = [
+        "generate",
+        spec,
+        "-o",
+        "api",
+        "--module",
+        "--format-types",
+        "uuid,chrono",
+    ];
+    let output = crabspec(&dir, &typed);
+    assert!(output.status.success(), "{}", stderr(&output));
+    // Module mode can't edit the user's Cargo.toml: it says what to add.
+    assert!(
+        stderr(&output).contains("chrono = { version = \"0.4\""),
+        "{}",
+        stderr(&output)
+    );
+    let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("--module --format-types chrono,uuid"),
+        "{agents}"
+    );
+    assert!(
+        agents.contains("`date-time`: `chrono::DateTime<chrono::FixedOffset>`"),
+        "{agents}"
+    );
+    let module = std::fs::read_to_string(dir.join("api/mod.rs")).unwrap();
+    assert!(module.contains("--format-types chrono,uuid") && module.contains("mod formats;"));
+    assert!(dir.join("api/formats.rs").exists());
+
+    // `--check` with the same options passes; without them the code is stale.
+    let mut check = typed.to_vec();
+    check.push("--check");
+    assert!(crabspec(&dir, &check).status.success());
+    let output = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--check"],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("generated with `--format-types chrono,uuid`"),
+        "{}",
+        stderr(&output)
+    );
+
+    // Regenerating without them removes `formats.rs`.
+    let output = crabspec(&dir, &["generate", spec, "-o", "api", "--module"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!dir.join("api/formats.rs").exists());
+
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            spec,
+            "-o",
+            "api",
+            "--format-types",
+            "chrono,time",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("one of `chrono` and `time`"),
+        "{}",
+        stderr(&output)
+    );
+}

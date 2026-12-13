@@ -41,6 +41,7 @@ impl rt::Validate for CreateUserRequest {
             let v = &self.email;
             let p = rt::Path::Field(path, "email");
             rt::check_length(&p, v.chars().count(), None, Some(255u64), errors);
+            rt::check_format(&p, v, rt::Format::Email, errors);
         }
         {
             let v = &self.password;

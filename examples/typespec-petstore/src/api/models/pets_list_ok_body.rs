@@ -33,5 +33,9 @@ impl rt::Validate for PetsListOkBody {
             let p = rt::Path::Field(path, "items");
             rt::Validate::validate_at(v, &p, errors);
         }
+        if let Some(v) = &self.next_link {
+            let p = rt::Path::Field(path, "nextLink");
+            rt::check_format(&p, v, rt::Format::Uri, errors);
+        }
     }
 }

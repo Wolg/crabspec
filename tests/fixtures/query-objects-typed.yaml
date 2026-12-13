@@ -1,0 +1,36 @@
+openapi: 3.1.0
+info:
+  title: Typed query objects
+  version: 1.0.0
+  description: Query objects holding typed formats, for `--format-types chrono,uuid,ip`.
+paths:
+  /events:
+    get:
+      operationId: listEvents
+      parameters:
+        - name: owners
+          in: query
+          style: deepObject
+          schema:
+            type: object
+            additionalProperties: {type: string, format: uuid}
+        - name: filter
+          in: query
+          style: deepObject
+          schema:
+            type: object
+            properties:
+              day: {type: string, format: date}
+              from: {type: string, format: ipv4}
+              ids:
+                type: array
+                items: {type: string, format: uuid}
+            additionalProperties: {type: string, format: date-time}
+        - name: window
+          in: query
+          schema:
+            type: object
+            properties:
+              start: {type: string, format: date}
+      responses:
+        "204": {description: Listed.}

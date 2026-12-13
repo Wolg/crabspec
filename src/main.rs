@@ -30,8 +30,14 @@ enum Command {
         #[arg(long)]
         module: bool,
         /// Fail instead of writing if the generated files differ from what is on disk (for CI).
+        /// Pass the same options as when generating.
         #[arg(long)]
         check: bool,
+        /// String formats to hold as Rust types instead of validated `String`s, comma-separated:
+        /// `chrono` or `time` (date-time, date), `uuid`, `ip` (ipv4, ipv6 as std::net types),
+        /// `bytes` (byte as Vec<u8>). Your crate needs the chosen crates as dependencies.
+        #[arg(long, value_name = "LIST", value_parser = parse_format_types)]
+        format_types: Option<crabspec::FormatTypes>,
     },
     /// Write handler stubs you own: `impl <Tag>Api for App` with every operation, an
     /// `impl Security` that rejects everything until written, and an AGENTS.md. Existing
@@ -74,7 +80,9 @@ fn main() -> Result<()> {
             name,
             module,
             check,
+            format_types,
         } => {
+            let format_types = format_types.unwrap_or_default();
             let text = std::fs::read_to_string(&spec)
                 .with_context(|| format!("reading {}", spec.display()))?;
             let crate_name = name.clone().unwrap_or_else(|| {
@@ -93,12 +101,17 @@ fn main() -> Result<()> {
             if module {
                 command.push_str(" --module");
             }
+            let format_arg = format_types.to_arg();
+            if !format_arg.is_empty() {
+                command.push_str(&format!(" --format-types {format_arg}"));
+            }
             let output = crabspec::generate(
                 &text,
                 &crabspec::Options {
                     crate_name,
                     module_only: module,
                     command: Some(command),
+                    format_types,
                 },
             )?;
             let base = if module { out.clone() } else { out.join("src") };
@@ -108,7 +121,17 @@ fn main() -> Result<()> {
                 eprintln!("warning: {warning}");
             }
             if check {
-                return check_files(&out, &output.files, &leftovers);
+                return check_files(&out, &output.files, &leftovers).map_err(|e| {
+                    match recorded_format_types(&base) {
+                        Some(recorded) if recorded != format_arg => e.context(format!(
+                            "the code on disk was generated with `--format-types {recorded}`; pass the same option to `--check`"
+                        )),
+                        None if !format_arg.is_empty() && base.join(if module { "mod.rs" } else { "lib.rs" }).exists() => e.context(
+                            "the code on disk was generated without `--format-types`",
+                        ),
+                        _ => e,
+                    }
+                });
             }
             write_files(&out, &output.files)?;
             for path in &leftovers {
@@ -124,6 +147,22 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The `--format-types` the code in `base` was generated with, from the comment crabspec
+/// writes into `mod.rs` (or `lib.rs`).
+fn recorded_format_types(base: &Path) -> Option<String> {
+    ["mod.rs", "lib.rs"].iter().find_map(|file| {
+        let text = std::fs::read_to_string(base.join(file)).ok()?;
+        let line = text
+            .lines()
+            .find_map(|l| l.strip_prefix("// Generated with `--format-types "))?;
+        Some(line.trim_end_matches("`.").to_string())
+    })
+}
+
+fn parse_format_types(list: &str) -> Result<crabspec::FormatTypes, String> {
+    crabspec::FormatTypes::parse(list)
 }
 
 /// The marker every generated file carries. Its presence anywhere means "regeneration may
@@ -399,7 +438,12 @@ fn stale_files(out: &Path, base: &Path, files: &[(String, String)]) -> Result<Ve
         .iter()
         .map(|(relative, _)| out.join(relative))
         .collect();
-    let mut candidates = vec![base.join("models.rs"), base.join("server.rs")];
+    // `formats.rs` exists only with `--format-types`.
+    let mut candidates = vec![
+        base.join("models.rs"),
+        base.join("server.rs"),
+        base.join("formats.rs"),
+    ];
     for dir in ["models", "server"] {
         if let Ok(entries) = std::fs::read_dir(base.join(dir)) {
             candidates.extend(entries.flatten().map(|e| e.path()));

@@ -28,6 +28,32 @@ pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
             let inner = ty_tokens(inner, prefix);
             quote!(std::collections::HashMap<String, #inner>)
         }
+        Ty::Format(format) => format_tokens(*format),
+    }
+}
+
+/// The Rust type of a typed format, e.g. `::uuid::Uuid`.
+pub fn format_tokens(format: TypedFormat) -> TokenStream {
+    format
+        .rust_type()
+        .parse()
+        .expect("typed format paths are valid Rust")
+}
+
+/// The `rt::Wire` type that reads and writes a value of `ty` when it holds a typed format
+/// (`--format-types`), directly or in arrays and maps: `Vec<rt::Fmt<::uuid::Uuid>>`. `None`
+/// when serde's own impls read it. Aliases are expanded, so the result never names a model.
+pub fn wire_tokens(ty: &Ty, models: &Models) -> Option<TokenStream> {
+    match resolve(ty, models) {
+        Ty::Format(format) => {
+            let ty = format_tokens(*format);
+            Some(quote!(rt::Fmt<#ty>))
+        }
+        Ty::Vec(inner) => wire_tokens(inner, models).map(|w| quote!(Vec<#w>)),
+        Ty::Map(inner) => {
+            wire_tokens(inner, models).map(|w| quote!(std::collections::HashMap<String, #w>))
+        }
+        _ => None,
     }
 }
 
@@ -62,7 +88,7 @@ pub fn resolve<'a>(ty: &'a Ty, models: &'a Models) -> &'a Ty {
 /// Whether a type is a string on the wire (so a URL parameter is parsed as a JSON string).
 pub fn is_stringish(ty: &Ty, models: &Models) -> bool {
     match resolve(ty, models) {
-        Ty::String => true,
+        Ty::String | Ty::Format(_) => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(ModelKind::StringEnum { .. } | ModelKind::Const { .. })
@@ -231,7 +257,9 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     }
                 }
             });
-            let raw_fns = fields.iter().filter_map(|f| raw_unique_fn(f, models));
+            let raw_fns = fields
+                .iter()
+                .filter_map(|f| raw_unique_fn(f, models).or_else(|| wire_fns(f, models)));
             // Extra keys of the map hold arrays checked for `uniqueItems` while parsing.
             let additional_plan = additional.as_ref().and_then(|ty| {
                 unique_plan(
@@ -250,16 +278,36 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             } else {
                 quote!(rt::MapOnly(d))
             };
+            // Typed formats in the extra keys' values are read and written through `rt::Wire`.
+            let additional_wire = additional
+                .as_ref()
+                .and_then(|ty| wire_tokens(&Ty::Map(Box::new(ty.clone())), models));
             let extra = additional.as_ref().map(|ty| {
                 let ty = ty_tokens(ty, &none);
-                let with = additional_plan
-                    .is_some()
-                    .then(|| quote!(#[serde(deserialize_with = "de_additional_properties")]));
+                let with = if additional_wire.is_some() {
+                    Some(quote!(#[serde(deserialize_with = "de_additional_properties", serialize_with = "ser_additional_properties")]))
+                } else {
+                    additional_plan
+                        .is_some()
+                        .then(|| quote!(#[serde(deserialize_with = "de_additional_properties")]))
+                };
                 quote! {
                     /// Properties not listed in the schema.
                     #[serde(flatten)]
                     #with
                     pub additional_properties: std::collections::HashMap<String, #ty>,
+                }
+            });
+            let additional_wire_fns = additional_wire.as_ref().map(|wire| {
+                let ty = ty_tokens(additional.as_ref().expect("a wire implies a map"), &none);
+                quote! {
+                    fn de_additional_properties<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::HashMap<String, #ty>, D::Error> {
+                        <#wire as rt::Wire>::de(d)
+                    }
+
+                    fn ser_additional_properties<S: serde::Serializer>(v: &std::collections::HashMap<String, #ty>, s: S) -> Result<S::Ok, S::Error> {
+                        <#wire as rt::Wire>::ser(v, s)
+                    }
                 }
             });
             let additional_raw = additional_plan.as_ref().map(|plan| {
@@ -324,6 +372,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 #accessors
                 #(#raw_fns)*
                 #additional_raw
+                #additional_wire_fns
 
                 impl rt::Validate for #name {
                     #[allow(unused_variables)]
@@ -602,14 +651,32 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             }
         }
         ModelKind::Untagged { variants } => {
+            // A variant holding a typed format is written through `rt::Wire` (`ser_<variant>`).
+            let ser_fn = |v: &UntaggedVariant| {
+                quote::format_ident!("ser_{}", crate::naming::snake(&v.ident))
+            };
             let defs = variants.iter().map(|v| {
                 let vi = ident(&v.ident);
                 let ty = ty_tokens(&v.ty, &none);
+                let with = (!v.boxed && wire_tokens(&v.ty, models).is_some()).then(|| {
+                    let name = ser_fn(v).to_string();
+                    quote!(#[serde(serialize_with = #name)])
+                });
                 if v.boxed {
                     quote!(#vi(Box<#ty>),)
                 } else {
-                    quote!(#vi(#ty),)
+                    quote!(#with #vi(#ty),)
                 }
+            });
+            let ser_fns = variants.iter().filter(|v| !v.boxed).filter_map(|v| {
+                let wire = wire_tokens(&v.ty, models)?;
+                let name = ser_fn(v);
+                let ty = ty_tokens(&v.ty, &none);
+                Some(quote! {
+                    fn #name<S: serde::Serializer>(v: &#ty, s: S) -> Result<S::Ok, S::Error> {
+                        <#wire as rt::Wire>::ser(v, s)
+                    }
+                })
             });
             // Each variant checks its own constraints (e.g. `uint8` vs the literal `-1`).
             let checks = variants.iter().map(|v| {
@@ -628,14 +695,20 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 let nested = may_need_validation(&v.ty, models)
                     .then(|| quote!(rt::Validate::validate_at(v, &p, errors);));
                 if own.is_empty() && nested.is_none() {
-                    return quote!(Self::#vi(_) => {});
+                    return (false, quote!(Self::#vi(_) => {}));
                 }
-                quote!(Self::#vi(v) => {
-                    let p = *path;
-                    #own
-                    #nested
-                })
+                (
+                    true,
+                    quote!(Self::#vi(v) => {
+                        let p = *path;
+                        #own
+                        #nested
+                    }),
+                )
             });
+            let (uses, checks): (Vec<bool>, Vec<TokenStream>) = checks.unzip();
+            // A union of typed formats and plain values may have nothing to check.
+            let unused = (!uses.contains(&true)).then(|| quote!(#[allow(unused_variables)]));
             // serde's `untagged` takes the first variant that parses. crabspec takes the first
             // that parses *and* passes validation, falling back to the first that parsed so the
             // validation errors are reported.
@@ -667,8 +740,12 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 // Arrays whose items can't be compared once parsed are checked as sent.
                 let unique = unique_plan(&v.ty, &v.constraints, models)
                     .map(|plan| quote!(rt::UniquePlan::check(#plan, &value).is_ok() &&));
+                let parse = match wire_tokens(&v.ty, models) {
+                    Some(wire) if !v.boxed => quote!(<#wire as rt::Wire>::de(&value)),
+                    _ => quote!(<#ty as Deserialize>::deserialize(&value)),
+                };
                 quote! {
-                    if scope.attempt() && #guard #unique let Ok(v) = <#ty as Deserialize>::deserialize(&value) {
+                    if scope.attempt() && #guard #unique let Ok(v) = #parse {
                         let candidate = #wrap;
                         if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
                             return Ok(candidate);
@@ -685,6 +762,8 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 pub enum #name {
                     #(#defs)*
                 }
+
+                #(#ser_fns)*
 
                 impl<'de> Deserialize<'de> for #name {
                     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -706,6 +785,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 }
 
                 impl rt::Validate for #name {
+                    #unused
                     fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
                         match self {
                             #(#checks)*
@@ -754,6 +834,35 @@ fn field_def(f: &Field, prefix: &TokenStream, models: &Models) -> TokenStream {
     // parsing, by the field's own `de_<field>` (see `raw_unique_fn`).
     let raw = unique_plan(&f.ty, &f.constraints, models).is_some();
     let de = format!("de_{}", f.ident);
+    // Typed formats are read and written by the field's `de_<field>` and `ser_<field>` (see
+    // `wire_fns`). Only plain arrays and maps hold them, so `raw` never applies too.
+    if !f.boxed && wire_tokens(&f.ty, models).is_some() {
+        let ser = format!("ser_{}", f.ident);
+        let (ty, attrs) = match (f.required, f.nullable) {
+            (true, false) => (
+                ty,
+                quote!(#[serde(deserialize_with = #de, serialize_with = #ser)]),
+            ),
+            (true, true) => (
+                quote!(Option<#ty>),
+                quote!(#[serde(deserialize_with = #de, serialize_with = #ser)]),
+            ),
+            (false, false) => (
+                quote!(Option<#ty>),
+                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "Option::is_none")]),
+            ),
+            (false, true) => (
+                quote!(rt::Presence<#ty>),
+                quote!(#[serde(default, deserialize_with = #de, serialize_with = #ser, skip_serializing_if = "rt::Presence::is_absent")]),
+            ),
+        };
+        return quote! {
+            #doc
+            #rename
+            #attrs
+            pub #name: #ty,
+        };
+    }
     let (ty, attrs) = match (f.required, f.nullable) {
         (true, false) if raw => (ty, quote!(#[serde(deserialize_with = #de)])),
         (true, false) => (ty, quote!()),
@@ -980,7 +1089,7 @@ pub fn constraint_checks(
 /// matter. Linear in the array's size either way.
 fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream {
     let hashable = match resolve(item, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::Format(_) => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(
@@ -992,8 +1101,24 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
         ),
         _ => false,
     };
+    // Arrays of typed formats (at any depth) are `Hash + Eq` too, and compare as values like
+    // typed items do.
+    fn typed_vecs(ty: &Ty, models: &Models) -> bool {
+        match resolve(ty, models) {
+            Ty::Format(_) => true,
+            Ty::Vec(inner) => typed_vecs(inner, models),
+            _ => false,
+        }
+    }
+    let hashable = hashable || typed_vecs(item, models);
     match resolve(item, models) {
         _ if hashable => quote!(rt::check_unique(&p, v.iter(), #errors);),
+        // Other values holding typed formats (maps of them) are compared as the JSON they are
+        // written as.
+        _ if wire_tokens(item, models).is_some() => {
+            let wire = wire_tokens(item, models);
+            quote!(rt::check_unique(&p, v.iter().map(|x| rt::canonical(&rt::Ser::<#wire>::new(x))), #errors);)
+        }
         Ty::F32 => {
             quote!(rt::check_unique(&p, v.iter().map(|x| rt::float_key(f64::from(*x))), #errors);)
         }
@@ -1077,6 +1202,50 @@ fn raw_unique_fn(f: &Field, models: &Models) -> Option<TokenStream> {
     })
 }
 
+/// `fn de_<field>` and `fn ser_<field>` for a field holding typed formats: they read and write
+/// it through `rt::Wire`, in the field's shape (`Option`, `Presence`, ...).
+fn wire_fns(f: &Field, models: &Models) -> Option<TokenStream> {
+    if f.boxed {
+        return None;
+    }
+    let wire = wire_tokens(&f.ty, models)?;
+    let de = quote::format_ident!("de_{}", f.ident);
+    let ser = quote::format_ident!("ser_{}", f.ident);
+    let ty = ty_tokens(&f.ty, &quote!());
+    let (out, read, write) = match (f.required, f.nullable) {
+        (true, false) => (
+            ty.clone(),
+            quote!(<#wire as rt::Wire>::de(d)),
+            quote!(<#wire as rt::Wire>::ser(v, s)),
+        ),
+        (true, true) => (
+            quote!(Option<#ty>),
+            quote!(<Option<#wire> as rt::Wire>::de(d)),
+            quote!(<Option<#wire> as rt::Wire>::ser(v, s)),
+        ),
+        // Only called when the key is there: `null` is an error.
+        (false, false) => (
+            quote!(Option<#ty>),
+            quote!(rt::non_null_wire::<D, #wire>(d)),
+            quote!(<Option<#wire> as rt::Wire>::ser(v, s)),
+        ),
+        (false, true) => (
+            quote!(rt::Presence<#ty>),
+            quote!(<rt::Presence<#wire> as rt::Wire>::de(d)),
+            quote!(<rt::Presence<#wire> as rt::Wire>::ser(v, s)),
+        ),
+    };
+    Some(quote! {
+        fn #de<'de, D: serde::Deserializer<'de>>(d: D) -> Result<#out, D::Error> {
+            #read
+        }
+
+        fn #ser<S: serde::Serializer>(v: &#out, s: S) -> Result<S::Ok, S::Error> {
+            #write
+        }
+    })
+}
+
 /// Whether a value of this type is, or directly holds (in arrays and maps), a float.
 fn contains_float(ty: &Ty, models: &Models) -> bool {
     match resolve(ty, models) {
@@ -1154,6 +1323,7 @@ fn default_accessor(f: &Field, models: &Models) -> Option<(TokenStream, TokenStr
     let copy = !f.boxed
         && match resolve(&f.ty, models) {
             Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 => true,
+            Ty::Format(format) => format.is_copy(),
             Ty::Named(n) => matches!(
                 models.get(n).map(|m| &m.kind),
                 Some(
@@ -1214,6 +1384,16 @@ fn default_expr(ty: &Ty, value: &serde_json::Value, models: &Models) -> TokenStr
     };
     match (resolved, value) {
         (Ty::String, serde_json::Value::String(s)) => quote!(String::from(#s)),
+        (Ty::Format(format), serde_json::Value::String(s)) => {
+            let ty = format_tokens(*format);
+            quote!(rt::parse_format::<#ty>(#s).expect("crabspec checked this default when generating"))
+        }
+        // Arrays and maps of typed formats are read through `rt::Wire`.
+        _ if wire_tokens(ty, models).is_some() => {
+            let wire = wire_tokens(ty, models);
+            let text = value.to_string();
+            quote!(serde_json::from_str::<rt::De<#wire>>(#text).expect("crabspec checked this default when generating").0)
+        }
         (Ty::Bool, serde_json::Value::Bool(b)) => quote!(#b),
         (Ty::I32, v) if v.as_i64().is_some() => {
             let lit = Literal::i32_suffixed(v.as_i64().unwrap_or_default() as i32);
@@ -1274,13 +1454,8 @@ fn string_checks(c: &Constraints, errors: &TokenStream, patterns: &TokenStream) 
         quote!(rt::check_pattern(&p, #patterns #name.is_match(v), #pattern, #errors);)
     });
     let format = c.formats.iter().map(|format| {
-        let format = match format {
-            StringFormat::DateTime => quote!(rt::Format::DateTime),
-            StringFormat::Date => quote!(rt::Format::Date),
-            StringFormat::Time => quote!(rt::Format::Time),
-            StringFormat::Uuid => quote!(rt::Format::Uuid),
-        };
-        quote!(rt::check_format(&p, v, #format, #errors);)
+        let variant = quote::format_ident!("{}", format.rt_variant());
+        quote!(rt::check_format(&p, v, rt::Format::#variant, #errors);)
     });
     quote!(#length #(#pattern)* #(#format)*)
 }

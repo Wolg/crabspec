@@ -7,6 +7,7 @@ src/api/                 generated: don't edit, regenerate from the spec
   AGENTS.md, CLAUDE.md   instructions for coding agents
   mod.rs
   rt.rs                  runtime: validation, errors, auth helpers
+  formats.rs             only with `--format-types chrono`, `time` or `uuid`: reads and writes those types
   server/mod.rs          router(), the Security trait, the Operation enum
   server/todos.rs        TodosApi, request and response types, handlers (one file per tag)
   models/mod.rs          re-exports every model

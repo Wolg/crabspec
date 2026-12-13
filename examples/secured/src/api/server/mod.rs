@@ -351,30 +351,45 @@ pub fn router<S>(service: Arc<S>) -> Router
 where
     S: Send + Sync + 'static + DefaultApi,
 {
+    router_with_problems(service, rt::DefaultRenderer)
+}
+/// Like [`router`], with requests that don't match the spec (and failed
+/// authentication) answered by `problems` instead of crabspec's default JSON. See
+/// [`rt::ProblemRenderer`].
+pub fn router_with_problems<S, P>(service: Arc<S>, problems: P) -> Router
+where
+    S: Send + Sync + 'static + DefaultApi,
+    P: rt::ProblemRenderer,
+{
     Router::new()
         .without_v07_checks()
-        .route("/health", axum::routing::get(default::handle_health::<S>))
-        .route("/me", axum::routing::get(default::handle_me::<S>))
-        .route("/admin/stats", axum::routing::get(default::handle_admin_stats::<S>))
-        .route("/feed", axum::routing::get(default::handle_feed::<S>))
-        .route("/uploads", axum::routing::post(default::handle_upload::<S>))
-        .route("/partner", axum::routing::get(default::handle_partner::<S>))
-        .route("/tls", axum::routing::get(default::handle_tls_only::<S>))
-        .route("/combo", axum::routing::get(default::handle_combo::<S>))
-        .route("/self", axum::routing::get(default::handle_self_::<S>))
+        .route("/health", axum::routing::get(default::handle_health::<S, P>))
+        .route("/me", axum::routing::get(default::handle_me::<S, P>))
+        .route("/admin/stats", axum::routing::get(default::handle_admin_stats::<S, P>))
+        .route("/feed", axum::routing::get(default::handle_feed::<S, P>))
+        .route("/uploads", axum::routing::post(default::handle_upload::<S, P>))
+        .route("/partner", axum::routing::get(default::handle_partner::<S, P>))
+        .route("/tls", axum::routing::get(default::handle_tls_only::<S, P>))
+        .route("/combo", axum::routing::get(default::handle_combo::<S, P>))
+        .route("/self", axum::routing::get(default::handle_self_::<S, P>))
         .route(
             "/authenticate-feed",
-            axum::routing::get(default::handle_authenticate_feed::<S>),
+            axum::routing::get(default::handle_authenticate_feed::<S, P>),
         )
-        .route("/build-me", axum::routing::get(default::handle_build_me::<S>))
+        .route("/build-me", axum::routing::get(default::handle_build_me::<S, P>))
         .route(
             "/partial-undeclared",
-            axum::routing::get(default::handle_partial_undeclared::<S>),
+            axum::routing::get(default::handle_partial_undeclared::<S, P>),
         )
         .route(
             "/cookie-optional",
-            axum::routing::get(default::handle_cookie_optional::<S>),
+            axum::routing::get(default::handle_cookie_optional::<S, P>),
         )
-        .route("/reports", axum::routing::get(default::handle_reports::<S>))
-        .with_state(service)
+        .route("/reports", axum::routing::get(default::handle_reports::<S, P>))
+        .with_state(
+            Arc::new(rt::RouterState {
+                service,
+                problems,
+            }),
+        )
 }

@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Problems
+  version: 1.0.0
+  description: One operation for every kind of request crabspec rejects.
+paths:
+  /todos/{id}.json:
+    put:
+      operationId: putTodo
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: limit, in: query, required: true, schema: {type: integer, maximum: 10}}
+        - {name: X-Trace, in: header, schema: {type: string}}
+        - name: filter
+          in: query
+          style: deepObject
+          schema:
+            type: object
+            properties:
+              user_id: {type: integer}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Todo"}
+      responses:
+        "204": {description: Stored.}
+  /secret:
+    get:
+      operationId: secret
+      security: [{bearer: []}]
+      responses:
+        "204": {description: Seen.}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    Todo:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: {type: string, minLength: 2}
+        tags:
+          type: array
+          items: {type: string, maxLength: 3}

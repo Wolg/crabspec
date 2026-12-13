@@ -21,11 +21,11 @@ crabspec generate openapi.json -o src/api --module
 
 - Implement each `*Api` trait on your service type, in your own files outside this directory. `crabspec scaffold` writes a stub for every operation.
 - Write methods as plain `async fn(&self, ctx, request)`: `request` is the typed input, `ctx.auth` the caller, `ctx.parts` the raw request (headers, extensions). Build responses with the `*Response` constructors (`ReadResponse::ok(body)`, `.with_etag(..)`); the status code, headers and JSON are handled for you.
-- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, date/time/uuid formats). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under "Not enforced" below.
+- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, formats such as date-time, uuid and email). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under "Not enforced" below.
 - For failures the spec doesn't describe, return `Err(...)`. With `type Error = rt::Error`, `?` works on any std error and answers 500 without leaking details.
 - Every trait method must be implemented: an operation added to the spec is a compile error until it has a handler. `crabspec scaffold` writes stubs that answer `501 Not Implemented` until filled in.
 - Secured operations need the `Security` trait. crabspec extracts each credential; your methods decide who it belongs to and return `rt::AuthError::Invalid` (401) or `Forbidden` (403). The caller arrives as `ctx.auth`.
-- Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual.
+- Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual. To answer rejected requests (400/401/403/413/415/422) in your own format, use `router_with_problems(service, renderer)` with an `rt::ProblemRenderer`.
 
 ## Operations
 

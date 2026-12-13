@@ -1,0 +1,153 @@
+openapi: 3.1.0
+info:
+  title: String formats
+  version: "1"
+# Generated three ways by the fixture tests: plain (validated `String`s), with
+# `--format-types chrono,uuid,ip,bytes` and with `--format-types time,uuid`.
+paths:
+  /events/{id}:
+    get:
+      tags: [events]
+      operationId: getEvent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {$ref: "#/components/schemas/Id"}
+        - name: date
+          in: query
+          schema: {type: string, format: date}
+        - name: days
+          in: query
+          explode: true
+          schema:
+            type: array
+            items: {type: string, format: date}
+        - name: since
+          in: query
+          schema: {type: string, format: date, default: "2024-01-01"}
+        # Defaults that don't fit their schema are dropped (with a warning) instead of
+        # failing every request that leaves the parameter out.
+        - name: until
+          in: query
+          schema: {type: string, format: date, default: "2024-02-30"}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, default: 0}
+        - name: X-Request-Time
+          in: header
+          schema: {type: string, format: date-time}
+      responses:
+        "200":
+          description: The event.
+          headers:
+            Last-Modified-At:
+              schema: {type: string, format: date-time}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Event"}
+    put:
+      tags: [events]
+      operationId: putEvent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Event"}
+      responses:
+        "200":
+          description: The event as stored.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Event"}
+  /ids:
+    post:
+      tags: [events]
+      operationId: echoIds
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/Id"}
+      responses:
+        "200":
+          description: The same ids.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string, format: uuid}
+components:
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    Event:
+      type: object
+      required: [id, at, day, stamp, ip]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        at: {type: string, format: date-time}
+        day: {type: string, format: date}
+        stamp: {type: [string, "null"], format: date-time}
+        ends: {type: string, format: date-time}
+        note: {type: [string, "null"], format: date}
+        ip: {type: string, format: ipv4}
+        ip6: {type: string, format: ipv6}
+        data: {type: string, format: byte}
+        related:
+          type: array
+          uniqueItems: true
+          items: {$ref: "#/components/schemas/Id"}
+        groups:
+          type: array
+          uniqueItems: true
+          items:
+            type: array
+            items: {type: string, format: uuid}
+        schedules:
+          type: array
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: {type: string, format: date}
+        calendar:
+          type: object
+          additionalProperties: {type: string, format: date}
+        # Formats that stay `String`s in every mode.
+        time: {type: string, format: time}
+        email: {type: string, format: email}
+        host: {type: string, format: hostname}
+        link: {type: string, format: uri}
+        # Text constraints keep a format a `String`, even with --format-types.
+        shortId:
+          allOf: [{$ref: "#/components/schemas/Id"}]
+          maxLength: 36
+        lowerId: {type: string, format: uuid, pattern: "^[0-9a-f-]+$"}
+        # Defaults, typed too.
+        start: {type: string, format: date, default: "2024-01-01"}
+        owner: {type: string, format: uuid, default: "00000000-0000-4000-8000-000000000000"}
+        hosts:
+          type: array
+          items: {type: string, format: ipv4}
+          default: ["127.0.0.1"]
+        badDefault: {type: string, format: date, default: "2024-02-30"}
+        when: {$ref: "#/components/schemas/When"}
+    # Extra keys hold typed values.
+    Tags:
+      type: object
+      properties:
+        name: {type: string}
+      additionalProperties: {type: string, format: uuid}
+    # A union with a typed variant.
+    When:
+      oneOf:
+        - {type: string, format: date-time}
+        - {type: integer}

@@ -14,7 +14,15 @@ Requests are checked against the spec before your handler runs. A request that f
 - **Objects**: `additionalProperties: false` rejects keys the schema doesn't declare (see [Unknown properties](#unknown-properties)).
 - **Enums and constants**: only the spec's values.
 - **Patterns**: `pattern` is read as an ECMAScript regular expression with the `u` flag, as most JSON Schema validators do, and translated so Rust matches exactly the same strings (`\d` is ASCII digits; `.` stops at every line terminator). Each pattern is compiled once. Patterns that can't be expressed in Rust's regex dialect (lookaround, backreferences) are reported when generating and are not enforced.
-- **Formats**: `date-time`, `date` and `time` (RFC 3339, with real month lengths and leap years) and `uuid`.
+- **Formats** (also when they are Rust types, see [String formats](types.md#string-formats)). Every check is linear in the length of the value and needs no extra dependency:
+  - `date-time`, `date` and `time`: RFC 3339, with real month lengths and leap years. A date-time needs `T` (or `t`) and an offset (`Z` or `+01:00`); so does a `time`. A leap second is accepted only at the end of a UTC day (`23:59:60Z`).
+  - `uuid`: `8-4-4-4-12` hexadecimal digits, either case.
+  - `ipv4`: four decimal numbers from 0 to 255, without leading zeros (`01.2.3.4` is rejected: some parsers read it as octal).
+  - `ipv6`: RFC 4291 text forms (`2001:db8::1`, `::ffff:192.0.2.1`), without a zone (`%eth0`).
+  - `hostname`: RFC 1123: dot-separated labels of ASCII letters, digits and hyphens, 1 to 63 characters each, not starting or ending with a hyphen, 253 characters in all. A trailing dot is rejected, and A-labels (`xn--...`) aren't checked as punycode.
+  - `email`: a pragmatic RFC 5321 check, ASCII only: a dot-atom local part (`first.last+tag`, no leading, trailing or double dots) or a quoted one (`"a b"`), at most 64 characters; `@`; a host name as above or an address literal (`[192.0.2.1]`, `[IPv6:2001:db8::1]`); 254 characters in all. Whether the domain exists or accepts mail isn't checked: send a confirmation email for that.
+  - `uri`: an absolute RFC 3986 URI: a scheme, then an optional `//authority` (user info, a host name, IPv4 address or `[IPv6]` literal, a numeric port), a path, a query and a fragment, each made of the characters RFC 3986 allows there, with valid `%XX` escapes. ASCII only, so internationalized URIs (`iri`) fail; relative references (`/a/b`) fail too.
+  - `byte`: base64 as RFC 4648 defines it: the standard alphabet (`+`, `/`), padded with `=` to a multiple of 4 characters, no line breaks or spaces, and the bits a padded end leaves over must be zero (`Zg==`, not `Zh==`), so every byte string has one encoding.
 
 These checks apply to parameters and to model properties: on a field, next to a `$ref` (they add to the referenced schema's), on array items and map values, at any depth.
 
@@ -22,7 +30,7 @@ These checks apply to parameters and to model properties: on a field, next to a 
 
 - Constraints directly on a request body's root schema.
 - Unknown keys in objects that aren't closed with `additionalProperties: false`: they are ignored.
-- `email`, `uri` and other formats beyond the four above.
+- Formats beyond those above (`uri-reference`, `iri`, `idn-email`, `idn-hostname`, `json-pointer`, `regex`, `duration`, ...): any string is accepted.
 - Patterns that need lookaround or backreferences.
 
 crabspec prints a warning when generating for some of these (unsupported patterns, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`. The warnings aren't an exhaustive report: keywords crabspec doesn't know are ignored silently. See [Limitations](limitations.md).
@@ -51,7 +59,7 @@ crabspec's request-validation and authentication errors are JSON, with a `title`
 
 Bodies are read after authentication, through Axum's body extractor, so its limit applies: 2 MB by default, changed with Axum's `DefaultBodyLimit` layer (`router.layer(DefaultBodyLimit::max(10 << 20))`). An oversized body is a `413` in the same JSON format. Axum's own path and query rejections (for example, invalid UTF-8 in a path parameter) are plain text.
 
-Messages are plain: ``expected an integer, got `abc` ``. Paths point at the exact field, such as `body.owner.name`. At most 100 errors are reported per request; the last entry says when more were found.
+Messages are plain: ``expected an integer, got `abc` ``. Paths point at the exact field, such as `body.owner.name`, or `filter.user_id` for a property of an [object query parameter](implementing.md#object-query-parameters). At most 100 errors are reported per request; the last entry says when more were found.
 
 A body whose schema is an object must be a JSON object: `["Rex", 3]` is rejected even though it lists the fields in order.
 
@@ -71,6 +79,43 @@ A key that a closed object (`additionalProperties: false`) doesn't declare is a 
 It is found while the body is parsed, like a missing field or a value of the wrong type, so it is reported the same way: the first one only, and parsing stops there. (Reporting every unknown key together with the constraint errors would need each struct to carry the keys it ignored, or a second pass over the body.) Defaults are never filled in while parsing; see [Types](types.md#defaults).
 
 Requiring `Content-Type` on JSON bodies isn't pedantry: a cross-site `fetch` with a Blob body sends none and needs no CORS preflight, so an operation authenticated by a cookie would otherwise accept it.
+
+### Your own error format
+
+The body above is crabspec's default. To answer in your API's own format (the spec's error schema, or what your clients already parse), pass an `rt::ProblemRenderer` to `router_with_problems` instead of calling `router`:
+
+```rust
+use std::collections::BTreeMap;
+use axum::response::{IntoResponse, Response};
+
+/// `{"message": "...", "errors": {"title": ["..."], "filter.user_id": ["..."]}}`
+struct FieldErrors;
+
+impl rt::ProblemRenderer for FieldErrors {
+    fn render(&self, problem: rt::Problem) -> Response {
+        let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for error in problem.errors {
+            let field = error.segments.iter().map(ToString::to_string).collect::<Vec<_>>().join(".");
+            errors.entry(field).or_default().push(error.message);
+        }
+        let body = serde_json::json!({ "message": problem.title, "errors": errors });
+        (problem.status, axum::Json(body)).into_response()
+    }
+}
+
+let app = api::server::router_with_problems(Arc::new(app), FieldErrors);
+```
+
+A closure works too: `router_with_problems(service, |problem: rt::Problem| ...)`.
+
+The renderer gets every request crabspec rejects, as data rather than a rendered body:
+
+- `problem.status`, and `problem.kind`, an `rt::ProblemKind`: `MissingParameter`, `MalformedParameter` and `InvalidParameters` (400), `MissingBody` and `MalformedBody` (400), `UnsupportedMediaType` (415), `BodyTooLarge` (413), `UnreadableBody` (the status axum's body extractor gave), `BodyMismatch` and `InvalidBody` (422), `Unauthenticated` (401), `Forbidden` (403), `NotFound` (a path segment without the text around its parameter, as in `{sid}.json`), and `MalformedUri` (axum couldn't decode the path or query; plain text by default, as axum sends it).
+- `problem.title`, the one-line summary of the default body.
+- `problem.errors`, one `rt::ValidationError` per problem value. Besides the default body's `path` and `message`, each has a `location` (`rt::Location::Query`, `Body`, ...), `segments` (`["filter", "user_id"]`, or `["tags", 2]` for `body.tags[2]`: body paths don't start with `body`), and a `code` (`rt::ErrorCode::Required`, `MinLength`, `UnknownProperty`, ...; `code.as_str()` is `"min_length"`) for clients that translate messages. For a missing property, `segments` name the property itself, while `path` names the object that lacks it. Missing and malformed parameters have one entry each, though the default body only shows the title.
+- `problem.challenges`, for a `401`: they are added to the rendered response when it is still a `401` and the renderer didn't set `WWW-Authenticate` itself.
+
+The renderer runs only for rejected requests, so the default costs nothing and a custom one costs nothing on requests that pass. It is set for the whole router: every operation and tag answers the same way. It doesn't see what your handlers return (response variants and `type Error` are already yours), nor a `500` from a `Security` method that failed, nor axum's own `404` for an unknown route and `405` for an unknown method (those never reach a generated handler; use `Router::fallback` and `method_not_allowed_fallback`). A renderer that panics takes the request down like a panicking handler: add tower-http's `CatchPanicLayer` if it might.
 
 ## Cost limits
 

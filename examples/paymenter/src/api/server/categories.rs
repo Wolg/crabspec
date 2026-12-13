@@ -126,20 +126,31 @@ pub trait CategoriesApi: Security {
         request: CategoriesShowRequest,
     ) -> impl Future<Output = Result<CategoriesShowResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_categories_index<S: CategoriesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_categories_index<S: CategoriesApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CategoriesIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_categories_index(&*service, &parts.headers, &[])
+        let auth = match authenticate_categories_index(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -147,11 +158,11 @@ pub(super) async fn handle_categories_index<S: CategoriesApi>(
         };
         let request = match build_categories_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CategoriesApi>::index(&service, ctx, request).await {
+        let response = match <S as CategoriesApi>::index(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -162,8 +173,9 @@ pub(super) async fn handle_categories_index<S: CategoriesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_categories_index<S: Security>(
+async fn authenticate_categories_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -183,15 +195,17 @@ async fn authenticate_categories_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_categories_index(
     __query: &[(String, String)],
@@ -237,14 +251,15 @@ fn build_categories_index(
         filter_slug,
     })
 }
-pub(super) async fn handle_categories_show<S: CategoriesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_categories_show<S: CategoriesApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CategoriesShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -252,13 +267,28 @@ pub(super) async fn handle_categories_show<S: CategoriesApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_categories_show(&*service, &parts.headers, &[])
+        let auth = match authenticate_categories_show(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -266,11 +296,11 @@ pub(super) async fn handle_categories_show<S: CategoriesApi>(
         };
         let request = match build_categories_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CategoriesApi>::show(&service, ctx, request).await {
+        let response = match <S as CategoriesApi>::show(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -281,8 +311,9 @@ pub(super) async fn handle_categories_show<S: CategoriesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_categories_show<S: Security>(
+async fn authenticate_categories_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -302,15 +333,17 @@ async fn authenticate_categories_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_categories_show(
     __path: &[(String, String)],

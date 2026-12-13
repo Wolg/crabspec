@@ -308,6 +308,11 @@ fn lower_params(
                 "{type_prefix}: path parameter `{name}` isn't marked `required: true`; path parameters are always required"
             ));
         }
+        if str_field(&p, "style") == Some("deepObject") && location != ParamLocation::Query {
+            l.warnings.push(format!(
+                "{type_prefix}: parameter `{name}` has `style: deepObject`, which applies to query parameters only; ignored"
+            ));
+        }
         let (plain, _) = strip_null(&schema);
         let style_form = str_field(&p, "style").is_none_or(|s| s == "form");
         params.push(Param {
@@ -322,6 +327,7 @@ fn lower_params(
                 .get("explode")
                 .and_then(Value::as_bool)
                 .unwrap_or(style_form),
+            deep_object: str_field(&p, "style") == Some("deepObject"),
             constraints: c,
             doc: str_field(&p, "description").map(str::to_string),
             route_name: name.to_string(),

@@ -54,9 +54,52 @@ pub struct CreateRequest {
 
 - Path, query, header and cookie parameters are parsed into their types. Required parameters and parameters with a `default` are plain values; other optional parameters are `Option`.
 - Query arrays follow the parameter's `explode`: repeated keys (`?ids=1&ids=2`) with `explode: true`, the default when `style` is omitted or is `form`, or comma-separated values (`?ids=1,2`) with `explode: false`.
+- Query objects (a parameter whose schema is an object or a map) are read from several keys, as the parameter's `style` says, into the schema's struct or a `HashMap<String, T>` for `additionalProperties`. See [Object query parameters](#object-query-parameters).
 - A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Non-JSON bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
 
 By the time your method runs, everything in the request has passed the spec's checks. See [Validation](validation.md) for what is checked.
+
+### Object query parameters
+
+```yaml
+- name: filter
+  in: query
+  style: deepObject
+  explode: true
+  schema:
+    type: object
+    properties:
+      status: { type: string, enum: [paid, open] }
+      user_id: { type: integer }
+```
+
+`?filter[status]=paid&filter[user_id]=3` arrives as `filter: Option<models::ListOrdersFilter>` with `status: Some(Paid)` and `user_id: Some(3)`. A schema with only `additionalProperties` (the `filter[...]` of query builders that accept any column) arrives as a `HashMap<String, T>`.
+
+| `style` | Query | Notes |
+|---|---|---|
+| `deepObject` | `?filter[status]=paid&filter[user_id]=3` | Other keys are ignored, `filter=x` included. |
+| `form` (the default), `explode: true` (the default) | `?status=paid&user_id=3` | The properties are top-level keys. The object gets every key no other parameter claims: not another parameter's name, a query API key, `name[...]` of a deepObject parameter, or a property only another exploded object declares. A property two exploded objects both declare goes to both; an open map takes every unclaimed key. |
+| `form`, `explode: false` | `?filter=status,paid,user_id,3` | Keys and values alternate; neither can contain a comma. |
+
+- Each value is read as its property's type asks: `3` for an integer, `paid` for a string or a string enum, `true` or `false` for a boolean. Properties typed as a union or as untyped JSON receive the text as a string.
+- OpenAPI doesn't define arrays inside a `deepObject`. crabspec reads a repeated key as an array, in the order sent: `filter[ids]=1&filter[ids]=2`, and PHP's `filter[ids][]=1&filter[ids][]=2`, are both `ids: [1, 2]`. A repeated key for a property that isn't an array is a `400` ("expected one value, got 2"), never silently the first or last.
+- Nested objects (`filter[user][id]=3`) aren't defined by OpenAPI either, and are a `400`, as is an empty property name (`filter[]=x`, or `?color=,1`).
+- Numbers and booleans are read exactly as plain parameters are: `05` and `+5` aren't integers.
+- Unknown keys follow `additionalProperties`: ignored by default, a typed map entry when it has a schema (declared properties and `additionalProperties` together work too), and a `400` with `additionalProperties: false`.
+- Careful with a closed (`additionalProperties: false`) object in the default `form` style: it receives every key no other parameter claims, so `?utm_source=mail` or a cache-busting `?_=123` is a `400`. Use `deepObject`, or leave the object open, when clients may add their own keys.
+- With `--format-types`, typed properties and map values (dates, UUIDs, IPs) are parsed into their types.
+- The object is absent (`None`) when no key of its own was sent; a `required` object must have at least one. Its required properties are checked like a body's.
+- Values are validated like any parameter, at the parameter's name and then the property: `filter.user_id`. See [Validation](validation.md#error-responses).
+
+The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
+
+### Upgrading: breaking changes in `rt`
+
+Rejections became data for [your own error format](validation.md#your-own-error-format), which changed three `rt` items:
+
+- `rt::ValidationError` has new fields (`location`, `segments`, `code`): build one with `ValidationError::new(&path, rt::ErrorCode::Invalid, message)` instead of a struct literal.
+- `rt::Path` has new variants (`Body`, `Param`): a `match` on it needs a `_` arm.
+- `rt::Problem::new` takes the `rt::ProblemKind` first: `Problem::new(kind, status, title)`.
 
 ## Responses
 
@@ -129,7 +172,7 @@ pub struct App {
 }
 ```
 
-`api::server::router(Arc::new(app))` returns an `axum::Router` with every operation routed; the scaffold wraps it as `handlers::router(app)`. It is a plain Axum router, so tower layers (tracing, CORS, compression, timeouts) attach as usual:
+`api::server::router(Arc::new(app))` returns an `axum::Router` with every operation routed; the scaffold wraps it as `handlers::router(app)`. `api::server::router_with_problems(Arc::new(app), renderer)` does the same with your own format for the requests crabspec rejects; see [Your own error format](validation.md#your-own-error-format). It is a plain Axum router, so tower layers (tracing, CORS, compression, timeouts) attach as usual:
 
 ```rust
 let app = handlers::router(App::new(pool)).layer(tower_http::trace::TraceLayer::new_for_http());

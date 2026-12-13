@@ -834,121 +834,138 @@ where
         + ProductsApi + ServicesApi + CreditsApi + InvoicesApi + InvoiceItemsApi
         + TicketsApi + TicketMessagesApi,
 {
+    router_with_problems(service, rt::DefaultRenderer)
+}
+/// Like [`router`], with requests that don't match the spec (and failed
+/// authentication) answered by `problems` instead of crabspec's default JSON. See
+/// [`rt::ProblemRenderer`].
+pub fn router_with_problems<S, P>(service: Arc<S>, problems: P) -> Router
+where
+    S: Send + Sync + 'static + AffiliatesApi + CategoriesApi + UsersApi + OrdersApi
+        + ProductsApi + ServicesApi + CreditsApi + InvoicesApi + InvoiceItemsApi
+        + TicketsApi + TicketMessagesApi,
+    P: rt::ProblemRenderer,
+{
     Router::new()
         .without_v07_checks()
         .route(
             "/v1/admin/affiliates",
-            axum::routing::get(affiliates::handle_affiliates_index::<S>)
-                .post(affiliates::handle_affiliates_store::<S>),
+            axum::routing::get(affiliates::handle_affiliates_index::<S, P>)
+                .post(affiliates::handle_affiliates_store::<S, P>),
         )
         .route(
             "/v1/admin/affiliates/{affiliate}",
-            axum::routing::get(affiliates::handle_affiliates_show::<S>)
-                .put(affiliates::handle_affiliates_update::<S>)
-                .delete(affiliates::handle_affiliates_destroy::<S>),
+            axum::routing::get(affiliates::handle_affiliates_show::<S, P>)
+                .put(affiliates::handle_affiliates_update::<S, P>)
+                .delete(affiliates::handle_affiliates_destroy::<S, P>),
         )
         .route(
             "/v1/admin/categories",
-            axum::routing::get(categories::handle_categories_index::<S>),
+            axum::routing::get(categories::handle_categories_index::<S, P>),
         )
         .route(
             "/v1/admin/categories/{category}",
-            axum::routing::get(categories::handle_categories_show::<S>),
+            axum::routing::get(categories::handle_categories_show::<S, P>),
         )
         .route(
             "/v1/admin/users",
-            axum::routing::get(users::handle_users_index::<S>)
-                .post(users::handle_users_store::<S>),
+            axum::routing::get(users::handle_users_index::<S, P>)
+                .post(users::handle_users_store::<S, P>),
         )
         .route(
             "/v1/admin/users/{user}",
-            axum::routing::get(users::handle_users_show::<S>)
-                .put(users::handle_users_update::<S>)
-                .delete(users::handle_users_destroy::<S>),
+            axum::routing::get(users::handle_users_show::<S, P>)
+                .put(users::handle_users_update::<S, P>)
+                .delete(users::handle_users_destroy::<S, P>),
         )
         .route(
             "/v1/admin/orders",
-            axum::routing::get(orders::handle_orders_index::<S>)
-                .post(orders::handle_orders_store::<S>),
+            axum::routing::get(orders::handle_orders_index::<S, P>)
+                .post(orders::handle_orders_store::<S, P>),
         )
         .route(
             "/v1/admin/orders/{order}",
-            axum::routing::get(orders::handle_orders_show::<S>)
-                .put(orders::handle_orders_update::<S>)
-                .delete(orders::handle_orders_destroy::<S>),
+            axum::routing::get(orders::handle_orders_show::<S, P>)
+                .put(orders::handle_orders_update::<S, P>)
+                .delete(orders::handle_orders_destroy::<S, P>),
         )
         .route(
             "/v1/admin/products",
-            axum::routing::get(products::handle_products_index::<S>),
+            axum::routing::get(products::handle_products_index::<S, P>),
         )
         .route(
             "/v1/admin/products/{product}",
-            axum::routing::get(products::handle_products_show::<S>),
+            axum::routing::get(products::handle_products_show::<S, P>),
         )
         .route(
             "/v1/admin/services",
-            axum::routing::get(services::handle_services_index::<S>)
-                .post(services::handle_services_store::<S>),
+            axum::routing::get(services::handle_services_index::<S, P>)
+                .post(services::handle_services_store::<S, P>),
         )
         .route(
             "/v1/admin/services/{service}",
-            axum::routing::get(services::handle_services_show::<S>)
-                .put(services::handle_services_update::<S>)
-                .delete(services::handle_services_destroy::<S>),
+            axum::routing::get(services::handle_services_show::<S, P>)
+                .put(services::handle_services_update::<S, P>)
+                .delete(services::handle_services_destroy::<S, P>),
         )
         .route(
             "/v1/admin/credits",
-            axum::routing::get(credits::handle_credits_index::<S>)
-                .post(credits::handle_credits_store::<S>),
+            axum::routing::get(credits::handle_credits_index::<S, P>)
+                .post(credits::handle_credits_store::<S, P>),
         )
         .route(
             "/v1/admin/credits/{credit}",
-            axum::routing::get(credits::handle_credits_show::<S>)
-                .put(credits::handle_credits_update::<S>)
-                .delete(credits::handle_credits_destroy::<S>),
+            axum::routing::get(credits::handle_credits_show::<S, P>)
+                .put(credits::handle_credits_update::<S, P>)
+                .delete(credits::handle_credits_destroy::<S, P>),
         )
         .route(
             "/v1/admin/invoices",
-            axum::routing::get(invoices::handle_invoices_index::<S>)
-                .post(invoices::handle_invoices_store::<S>),
+            axum::routing::get(invoices::handle_invoices_index::<S, P>)
+                .post(invoices::handle_invoices_store::<S, P>),
         )
         .route(
             "/v1/admin/invoices/{invoice}",
-            axum::routing::get(invoices::handle_invoices_show::<S>)
-                .put(invoices::handle_invoices_update::<S>)
-                .delete(invoices::handle_invoices_destroy::<S>),
+            axum::routing::get(invoices::handle_invoices_show::<S, P>)
+                .put(invoices::handle_invoices_update::<S, P>)
+                .delete(invoices::handle_invoices_destroy::<S, P>),
         )
         .route(
             "/v1/admin/invoice-items",
-            axum::routing::get(invoice_items::handle_invoice_items_index::<S>)
-                .post(invoice_items::handle_invoice_items_store::<S>),
+            axum::routing::get(invoice_items::handle_invoice_items_index::<S, P>)
+                .post(invoice_items::handle_invoice_items_store::<S, P>),
         )
         .route(
             "/v1/admin/invoice-items/{invoiceItem}",
-            axum::routing::get(invoice_items::handle_invoice_items_show::<S>)
-                .put(invoice_items::handle_invoice_items_update::<S>)
-                .delete(invoice_items::handle_invoice_items_destroy::<S>),
+            axum::routing::get(invoice_items::handle_invoice_items_show::<S, P>)
+                .put(invoice_items::handle_invoice_items_update::<S, P>)
+                .delete(invoice_items::handle_invoice_items_destroy::<S, P>),
         )
         .route(
             "/v1/admin/tickets",
-            axum::routing::get(tickets::handle_tickets_index::<S>)
-                .post(tickets::handle_tickets_store::<S>),
+            axum::routing::get(tickets::handle_tickets_index::<S, P>)
+                .post(tickets::handle_tickets_store::<S, P>),
         )
         .route(
             "/v1/admin/tickets/{ticket}",
-            axum::routing::get(tickets::handle_tickets_show::<S>)
-                .put(tickets::handle_tickets_update::<S>)
-                .delete(tickets::handle_tickets_destroy::<S>),
+            axum::routing::get(tickets::handle_tickets_show::<S, P>)
+                .put(tickets::handle_tickets_update::<S, P>)
+                .delete(tickets::handle_tickets_destroy::<S, P>),
         )
         .route(
             "/v1/admin/ticket-messages",
-            axum::routing::get(ticket_messages::handle_ticket_messages_index::<S>)
-                .post(ticket_messages::handle_ticket_messages_store::<S>),
+            axum::routing::get(ticket_messages::handle_ticket_messages_index::<S, P>)
+                .post(ticket_messages::handle_ticket_messages_store::<S, P>),
         )
         .route(
             "/v1/admin/ticket-messages/{ticketMessage}",
-            axum::routing::get(ticket_messages::handle_ticket_messages_show::<S>)
-                .delete(ticket_messages::handle_ticket_messages_destroy::<S>),
+            axum::routing::get(ticket_messages::handle_ticket_messages_show::<S, P>)
+                .delete(ticket_messages::handle_ticket_messages_destroy::<S, P>),
         )
-        .with_state(service)
+        .with_state(
+            Arc::new(rt::RouterState {
+                service,
+                problems,
+            }),
+        )
 }

@@ -132,17 +132,33 @@ pub fn router<S>(service: Arc<S>) -> Router
 where
     S: Send + Sync + 'static + TodosApi,
 {
+    router_with_problems(service, rt::DefaultRenderer)
+}
+/// Like [`router`], with requests that don't match the spec (and failed
+/// authentication) answered by `problems` instead of crabspec's default JSON. See
+/// [`rt::ProblemRenderer`].
+pub fn router_with_problems<S, P>(service: Arc<S>, problems: P) -> Router
+where
+    S: Send + Sync + 'static + TodosApi,
+    P: rt::ProblemRenderer,
+{
     Router::new()
         .without_v07_checks()
         .route(
             "/todos",
-            axum::routing::get(todos::handle_list::<S>).post(todos::handle_create::<S>),
+            axum::routing::get(todos::handle_list::<S, P>)
+                .post(todos::handle_create::<S, P>),
         )
         .route(
             "/todos/{id}",
-            axum::routing::get(todos::handle_read::<S>)
-                .delete(todos::handle_delete::<S>)
-                .patch(todos::handle_update::<S>),
+            axum::routing::get(todos::handle_read::<S, P>)
+                .delete(todos::handle_delete::<S, P>)
+                .patch(todos::handle_update::<S, P>),
         )
-        .with_state(service)
+        .with_state(
+            Arc::new(rt::RouterState {
+                service,
+                problems,
+            }),
+        )
 }

@@ -15,6 +15,176 @@ pub enum Ty {
     Named(String),
     Vec(Box<Ty>),
     Map(Box<Ty>),
+    /// A string format as a Rust type (`--format-types`), e.g. `uuid::Uuid`.
+    Format(TypedFormat),
+}
+
+/// A string format held as a Rust type instead of a validated `String`. Chosen with
+/// `--format-types`; the generated code reads and writes it through `rt::Wire`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TypedFormat {
+    /// `date-time` as `chrono::DateTime<chrono::FixedOffset>`.
+    ChronoDateTime,
+    /// `date` as `chrono::NaiveDate`.
+    ChronoDate,
+    /// `date-time` as `time::OffsetDateTime`.
+    TimeDateTime,
+    /// `date` as `time::Date`.
+    TimeDate,
+    /// `uuid` as `uuid::Uuid`.
+    Uuid,
+    /// `ipv4` as `std::net::Ipv4Addr`.
+    Ipv4,
+    /// `ipv6` as `std::net::Ipv6Addr`.
+    Ipv6,
+    /// `byte` (base64) as `Vec<u8>`.
+    Bytes,
+}
+
+impl TypedFormat {
+    /// The string format the value is written in.
+    pub fn format(self) -> StringFormat {
+        match self {
+            TypedFormat::ChronoDateTime | TypedFormat::TimeDateTime => StringFormat::DateTime,
+            TypedFormat::ChronoDate | TypedFormat::TimeDate => StringFormat::Date,
+            TypedFormat::Uuid => StringFormat::Uuid,
+            TypedFormat::Ipv4 => StringFormat::Ipv4,
+            TypedFormat::Ipv6 => StringFormat::Ipv6,
+            TypedFormat::Bytes => StringFormat::Byte,
+        }
+    }
+
+    /// The Rust type, as written in generated code.
+    pub fn rust_type(self) -> &'static str {
+        match self {
+            TypedFormat::ChronoDateTime => "::chrono::DateTime<::chrono::FixedOffset>",
+            TypedFormat::ChronoDate => "::chrono::NaiveDate",
+            TypedFormat::TimeDateTime => "::time::OffsetDateTime",
+            TypedFormat::TimeDate => "::time::Date",
+            TypedFormat::Uuid => "::uuid::Uuid",
+            TypedFormat::Ipv4 => "std::net::Ipv4Addr",
+            TypedFormat::Ipv6 => "std::net::Ipv6Addr",
+            TypedFormat::Bytes => "Vec<u8>",
+        }
+    }
+
+    /// The crate the type comes from, when it isn't `std`: `(name, Cargo.toml line)`.
+    pub fn dependency(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            TypedFormat::ChronoDateTime | TypedFormat::ChronoDate => Some((
+                "chrono",
+                "chrono = { version = \"0.4\", default-features = false }",
+            )),
+            TypedFormat::TimeDateTime | TypedFormat::TimeDate => Some((
+                "time",
+                "time = { version = \"0.3\", default-features = false }",
+            )),
+            TypedFormat::Uuid => Some((
+                "uuid",
+                "uuid = { version = \"1\", default-features = false }",
+            )),
+            TypedFormat::Ipv4 | TypedFormat::Ipv6 | TypedFormat::Bytes => None,
+        }
+    }
+
+    /// Whether the Rust type is `Copy`.
+    pub fn is_copy(self) -> bool {
+        self != TypedFormat::Bytes
+    }
+}
+
+/// Which string formats become Rust types (`crabspec generate --format-types`). The default,
+/// none, keeps every format a validated `String` and needs no extra dependency.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FormatTypes {
+    /// `date-time` and `date` (`time` stays a `String`: neither crate has a time of day
+    /// with an offset).
+    pub dates: Option<DateCrate>,
+    /// `uuid` as `uuid::Uuid`.
+    pub uuid: bool,
+    /// `ipv4` and `ipv6` as `std::net::Ipv4Addr` and `Ipv6Addr`.
+    pub ip: bool,
+    /// `byte` (base64) as `Vec<u8>`.
+    pub bytes: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateCrate {
+    Chrono,
+    Time,
+}
+
+impl FormatTypes {
+    /// Parses the `--format-types` list: `chrono` or `time`, `uuid`, `ip`, `bytes`,
+    /// comma-separated.
+    pub fn parse(list: &str) -> Result<FormatTypes, String> {
+        let mut out = FormatTypes::default();
+        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let dates = match item {
+                "chrono" => Some(DateCrate::Chrono),
+                "time" => Some(DateCrate::Time),
+                "uuid" => {
+                    out.uuid = true;
+                    None
+                }
+                "ip" => {
+                    out.ip = true;
+                    None
+                }
+                "bytes" => {
+                    out.bytes = true;
+                    None
+                }
+                other => {
+                    return Err(format!(
+                        "unknown format type `{other}`; expected `chrono`, `time`, `uuid`, `ip` or `bytes`"
+                    ));
+                }
+            };
+            if let Some(dates) = dates {
+                if out.dates.is_some_and(|d| d != dates) {
+                    return Err("choose one of `chrono` and `time` for dates".into());
+                }
+                out.dates = Some(dates);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The canonical `--format-types` value (`chrono,uuid,ip,bytes`), empty for the default.
+    pub fn to_arg(&self) -> String {
+        let mut parts = Vec::new();
+        match self.dates {
+            Some(DateCrate::Chrono) => parts.push("chrono"),
+            Some(DateCrate::Time) => parts.push("time"),
+            None => {}
+        }
+        if self.uuid {
+            parts.push("uuid");
+        }
+        if self.ip {
+            parts.push("ip");
+        }
+        if self.bytes {
+            parts.push("bytes");
+        }
+        parts.join(",")
+    }
+
+    /// The Rust type for a string schema's `format`, when it is to be typed.
+    pub fn typed(&self, format: &str) -> Option<TypedFormat> {
+        match (format, self.dates) {
+            ("date-time", Some(DateCrate::Chrono)) => Some(TypedFormat::ChronoDateTime),
+            ("date", Some(DateCrate::Chrono)) => Some(TypedFormat::ChronoDate),
+            ("date-time", Some(DateCrate::Time)) => Some(TypedFormat::TimeDateTime),
+            ("date", Some(DateCrate::Time)) => Some(TypedFormat::TimeDate),
+            ("uuid", _) if self.uuid => Some(TypedFormat::Uuid),
+            ("ipv4", _) if self.ip => Some(TypedFormat::Ipv4),
+            ("ipv6", _) if self.ip => Some(TypedFormat::Ipv6),
+            ("byte", _) if self.bytes => Some(TypedFormat::Bytes),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -34,7 +204,7 @@ pub struct Constraints {
     /// Regular expressions the string must contain a match for (JSON Schema `pattern`, in
     /// ECMAScript syntax). Several when a `$ref` and its use both declare one.
     pub patterns: Vec<String>,
-    /// String formats crabspec checks (`date-time`, `date`, `time`, `uuid`). A value must
+    /// String formats crabspec checks (`date-time`, `uuid`, `email`, ...). A value must
     /// satisfy all of them (several when a `$ref` and its use declare different ones).
     pub formats: Vec<StringFormat>,
     /// `multipleOf` divisors (several when a `$ref` and its use both declare one). Values
@@ -83,6 +253,84 @@ pub enum StringFormat {
     /// RFC 3339 `full-time`, e.g. `13:02:00+01:00`.
     Time,
     Uuid,
+    /// An RFC 5321 mailbox, checked pragmatically (see `rt::is_email`).
+    Email,
+    /// An RFC 1123 host name.
+    Hostname,
+    Ipv4,
+    Ipv6,
+    /// An absolute RFC 3986 URI.
+    Uri,
+    /// Base64 (OpenAPI's `format: byte`).
+    Byte,
+}
+
+impl StringFormat {
+    /// The format named by a schema's `format`, when crabspec checks it.
+    pub fn from_name(name: &str) -> Option<StringFormat> {
+        Some(match name {
+            "date-time" => StringFormat::DateTime,
+            "date" => StringFormat::Date,
+            "time" => StringFormat::Time,
+            "uuid" => StringFormat::Uuid,
+            "email" => StringFormat::Email,
+            "hostname" => StringFormat::Hostname,
+            "ipv4" => StringFormat::Ipv4,
+            "ipv6" => StringFormat::Ipv6,
+            "uri" => StringFormat::Uri,
+            "byte" => StringFormat::Byte,
+            _ => return None,
+        })
+    }
+
+    /// Whether `s` is in this format (the check the generated `rt` runs).
+    pub fn matches(self, s: &str) -> bool {
+        use crate::rt_formats as f;
+        match self {
+            StringFormat::DateTime => f::is_date_time(s),
+            StringFormat::Date => f::is_date(s),
+            StringFormat::Time => f::is_time(s),
+            StringFormat::Uuid => f::is_uuid(s),
+            StringFormat::Email => f::is_email(s),
+            StringFormat::Hostname => f::is_hostname(s),
+            StringFormat::Ipv4 => f::is_ipv4(s),
+            StringFormat::Ipv6 => f::is_ipv6(s),
+            StringFormat::Uri => f::is_uri(s),
+            StringFormat::Byte => f::is_base64(s),
+        }
+    }
+
+    /// The name the spec uses, as in `format: date-time`.
+    pub fn name(self) -> &'static str {
+        match self {
+            StringFormat::DateTime => "date-time",
+            StringFormat::Date => "date",
+            StringFormat::Time => "time",
+            StringFormat::Uuid => "uuid",
+            StringFormat::Email => "email",
+            StringFormat::Hostname => "hostname",
+            StringFormat::Ipv4 => "ipv4",
+            StringFormat::Ipv6 => "ipv6",
+            StringFormat::Uri => "uri",
+            StringFormat::Byte => "byte",
+        }
+    }
+
+    /// `rt::Format::<variant>`.
+    pub fn rt_variant(self) -> &'static str {
+        match self {
+            StringFormat::DateTime => "DateTime",
+            StringFormat::Date => "Date",
+            StringFormat::Time => "Time",
+            StringFormat::Uuid => "Uuid",
+            StringFormat::Email => "Email",
+            StringFormat::Hostname => "Hostname",
+            StringFormat::Ipv4 => "Ipv4",
+            StringFormat::Ipv6 => "Ipv6",
+            StringFormat::Uri => "Uri",
+            StringFormat::Byte => "Byte",
+        }
+    }
 }
 
 impl Constraints {
@@ -312,6 +560,8 @@ pub struct Param {
     pub default: Option<serde_json::Value>,
     /// For arrays in the query: `true` means `?a=1&a=2`, `false` means `?a=1,2`.
     pub explode: bool,
+    /// `style: deepObject`: an object in the query as `?a[key]=value`.
+    pub deep_object: bool,
     /// For path parameters: the name the router captures it under (see
     /// `ops::normalize_routes`), and literal text around it in its segment, as in `{sid}.json`.
     pub route_name: String,

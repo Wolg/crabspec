@@ -230,21 +230,31 @@ pub trait TicketMessagesApi: Security {
         request: TicketMessagesDestroyRequest,
     ) -> impl Future<Output = Result<TicketMessagesDestroyResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_ticket_messages_index<S: TicketMessagesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_ticket_messages_index<
+    S: TicketMessagesApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::TicketMessagesIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = match authenticate_ticket_messages_index(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -255,12 +265,11 @@ pub(super) async fn handle_ticket_messages_index<S: TicketMessagesApi>(
         };
         let request = match build_ticket_messages_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TicketMessagesApi>::index(&service, ctx, request)
-            .await
+        let response = match <S as TicketMessagesApi>::index(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -272,8 +281,9 @@ pub(super) async fn handle_ticket_messages_index<S: TicketMessagesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_ticket_messages_index<S: Security>(
+async fn authenticate_ticket_messages_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -293,15 +303,17 @@ async fn authenticate_ticket_messages_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_ticket_messages_index(
     __query: &[(String, String)],
@@ -344,17 +356,22 @@ fn build_ticket_messages_index(
         filter_currency_code,
     })
 }
-pub(super) async fn handle_ticket_messages_store<S: TicketMessagesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_ticket_messages_store<
+    S: TicketMessagesApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::TicketMessagesStore;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let auth = match authenticate_ticket_messages_store(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -365,16 +382,15 @@ pub(super) async fn handle_ticket_messages_store<S: TicketMessagesApi>(
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_ticket_messages_store(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TicketMessagesApi>::store(&service, ctx, request)
-            .await
+        let response = match <S as TicketMessagesApi>::store(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -386,8 +402,9 @@ pub(super) async fn handle_ticket_messages_store<S: TicketMessagesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_ticket_messages_store<S: Security>(
+async fn authenticate_ticket_messages_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -407,15 +424,17 @@ async fn authenticate_ticket_messages_store<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_ticket_messages_store(
     __headers: &HeaderMap,
@@ -427,14 +446,18 @@ fn build_ticket_messages_store(
         .expect("required body checked");
     Ok(TicketMessagesStoreRequest { body })
 }
-pub(super) async fn handle_ticket_messages_show<S: TicketMessagesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_ticket_messages_show<
+    S: TicketMessagesApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::TicketMessagesShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -442,14 +465,25 @@ pub(super) async fn handle_ticket_messages_show<S: TicketMessagesApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = match authenticate_ticket_messages_show(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -460,11 +494,11 @@ pub(super) async fn handle_ticket_messages_show<S: TicketMessagesApi>(
         };
         let request = match build_ticket_messages_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TicketMessagesApi>::show(&service, ctx, request).await
+        let response = match <S as TicketMessagesApi>::show(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -476,8 +510,9 @@ pub(super) async fn handle_ticket_messages_show<S: TicketMessagesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_ticket_messages_show<S: Security>(
+async fn authenticate_ticket_messages_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -497,15 +532,17 @@ async fn authenticate_ticket_messages_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_ticket_messages_show(
     __path: &[(String, String)],
@@ -524,14 +561,18 @@ fn build_ticket_messages_show(
         include,
     })
 }
-pub(super) async fn handle_ticket_messages_destroy<S: TicketMessagesApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_ticket_messages_destroy<
+    S: TicketMessagesApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::TicketMessagesDestroy;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -539,10 +580,16 @@ pub(super) async fn handle_ticket_messages_destroy<S: TicketMessagesApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = match authenticate_ticket_messages_destroy(
-                &*service,
+                service,
+                problems,
                 &parts.headers,
                 &[],
             )
@@ -553,11 +600,11 @@ pub(super) async fn handle_ticket_messages_destroy<S: TicketMessagesApi>(
         };
         let request = match build_ticket_messages_destroy(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TicketMessagesApi>::destroy(&service, ctx, request)
+        let response = match <S as TicketMessagesApi>::destroy(service, ctx, request)
             .await
         {
             Ok(response) => response.into_response(),
@@ -570,8 +617,9 @@ pub(super) async fn handle_ticket_messages_destroy<S: TicketMessagesApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_ticket_messages_destroy<S: Security>(
+async fn authenticate_ticket_messages_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -591,15 +639,17 @@ async fn authenticate_ticket_messages_destroy<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_ticket_messages_destroy(
     __path: &[(String, String)],

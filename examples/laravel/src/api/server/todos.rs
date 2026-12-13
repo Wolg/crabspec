@@ -215,27 +215,33 @@ pub trait TodosApi: Send + Sync + 'static {
         request: UpdateRequest,
     ) -> impl Future<Output = Result<UpdateResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_list<S: TodosApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_list<S: TodosApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::List;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_list(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TodosApi>::list(&service, ctx, request).await {
+        let response = match <S as TodosApi>::list(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -259,33 +265,34 @@ fn build_list(__query: &[(String, String)]) -> Result<ListRequest, rt::Problem> 
     let __errors = &mut __collected;
     {
         let v = &limit;
-        let p = rt::Path::Root("limit");
+        let p = rt::Path::Param(rt::Location::Query, "limit");
         rt::check_integer(&p, *v, Some(1), Some(100), false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(ListRequest { limit, done })
 }
-pub(super) async fn handle_create<S: TodosApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_create<S: TodosApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Create;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_create(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TodosApi>::create(&service, ctx, request).await {
+        let response = match <S as TodosApi>::create(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -304,14 +311,15 @@ fn build_create(
         .expect("required body checked");
     Ok(CreateRequest { body })
 }
-pub(super) async fn handle_read<S: TodosApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_read<S: TodosApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Read;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -319,16 +327,21 @@ pub(super) async fn handle_read<S: TodosApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_read(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TodosApi>::read(&service, ctx, request).await {
+        let response = match <S as TodosApi>::read(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -348,20 +361,21 @@ fn build_read(__path: &[(String, String)]) -> Result<ReadRequest, rt::Problem> {
     let __errors = &mut __collected;
     {
         let v = &id;
-        let p = rt::Path::Root("id");
+        let p = rt::Path::Param(rt::Location::Path, "id");
         rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(ReadRequest { id })
 }
-pub(super) async fn handle_delete<S: TodosApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_delete<S: TodosApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Delete;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -369,16 +383,21 @@ pub(super) async fn handle_delete<S: TodosApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_delete(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TodosApi>::delete(&service, ctx, request).await {
+        let response = match <S as TodosApi>::delete(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -398,20 +417,21 @@ fn build_delete(__path: &[(String, String)]) -> Result<DeleteRequest, rt::Proble
     let __errors = &mut __collected;
     {
         let v = &id;
-        let p = rt::Path::Root("id");
+        let p = rt::Path::Param(rt::Location::Path, "id");
         rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;
     Ok(DeleteRequest { id })
 }
-pub(super) async fn handle_update<S: TodosApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_update<S: TodosApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Update;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -419,20 +439,25 @@ pub(super) async fn handle_update<S: TodosApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_update(&path, &parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as TodosApi>::update(&service, ctx, request).await {
+        let response = match <S as TodosApi>::update(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -456,7 +481,7 @@ fn build_update(
     let __errors = &mut __collected;
     {
         let v = &id;
-        let p = rt::Path::Root("id");
+        let p = rt::Path::Param(rt::Location::Path, "id");
         rt::check_integer(&p, *v, Some(1), None, false, false, __errors);
     }
     rt::check_params(__collected)?;

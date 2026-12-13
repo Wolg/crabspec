@@ -5,7 +5,9 @@ use indexmap::IndexMap;
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::emit_models::{constraint_checks, doc_attr, is_stringish, resolve, ty_tokens};
+use crate::emit_models::{
+    constraint_checks, doc_attr, format_tokens, is_stringish, resolve, ty_tokens, wire_tokens,
+};
 use crate::ir::*;
 use crate::naming::{ident, snake, variant_name};
 
@@ -443,7 +445,11 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
     let name = ident(&r.variant);
     let status = status_expr(r);
     let build = match &r.body {
-        Some(BodyKind::Json(_)) => quote!(rt::json(#status, &body)),
+        Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
+            // Typed formats (`--format-types`) are written through `rt::Wire`.
+            Some(wire) => quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body))),
+            None => quote!(rt::json(#status, &body)),
+        },
         Some(BodyKind::Raw(media)) => quote!(rt::raw(#status, #media, body)),
         None => quote!(rt::empty(#status)),
     };
@@ -462,6 +468,16 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
         let wire = &h.wire;
         let value = if is_display(&h.ty, models) {
             quote!(v)
+        } else if matches!(resolve(&h.ty, models), Ty::Format(_)) {
+            quote!(&rt::Text(v))
+        } else if matches!(resolve(&h.ty, models), Ty::Vec(item) if matches!(resolve(item, models), Ty::Format(_)))
+        {
+            quote!(
+                &v.iter()
+                    .map(|x| rt::Text(x).to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
         } else if matches!(resolve(&h.ty, models), Ty::Vec(item) if is_display(item, models)) {
             quote!(
                 &v.iter()
@@ -469,6 +485,8 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
                     .collect::<Vec<_>>()
                     .join(",")
             )
+        } else if let Some(wire) = wire_tokens(&h.ty, models) {
+            quote!(&serde_json::to_string(&rt::Ser::<#wire>::new(v)).unwrap_or_default())
         } else {
             quote!(&serde_json::to_string(v).unwrap_or_default())
         };
@@ -534,7 +552,7 @@ fn router(
     groups: &IndexMap<&str, Vec<&Operation>>,
     modules: &IndexMap<&str, String>,
 ) -> TokenStream {
-    let bounds = groups.keys().map(|g| ident(g));
+    let bounds: Vec<_> = groups.keys().map(|g| ident(g)).collect();
     let mut by_path: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
     for op in &api.operations {
         by_path.entry(op.route.as_str()).or_default().push(op);
@@ -547,9 +565,9 @@ fn router(
             let handler = format_ident!("handle_{}", snake(&op.type_prefix));
             let handler = quote!(#module::#handler);
             if i == 0 {
-                chain = quote!(axum::routing::#method(#handler::<S>));
+                chain = quote!(axum::routing::#method(#handler::<S, P>));
             } else {
-                chain = quote!(#chain.#method(#handler::<S>));
+                chain = quote!(#chain.#method(#handler::<S, P>));
             }
         }
         quote!(.route(#path, #chain))
@@ -568,12 +586,23 @@ fn router(
             // Always bounded, so a spec without operations still compiles.
             S: Send + Sync + 'static #(+ #bounds)*,
         {
+            router_with_problems(service, rt::DefaultRenderer)
+        }
+
+        /// Like [`router`], with requests that don't match the spec (and failed
+        /// authentication) answered by `problems` instead of crabspec's default JSON. See
+        /// [`rt::ProblemRenderer`].
+        pub fn router_with_problems<S, P>(service: Arc<S>, problems: P) -> Router
+        where
+            S: Send + Sync + 'static #(+ #bounds)*,
+            P: rt::ProblemRenderer,
+        {
             // OpenAPI paths are literal: a segment like `:health` or `*all` is just a name,
             // not axum 0.7 syntax, so axum's checks for that syntax are turned off.
             Router::new()
                 .without_v07_checks()
                 #(#routes)*
-                .with_state(service)
+                .with_state(Arc::new(rt::RouterState { service, problems }))
         }
     }
 }
@@ -594,6 +623,15 @@ fn default_expr(p: &Param, value: &serde_json::Value, models: &Models) -> TokenS
         }
         (Ty::Bool, serde_json::Value::Bool(b)) => quote!(#b),
         (Ty::String, serde_json::Value::String(s)) => quote!(String::from(#s)),
+        (Ty::Format(format), serde_json::Value::String(s)) => {
+            let ty = format_tokens(*format);
+            quote!(rt::parse_format::<#ty>(#s).expect("default value from the spec"))
+        }
+        _ if wire_tokens(&p.ty, models).is_some() => {
+            let wire = wire_tokens(&p.ty, models);
+            let text = value.to_string();
+            quote!(serde_json::from_str::<rt::De<#wire>>(#text).expect("default value from the spec").0)
+        }
         _ => {
             let text = value.to_string();
             quote!(serde_json::from_str(#text).expect("default value from the spec"))
@@ -641,7 +679,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         quote! {
             let path = match axum::extract::Path::<Vec<(String, String)>>::from_request_parts(&mut parts, &()).await {
                 Ok(axum::extract::Path(path)) => path,
-                Err(rejection) => return rejection.into_response(),
+                Err(rejection) => return rt::reject(problems, rt::Problem::uri(rejection.status(), rejection.body_text())),
             };
         }
     });
@@ -649,7 +687,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         quote! {
             let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
                 Ok(Query(query)) => query,
-                Err(rejection) => return rejection.into_response(),
+                Err(rejection) => return rt::reject(problems, rt::Problem::uri(rejection.status(), rejection.body_text())),
             };
         }
     });
@@ -671,7 +709,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         quote! {
             let body = match rt::read_body(&parts, body).await {
                 Ok(body) => body,
-                Err(problem) => return problem.into_response(),
+                Err(problem) => return rt::reject(problems, problem),
             };
         }
     });
@@ -680,24 +718,41 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         build_params.push(quote!(__body: Bytes));
     }
 
-    let parses = op.params.iter().map(|p| param_parse(p, models));
+    let parses = op.params.iter().map(|p| {
+        let style = is_query_object(p, models).then(|| object_style(op, p, models, schemes));
+        param_parse(p, models, style)
+    });
     let checks: Vec<TokenStream> = op
         .params
         .iter()
         .filter_map(|p| {
-            let checks = constraint_checks(
+            let mut checks = constraint_checks(
                 &p.ty,
                 &p.constraints,
                 models,
                 &quote!(__errors),
                 &quote!(models::patterns::),
             );
+            // An object's properties carry their own constraints. (Typed formats, in a map
+            // of them, are checked while parsing.)
+            if is_query_object(p, models) && wire_tokens(&p.ty, models).is_none() {
+                checks.extend(quote!(rt::Validate::validate_at(v, &p, __errors);));
+            }
             if checks.is_empty() {
                 return None;
             }
             let name = ident(&p.ident);
             let wire = &p.wire;
-            let body = quote!(let p = rt::Path::Root(#wire); #checks);
+            let location = format_ident!(
+                "{}",
+                match p.location {
+                    ParamLocation::Path => "Path",
+                    ParamLocation::Query => "Query",
+                    ParamLocation::Header => "Header",
+                    ParamLocation::Cookie => "Cookie",
+                }
+            );
+            let body = quote!(let p = rt::Path::Param(rt::Location::#location, #wire); #checks);
             Some(if p.required || p.default.is_some() {
                 quote!({ let v = &#name; #body })
             } else {
@@ -714,6 +769,15 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         }
     });
     let body_parse = op.body.as_ref().map(|b| match &b.kind {
+        // Typed formats (`--format-types`) are read through `rt::Wire`.
+        BodyKind::Json(ty) if wire_tokens(ty, models).is_some() => {
+            let wire = wire_tokens(ty, models);
+            if b.required {
+                quote!(let body = rt::json_body::<rt::De<#wire>>(__headers, &__body, true)?.expect("required body checked").0;)
+            } else {
+                quote!(let body = rt::json_body::<rt::De<#wire>>(__headers, &__body, false)?.map(|b| b.0);)
+            }
+        }
         BodyKind::Json(ty) => {
             let ty = ty_tokens(ty, &models_prefix());
             if b.required {
@@ -737,7 +801,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         let function = authenticate_fn(op, security, schemes, &authenticate);
         (
             quote! {
-                let auth = match #authenticate(&*service, &parts.headers, #query_arg).await {
+                let auth = match #authenticate(service, problems, &parts.headers, #query_arg).await {
                     Ok(auth) => auth,
                     Err(response) => return response,
                 };
@@ -758,13 +822,14 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
 
     let operation = ident(&variant_name(&op.type_prefix));
     quote! {
-        pub(super) async fn #handler<S: #group>(State(service): State<Arc<S>>, mut request: axum::extract::Request) -> Response {
+        pub(super) async fn #handler<S: #group, P: rt::ProblemRenderer>(State(state): State<Arc<rt::RouterState<S, P>>>, mut request: axum::extract::Request) -> Response {
             // Which operation this is, for the handler (`ctx.parts.extensions`) and, on the
             // response, for middleware and layers: every response carries it, rejections too.
             const OPERATION: Operation = Operation::#operation;
             request.extensions_mut().insert(OPERATION);
             request.extensions_mut().insert(OPERATION.info());
             let mut response = async move {
+                let (service, problems) = (&*state.service, &state.problems);
                 let (#parts_binding, #body_binding) = request.into_parts();
                 #path_step
                 #query_step
@@ -772,11 +837,11 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
                 #read_body
                 let request = match #build(#(#build_args),*) {
                     Ok(request) => request,
-                    Err(problem) => return problem.into_response(),
+                    Err(problem) => return rt::reject(problems, problem),
                 };
                 let ctx = rt::Ctx::new(auth, parts);
                 let extra_headers = ctx.response_headers();
-                let response = match <S as #group>::#method(&service, ctx, request).await {
+                let response = match <S as #group>::#method(service, ctx, request).await {
                     Ok(response) => response.into_response(),
                     Err(error) => error.into_response(),
                 };
@@ -890,7 +955,7 @@ fn authenticate_fn(
                     // A Basic header that doesn't decode is a bad credential, not a missing one.
                     extract.push(quote! {
                         let Ok(#credential) = #credential else {
-                            return Err(rt::unauthorized(CHALLENGES));
+                            return Err(rt::unauthorized(problems, CHALLENGES));
                         };
                     });
                 }
@@ -905,7 +970,7 @@ fn authenticate_fn(
                                 forbidden = true;
                                 break 'alternative;
                             }
-                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(problems, CHALLENGES)),
                             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
                         };
                     }
@@ -918,7 +983,7 @@ fn authenticate_fn(
                                 forbidden = true;
                                 break 'alternative;
                             }
-                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+                            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(problems, CHALLENGES)),
                             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
                         }
                     }
@@ -981,16 +1046,16 @@ fn authenticate_fn(
         } else {
             quote! {
                 if #(#checks)||* {
-                    return Err(rt::unauthorized(CHALLENGES));
+                    return Err(rt::unauthorized(problems, CHALLENGES));
                 }
                 Ok(None)
             }
         }
     } else {
-        quote!(Err(rt::unauthorized(CHALLENGES)))
+        quote!(Err(rt::unauthorized(problems, CHALLENGES)))
     };
     let (unused, forbidden_state) = if alternatives.is_empty() {
-        (quote!(let _ = service;), quote!())
+        (quote!(let _ = (service, problems);), quote!())
     } else {
         (
             quote!(),
@@ -1004,13 +1069,14 @@ fn authenticate_fn(
     let forbidden_check = (!alternatives.is_empty()).then(|| {
         quote! {
             if forbidden {
-                return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+                return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
             }
         }
     });
     quote! {
-        async fn #name<S: Security>(
+        async fn #name<S: Security, P: rt::ProblemRenderer>(
             service: &S,
+            problems: &P,
             __headers: &HeaderMap,
             __query: &[(String, String)],
         ) -> Result<#principal, Response> {
@@ -1183,7 +1249,114 @@ fn security_items(api: &Api) -> TokenStream {
     }
 }
 
-fn param_parse(p: &Param, models: &Models) -> TokenStream {
+/// Whether a parameter is an object (a struct or a map) read from several query keys.
+fn is_query_object(p: &Param, models: &Models) -> bool {
+    p.location == ParamLocation::Query
+        && match resolve(&p.ty, models) {
+            Ty::Map(_) => true,
+            Ty::Named(name) => matches!(
+                models.get(name).map(|m| &m.kind),
+                Some(ModelKind::Struct { .. })
+            ),
+            _ => false,
+        }
+}
+
+/// A struct's declared property names and its `additionalProperties` type.
+fn struct_shape<'a>(ty: &'a Ty, models: &'a Models) -> Option<(Vec<&'a str>, Option<&'a Ty>)> {
+    let Ty::Named(name) = resolve(ty, models) else {
+        return None;
+    };
+    match models.get(name).map(|m| &m.kind) {
+        Some(ModelKind::Struct {
+            fields, additional, ..
+        }) => Some((
+            fields.iter().map(|f| f.wire.as_str()).collect(),
+            additional.as_ref(),
+        )),
+        _ => None,
+    }
+}
+
+/// `rt::ObjectStyle` for an object query parameter. An exploded object (`?status=paid`)
+/// takes every key no other parameter claims: other parameters' names, query API keys,
+/// `name[...]` for deepObject parameters, and properties only another exploded object
+/// declares (a property two of them declare goes to both).
+fn object_style(
+    op: &Operation,
+    p: &Param,
+    models: &Models,
+    schemes: &[SecurityScheme],
+) -> TokenStream {
+    if p.deep_object {
+        return quote!(rt::ObjectStyle::Deep);
+    }
+    if !p.explode {
+        return quote!(rt::ObjectStyle::Flat);
+    }
+    let own: Vec<&str> = struct_shape(&p.ty, models)
+        .map(|(fields, _)| fields)
+        .unwrap_or_default();
+    let mut claimed: Vec<&str> = Vec::new();
+    let mut deep: Vec<&str> = Vec::new();
+    let others = op
+        .params
+        .iter()
+        .filter(|q| q.location == ParamLocation::Query && q.wire != p.wire);
+    for q in others {
+        let object = is_query_object(q, models);
+        if object && q.deep_object {
+            if !deep.contains(&q.wire.as_str()) {
+                deep.push(&q.wire);
+            }
+            continue;
+        }
+        if !claimed.contains(&q.wire.as_str()) {
+            claimed.push(&q.wire);
+        }
+        if object && q.explode {
+            for field in struct_shape(&q.ty, models)
+                .map(|(fields, _)| fields)
+                .unwrap_or_default()
+            {
+                if !own.contains(&field) && !claimed.contains(&field) {
+                    claimed.push(field);
+                }
+            }
+        }
+    }
+    for key in query_api_keys(op, schemes) {
+        if !claimed.contains(&key) {
+            claimed.push(key);
+        }
+    }
+    quote!(rt::ObjectStyle::Exploded { claimed: &[#(#claimed),*], deep: &[#(#deep),*] })
+}
+
+/// Names of the query API keys an operation's security reads.
+fn query_api_keys<'a>(op: &'a Operation, schemes: &'a [SecurityScheme]) -> Vec<&'a str> {
+    let mut keys = Vec::new();
+    for (name, _) in op
+        .security
+        .iter()
+        .flat_map(|s| &s.alternatives)
+        .flat_map(|r| &r.schemes)
+    {
+        for scheme in schemes.iter().filter(|s| &s.name == name) {
+            if let SchemeKind::ApiKey {
+                location: KeyLocation::Query,
+                name,
+            } = &scheme.kind
+                && !keys.contains(&name.as_str())
+            {
+                keys.push(name.as_str());
+            }
+        }
+    }
+    keys
+}
+
+fn param_parse(p: &Param, models: &Models, object_style: Option<TokenStream>) -> TokenStream {
     let name = ident(&p.ident);
     let wire = &p.wire;
     let (location, source) = match p.location {
@@ -1202,12 +1375,63 @@ fn param_parse(p: &Param, models: &Models) -> TokenStream {
     let ty = ty_tokens(&p.ty, &models_prefix());
     let full_ty = param_ty(p);
 
+    // Objects: `?filter[status]=paid` (deepObject), `?status=paid` (form, exploded) or
+    // `?filter=status,paid` (form).
+    if let Some(style) = object_style {
+        let parsed = match (struct_shape(&p.ty, models), wire_tokens(&p.ty, models)) {
+            // Declared properties and `additionalProperties`: a struct reads its extra keys
+            // untyped (`#[serde(flatten)]`), so they are read on their own, as their type.
+            (Some((fields, Some(additional))), _) => {
+                let map = Ty::Map(Box::new(additional.clone()));
+                let (extra_ty, unwrap) = match wire_tokens(&map, models) {
+                    Some(w) => (quote!(rt::De<#w>), quote!(.0)),
+                    None => (ty_tokens(&map, &models_prefix()), quote!()),
+                };
+                quote! {
+                    rt::query_object_split::<#ty, #extra_ty>(__query, #wire, #style, &[#(#fields),*])?
+                        .map(|(mut value, extra)| {
+                            value.additional_properties = extra #unwrap;
+                            value
+                        })
+                }
+            }
+            // A map of typed formats is read through `rt::Wire`.
+            (_, Some(w)) => {
+                quote!(rt::query_object::<rt::De<#w>>(__query, #wire, #style)?.map(|v| v.0))
+            }
+            _ => quote!(rt::query_object::<#ty>(__query, #wire, #style)?),
+        };
+        return if p.required {
+            quote! {
+                let #name: #full_ty = match #parsed {
+                    Some(value) => value,
+                    None => return Err(rt::missing("query", #wire)),
+                };
+            }
+        } else if let Some(default) = &p.default {
+            let default = default_expr(p, default, models);
+            quote! {
+                let #name: #full_ty = match #parsed {
+                    Some(value) => value,
+                    None => #default,
+                };
+            }
+        } else {
+            quote!(let #name: #full_ty = #parsed;)
+        };
+    }
+
     // Arrays: repeated keys (`?a=1&a=2`) or comma-separated (`?a=1,2`).
     if let Ty::Vec(item) = resolve(&p.ty, models) {
         let parse_fn = if is_stringish(item, models) {
             quote!(rt::parse_string)
         } else {
             quote!(rt::parse_scalar)
+        };
+        // Typed formats (`--format-types`) are read through `rt::Wire`.
+        let item_parse = match wire_tokens(item, models) {
+            Some(w) => quote!(rt::parse_string::<rt::De<#w>>(#location, #wire, raw).map(|v| v.0)),
+            None => quote!(#parse_fn(#location, #wire, raw)),
         };
         let raw_values = match (p.location, p.explode) {
             (ParamLocation::Query, true) => quote!(rt::all(__query, #wire).collect::<Vec<_>>()),
@@ -1229,7 +1453,7 @@ fn param_parse(p: &Param, models: &Models) -> TokenStream {
             let #name: #full_ty = {
                 let values: #ty = #raw_values
                     .into_iter()
-                    .map(|raw| #parse_fn(#location, #wire, raw))
+                    .map(|raw| #item_parse)
                     .collect::<Result<_, _>>()?;
                 #finish
             };
@@ -1241,7 +1465,10 @@ fn param_parse(p: &Param, models: &Models) -> TokenStream {
     } else {
         quote!(rt::parse_scalar)
     };
-    let parsed = quote!(#parse_fn::<#ty>(#location, #wire, raw)?);
+    let parsed = match wire_tokens(&p.ty, models) {
+        Some(w) => quote!(rt::parse_string::<rt::De<#w>>(#location, #wire, raw)?.0),
+        None => quote!(#parse_fn::<#ty>(#location, #wire, raw)?),
+    };
     if p.required {
         quote! {
             let #name: #full_ty = match #source {

@@ -152,7 +152,8 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
-  - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years) and `uuid`.
+  - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years), `uuid`, `ipv4`, `ipv6`, `hostname`, `email` (a pragmatic RFC 5321 check), `uri` (absolute RFC 3986) and `byte` (base64).
+  - Opt-in typed formats: `--format-types chrono,uuid,ip,bytes` (or `time` instead of `chrono`) generates `chrono::DateTime<FixedOffset>`, `NaiveDate`, `uuid::Uuid`, `std::net::Ipv4Addr` and `Vec<u8>` instead of `String`s, accepting exactly the same text.
   - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``.
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
@@ -176,7 +177,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
   - Files for tags or schemas removed from the spec are deleted on regeneration (only if they still carry the marker).
   - `crabspec generate --check` fails CI when the generated code is stale.
-- **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns.
+- **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns and the crates you pick with `--format-types`.
 
 ## Status
 
@@ -188,7 +189,7 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
 - **Not generated yet:**
   - Clients.
 - **Mapped loosely:**
-  - Dates, times and UUIDs are validated `String`s, not `chrono`/`uuid` types. Other formats (`email`, `uri`, ...) aren't checked.
+  - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.
   - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.

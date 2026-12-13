@@ -77,7 +77,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     );
     let _ = writeln!(
         w,
-        "- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, date/time/uuid formats). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under \"Not enforced\" below."
+        "- Requests arrive parsed and checked against the spec's constraints (types, required fields, enums, lengths, ranges, `multipleOf`, `uniqueItems`, `additionalProperties: false`, patterns, formats such as date-time, uuid and email). Optional fields with a spec `default` stay `Option` (a left-out key stays distinguishable); `<field>_or_default()` returns the default. Business rules are still yours, and so is anything listed under \"Not enforced\" below."
     );
     let _ = writeln!(
         w,
@@ -95,8 +95,37 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
     }
     let _ = writeln!(
         w,
-        "- Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual.\n"
+        "- Serve it with `router(Arc::new(service))`. It returns a plain `axum::Router`, so tower layers attach as usual. To answer rejected requests (400/401/403/413/415/422) in your own format, use `router_with_problems(service, renderer)` with an `rt::ProblemRenderer`.\n"
     );
+    let typed = crate::typed::used(api);
+    if !typed.is_empty() {
+        let arg = options.format_types.to_arg();
+        let _ = writeln!(w, "## Typed formats\n");
+        let _ = writeln!(
+            w,
+            "Generated with `--format-types {arg}`: keep that option when regenerating (and with `--check`). These string formats are Rust types; they are read only from text that passes the format's check and written back in that format:\n"
+        );
+        for format in &typed {
+            let _ = writeln!(
+                w,
+                "- `{}`: `{}`",
+                format.format().name(),
+                format
+                    .rust_type()
+                    .trim_start_matches("::")
+                    .replace("<::", "<")
+            );
+        }
+        let deps = crate::typed::dependencies(&typed);
+        if !deps.is_empty() {
+            let _ = writeln!(
+                w,
+                "\nThe crate that includes this code needs, in its `Cargo.toml` (no serde feature is needed):\n\n```toml\n{}\n```",
+                deps.join("\n")
+            );
+        }
+        let _ = writeln!(w);
+    }
     let _ = writeln!(w, "## Operations\n");
     for (group, ops) in &groups {
         let _ = writeln!(w, "### `{group}` (`{src}server/{}.rs`)\n", modules[group]);

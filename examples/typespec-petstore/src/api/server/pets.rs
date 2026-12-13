@@ -558,27 +558,33 @@ pub trait PetsApi: Send + Sync + 'static {
         request: PetsUploadPhotoRequest,
     ) -> impl Future<Output = Result<PetsUploadPhotoResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_pets_list<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_list<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsList;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_pets_list(&query, &parts.headers) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::list(&service, ctx, request).await {
+        let response = match <S as PetsApi>::list(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -635,15 +641,15 @@ fn build_pets_list(
     let __errors = &mut __collected;
     {
         let v = &top;
-        let p = rt::Path::Root("top");
+        let p = rt::Path::Param(rt::Location::Query, "top");
         rt::check_integer(&p, i64::from(*v), Some(1), Some(100), false, false, __errors);
     }
     if let Some(v) = &since {
-        let p = rt::Path::Root("since");
+        let p = rt::Path::Param(rt::Location::Query, "since");
         rt::check_format(&p, v, rt::Format::DateTime, __errors);
     }
     if let Some(v) = &owner_id {
-        let p = rt::Path::Root("ownerId");
+        let p = rt::Path::Param(rt::Location::Query, "ownerId");
         rt::check_format(&p, v, rt::Format::Uuid, __errors);
     }
     rt::check_params(__collected)?;
@@ -657,27 +663,28 @@ fn build_pets_list(
         default_status,
     })
 }
-pub(super) async fn handle_pets_create<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_create<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsCreate;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_pets_create(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::create(&service, ctx, request).await {
+        let response = match <S as PetsApi>::create(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -696,27 +703,28 @@ fn build_pets_create(
         .expect("required body checked");
     Ok(PetsCreateRequest { body })
 }
-pub(super) async fn handle_pets_search<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_search<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsSearch;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_pets_search(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::search(&service, ctx, request).await {
+        let response = match <S as PetsApi>::search(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -735,14 +743,15 @@ fn build_pets_search(
         .expect("required body checked");
     Ok(PetsSearchRequest { body })
 }
-pub(super) async fn handle_pets_read<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_read<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsRead;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -750,16 +759,21 @@ pub(super) async fn handle_pets_read<S: PetsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_pets_read(&path, &parts.headers) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::read(&service, ctx, request).await {
+        let response = match <S as PetsApi>::read(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -790,14 +804,15 @@ fn build_pets_read(
         if_none_match,
     })
 }
-pub(super) async fn handle_pets_delete<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_delete<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsDelete;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -805,16 +820,21 @@ pub(super) async fn handle_pets_delete<S: PetsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let request = match build_pets_delete(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::delete(&service, ctx, request).await {
+        let response = match <S as PetsApi>::delete(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -834,14 +854,15 @@ fn build_pets_delete(
     };
     Ok(PetsDeleteRequest { pet_id })
 }
-pub(super) async fn handle_pets_update<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_update<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsUpdate;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -849,20 +870,25 @@ pub(super) async fn handle_pets_update<S: PetsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_pets_update(&path, &parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::update(&service, ctx, request).await {
+        let response = match <S as PetsApi>::update(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -886,14 +912,15 @@ fn build_pets_update(
         .expect("required body checked");
     Ok(PetsUpdateRequest { pet_id, body })
 }
-pub(super) async fn handle_pets_upload_photo<S: PetsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_pets_upload_photo<S: PetsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PetsUploadPhoto;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -901,20 +928,25 @@ pub(super) async fn handle_pets_upload_photo<S: PetsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_pets_upload_photo(&path, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as PetsApi>::upload_photo(&service, ctx, request).await {
+        let response = match <S as PetsApi>::upload_photo(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };

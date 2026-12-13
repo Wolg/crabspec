@@ -289,30 +289,38 @@ pub trait UsersApi: Security {
         request: UsersDestroyRequest,
     ) -> impl Future<Output = Result<UsersDestroyResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_users_index<S: UsersApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_users_index<S: UsersApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::UsersIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_users_index(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_users_index(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_users_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as UsersApi>::index(&service, ctx, request).await {
+        let response = match <S as UsersApi>::index(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -323,8 +331,9 @@ pub(super) async fn handle_users_index<S: UsersApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_index<S: Security>(
+async fn authenticate_users_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -344,15 +353,17 @@ async fn authenticate_users_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_users_index(
     __query: &[(String, String)],
@@ -403,30 +414,33 @@ fn build_users_index(
         filter_email,
     })
 }
-pub(super) async fn handle_users_store<S: UsersApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_users_store<S: UsersApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::UsersStore;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
-        let auth = match authenticate_users_store(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_users_store(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_users_store(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as UsersApi>::store(&service, ctx, request).await {
+        let response = match <S as UsersApi>::store(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -437,8 +451,9 @@ pub(super) async fn handle_users_store<S: UsersApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_store<S: Security>(
+async fn authenticate_users_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -458,15 +473,17 @@ async fn authenticate_users_store<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_users_store(
     __headers: &HeaderMap,
@@ -476,14 +493,15 @@ fn build_users_store(
         .expect("required body checked");
     Ok(UsersStoreRequest { body })
 }
-pub(super) async fn handle_users_show<S: UsersApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_users_show<S: UsersApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::UsersShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -491,23 +509,35 @@ pub(super) async fn handle_users_show<S: UsersApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_users_show(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_users_show(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_users_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as UsersApi>::show(&service, ctx, request).await {
+        let response = match <S as UsersApi>::show(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -518,8 +548,9 @@ pub(super) async fn handle_users_show<S: UsersApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_show<S: Security>(
+async fn authenticate_users_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -537,15 +568,17 @@ async fn authenticate_users_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_users_show(
     __path: &[(String, String)],
@@ -561,14 +594,15 @@ fn build_users_show(
     };
     Ok(UsersShowRequest { user, include })
 }
-pub(super) async fn handle_users_update<S: UsersApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_users_update<S: UsersApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::UsersUpdate;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -576,24 +610,35 @@ pub(super) async fn handle_users_update<S: UsersApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_users_update(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_users_update(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_users_update(&path, &parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as UsersApi>::update(&service, ctx, request).await {
+        let response = match <S as UsersApi>::update(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -604,8 +649,9 @@ pub(super) async fn handle_users_update<S: UsersApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_update<S: Security>(
+async fn authenticate_users_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -625,15 +671,17 @@ async fn authenticate_users_update<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_users_update(
     __path: &[(String, String)],
@@ -647,14 +695,15 @@ fn build_users_update(
     let body = rt::json_body::<models::UpdateUserRequest>(__headers, &__body, false)?;
     Ok(UsersUpdateRequest { user, body })
 }
-pub(super) async fn handle_users_destroy<S: UsersApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_users_destroy<S: UsersApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::UsersDestroy;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -662,20 +711,31 @@ pub(super) async fn handle_users_destroy<S: UsersApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_users_destroy(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_users_destroy(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_users_destroy(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as UsersApi>::destroy(&service, ctx, request).await {
+        let response = match <S as UsersApi>::destroy(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -686,8 +746,9 @@ pub(super) async fn handle_users_destroy<S: UsersApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_destroy<S: Security>(
+async fn authenticate_users_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -707,15 +768,17 @@ async fn authenticate_users_destroy<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_users_destroy(
     __path: &[(String, String)],

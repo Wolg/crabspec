@@ -433,23 +433,24 @@ pub trait DefaultApi: Security {
         request: ReportsRequest,
     ) -> impl Future<Output = Result<ReportsResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_health<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_health<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Health;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let auth = ();
         let request = match build_health() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::health(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::health(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -463,26 +464,27 @@ pub(super) async fn handle_health<S: DefaultApi>(
 fn build_health() -> Result<HealthRequest, rt::Problem> {
     Ok(HealthRequest {})
 }
-pub(super) async fn handle_me<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_me<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Me;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_me(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_me(service, problems, &parts.headers, &[]).await {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_me() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::me(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::me(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -493,8 +495,9 @@ pub(super) async fn handle_me<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_me<S: Security>(
+async fn authenticate_me<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -512,39 +515,44 @@ async fn authenticate_me<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_me() -> Result<MeRequest, rt::Problem> {
     Ok(MeRequest {})
 }
-pub(super) async fn handle_admin_stats<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_admin_stats<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::AdminStats;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_admin_stats(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_admin_stats(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_admin_stats() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::admin_stats(&service, ctx, request).await
+        let response = match <S as DefaultApi>::admin_stats(service, ctx, request).await
         {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
@@ -556,8 +564,9 @@ pub(super) async fn handle_admin_stats<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_admin_stats<S: Security>(
+async fn authenticate_admin_stats<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -577,39 +586,43 @@ async fn authenticate_admin_stats<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_admin_stats() -> Result<AdminStatsRequest, rt::Problem> {
     Ok(AdminStatsRequest {})
 }
-pub(super) async fn handle_feed<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_feed<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Feed;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_feed(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_feed(service, problems, &parts.headers, &[]).await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_feed() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::feed(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::feed(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -620,8 +633,9 @@ pub(super) async fn handle_feed<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_feed<S: Security>(
+async fn authenticate_feed<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<Option<S::Principal>, Response> {
@@ -641,50 +655,60 @@ async fn authenticate_feed<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(Some(principal));
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
     if __headers.contains_key(axum::http::header::AUTHORIZATION) {
-        return Err(rt::unauthorized(CHALLENGES));
+        return Err(rt::unauthorized(problems, CHALLENGES));
     }
     Ok(None)
 }
 fn build_feed() -> Result<FeedRequest, rt::Problem> {
     Ok(FeedRequest {})
 }
-pub(super) async fn handle_upload<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_upload<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Upload;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_upload(&*service, &parts.headers, &query).await {
+        let auth = match authenticate_upload(service, problems, &parts.headers, &query)
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_upload(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::upload(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::upload(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -695,8 +719,9 @@ pub(super) async fn handle_upload<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_upload<S: Security>(
+async fn authenticate_upload<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -721,7 +746,9 @@ async fn authenticate_upload<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
@@ -740,7 +767,9 @@ async fn authenticate_upload<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
@@ -759,7 +788,9 @@ async fn authenticate_upload<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
@@ -769,7 +800,7 @@ async fn authenticate_upload<S: Security>(
             break 'alternative;
         };
         let Ok(credential_0) = credential_0 else {
-            return Err(rt::unauthorized(CHALLENGES));
+            return Err(rt::unauthorized(problems, CHALLENGES));
         };
         let principal = match service
             .basic_auth(Operation::Upload, &credential_0.0, &credential_0.1, &[])
@@ -781,15 +812,17 @@ async fn authenticate_upload<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_upload(
     __headers: &HeaderMap,
@@ -799,26 +832,29 @@ fn build_upload(
         .expect("required body checked");
     Ok(UploadRequest { body })
 }
-pub(super) async fn handle_partner<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_partner<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Partner;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_partner(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_partner(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_partner() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::partner(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::partner(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -829,8 +865,9 @@ pub(super) async fn handle_partner<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_partner<S: Security>(
+async fn authenticate_partner<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -847,7 +884,7 @@ async fn authenticate_partner<S: Security>(
             break 'alternative;
         };
         let Ok(credential_1) = credential_1 else {
-            return Err(rt::unauthorized(CHALLENGES));
+            return Err(rt::unauthorized(problems, CHALLENGES));
         };
         let principal = match service
             .api_key_header(Operation::Partner, credential_0, &[])
@@ -859,7 +896,9 @@ async fn authenticate_partner<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         match service
@@ -872,39 +911,44 @@ async fn authenticate_partner<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         }
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_partner() -> Result<PartnerRequest, rt::Problem> {
     Ok(PartnerRequest {})
 }
-pub(super) async fn handle_tls_only<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_tls_only<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::TlsOnly;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_tls_only(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_tls_only(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_tls_only() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::tls_only(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::tls_only(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -915,38 +959,41 @@ pub(super) async fn handle_tls_only<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tls_only<S: Security>(
+async fn authenticate_tls_only<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
     const CHALLENGES: &[&str] = &[];
-    let _ = service;
-    Err(rt::unauthorized(CHALLENGES))
+    let _ = (service, problems);
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_tls_only() -> Result<TlsOnlyRequest, rt::Problem> {
     Ok(TlsOnlyRequest {})
 }
-pub(super) async fn handle_combo<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_combo<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Combo;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_combo(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_combo(service, problems, &parts.headers, &[]).await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_combo() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::combo(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::combo(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -957,8 +1004,9 @@ pub(super) async fn handle_combo<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_combo<S: Security>(
+async fn authenticate_combo<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<Option<S::Principal>, Response> {
@@ -984,7 +1032,9 @@ async fn authenticate_combo<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         match service.api_key_header(Operation::Combo, credential_1, &[]).await {
@@ -994,44 +1044,48 @@ async fn authenticate_combo<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         }
         return Ok(Some(principal));
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
     if __headers.contains_key(axum::http::header::AUTHORIZATION)
         || __headers.contains_key("X-Api-Key")
     {
-        return Err(rt::unauthorized(CHALLENGES));
+        return Err(rt::unauthorized(problems, CHALLENGES));
     }
     Ok(None)
 }
 fn build_combo() -> Result<ComboRequest, rt::Problem> {
     Ok(ComboRequest {})
 }
-pub(super) async fn handle_self_<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_self_<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Self_;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_self_(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_self_(service, problems, &parts.headers, &[]).await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_self_() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::self_(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::self_(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -1042,8 +1096,9 @@ pub(super) async fn handle_self_<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_self_<S: Security>(
+async fn authenticate_self_<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -1063,29 +1118,37 @@ async fn authenticate_self_<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_self_() -> Result<SelfRequest, rt::Problem> {
     Ok(SelfRequest {})
 }
-pub(super) async fn handle_authenticate_feed<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_authenticate_feed<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::AuthenticateFeed;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_authenticate_feed(&*service, &parts.headers, &[])
+        let auth = match authenticate_authenticate_feed(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -1093,11 +1156,11 @@ pub(super) async fn handle_authenticate_feed<S: DefaultApi>(
         };
         let request = match build_authenticate_feed() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::authenticate_feed(&service, ctx, request)
+        let response = match <S as DefaultApi>::authenticate_feed(service, ctx, request)
             .await
         {
             Ok(response) => response.into_response(),
@@ -1110,8 +1173,9 @@ pub(super) async fn handle_authenticate_feed<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_authenticate_feed<S: Security>(
+async fn authenticate_authenticate_feed<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -1131,39 +1195,44 @@ async fn authenticate_authenticate_feed<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_authenticate_feed() -> Result<AuthenticateFeedRequest, rt::Problem> {
     Ok(AuthenticateFeedRequest {})
 }
-pub(super) async fn handle_build_me<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_build_me<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::BuildMe;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_build_me(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_build_me(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_build_me() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::build_me(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::build_me(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -1174,8 +1243,9 @@ pub(super) async fn handle_build_me<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_build_me<S: Security>(
+async fn authenticate_build_me<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -1195,29 +1265,37 @@ async fn authenticate_build_me<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_build_me() -> Result<BuildMeRequest, rt::Problem> {
     Ok(BuildMeRequest {})
 }
-pub(super) async fn handle_partial_undeclared<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_partial_undeclared<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::PartialUndeclared;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_partial_undeclared(&*service, &parts.headers, &[])
+        let auth = match authenticate_partial_undeclared(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -1225,15 +1303,11 @@ pub(super) async fn handle_partial_undeclared<S: DefaultApi>(
         };
         let request = match build_partial_undeclared() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::partial_undeclared(
-                &service,
-                ctx,
-                request,
-            )
+        let response = match <S as DefaultApi>::partial_undeclared(service, ctx, request)
             .await
         {
             Ok(response) => response.into_response(),
@@ -1246,31 +1320,38 @@ pub(super) async fn handle_partial_undeclared<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_partial_undeclared<S: Security>(
+async fn authenticate_partial_undeclared<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<Option<S::Principal>, Response> {
     const CHALLENGES: &[&str] = &["Bearer"];
-    let _ = service;
+    let _ = (service, problems);
     if __headers.contains_key(axum::http::header::AUTHORIZATION) {
-        return Err(rt::unauthorized(CHALLENGES));
+        return Err(rt::unauthorized(problems, CHALLENGES));
     }
     Ok(None)
 }
 fn build_partial_undeclared() -> Result<PartialUndeclaredRequest, rt::Problem> {
     Ok(PartialUndeclaredRequest {})
 }
-pub(super) async fn handle_cookie_optional<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_cookie_optional<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CookieOptional;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_cookie_optional(&*service, &parts.headers, &[])
+        let auth = match authenticate_cookie_optional(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -1278,11 +1359,11 @@ pub(super) async fn handle_cookie_optional<S: DefaultApi>(
         };
         let request = match build_cookie_optional() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::cookie_optional(&service, ctx, request)
+        let response = match <S as DefaultApi>::cookie_optional(service, ctx, request)
             .await
         {
             Ok(response) => response.into_response(),
@@ -1295,8 +1376,9 @@ pub(super) async fn handle_cookie_optional<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_cookie_optional<S: Security>(
+async fn authenticate_cookie_optional<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<Option<S::Principal>, Response> {
@@ -1318,42 +1400,47 @@ async fn authenticate_cookie_optional<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(Some(principal));
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
     if rt::cookie_sent(__headers, "session") {
-        return Err(rt::unauthorized(CHALLENGES));
+        return Err(rt::unauthorized(problems, CHALLENGES));
     }
     Ok(None)
 }
 fn build_cookie_optional() -> Result<CookieOptionalRequest, rt::Problem> {
     Ok(CookieOptionalRequest {})
 }
-pub(super) async fn handle_reports<S: DefaultApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_reports<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::Reports;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
-        let auth = match authenticate_reports(&*service, &parts.headers, &[]).await {
+        let auth = match authenticate_reports(service, problems, &parts.headers, &[])
+            .await
+        {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_reports() {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as DefaultApi>::reports(&service, ctx, request).await {
+        let response = match <S as DefaultApi>::reports(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -1364,8 +1451,9 @@ pub(super) async fn handle_reports<S: DefaultApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_reports<S: Security>(
+async fn authenticate_reports<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -1385,7 +1473,9 @@ async fn authenticate_reports<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
@@ -1404,15 +1494,17 @@ async fn authenticate_reports<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_reports() -> Result<ReportsRequest, rt::Problem> {
     Ok(ReportsRequest {})

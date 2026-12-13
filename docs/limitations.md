@@ -10,13 +10,14 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. A spec that brea
 
 ## Mapped loosely
 
-- **Formats as strings**: dates, times and UUIDs are validated `String`s, not `chrono` or `uuid` types. Other formats (`email`, `uri`, ...) aren't checked.
+- **Formats as strings** by default: `date-time`, `uuid`, `email` and the other checked formats are validated `String`s. `--format-types` makes dates, UUIDs, IP addresses and base64 Rust types (`chrono` or `time`, `uuid`, `std::net`, `Vec<u8>`), written back in a normalized form (`Z` for UTC, lowercase UUIDs). `format: time` stays a `String`, as do formats that also have a length or a pattern. See [Types](types.md#string-formats). Formats like `uri-reference`, `iri` and `duration` aren't checked.
 - **Untagged unions** take the first variant that parses and validates (through three levels of nesting; deeper, the first that parses). `oneOf`'s "exactly one" isn't checked. crabspec warns about these.
 - **Constants** that are non-integral numbers, and enums mixing value types, become `serde_json::Value`.
 - **Polymorphism** follows TypeSpec's convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
 - **Shared discriminator values**: variants with the same tag value are tried in order.
-- **Body-field defaults** aren't filled in: an optional field stays `Option`, and `<field>_or_default()` returns the default when it was left out, so a partial `PUT` or a `PATCH` can tell "left out" from "sent". Union-typed defaults and defaults that break their own schema get no accessor (with a warning). See [Types](types.md#defaults).
+- **Body-field defaults** aren't filled in: an optional field stays `Option`, and `<field>_or_default()` returns the default when it was left out, so a partial `PUT` or a `PATCH` can tell "left out" from "sent". Union-typed defaults and defaults that break their own schema get no accessor (with a warning); a parameter default that breaks its schema is dropped (with a warning), leaving the parameter an `Option`. See [Types](types.md#defaults).
 - **Unknown properties** of a closed object (`additionalProperties: false`) are reported one at a time, like other shape errors, not all at once. See [Validation](validation.md#unknown-properties).
+- **Object query parameters** (`deepObject`, and `form` objects) are one level deep: `filter[user][id]` is rejected. Repeated keys are arrays, a convention OpenAPI leaves open; properties typed as unions or untyped JSON receive the text as a string. See [Implementing](implementing.md#object-query-parameters).
 - **Route parameter names**: where operations name the same path position differently (`/things/{id}`, `/things/{digest}`), the route names it after its index (`/things/{p1}`), so `MatchedPath` shows that. `rt::OperationInfo::template` keeps the spec's path. See [Observability](observability.md).
 
 ## Validation not enforced yet

@@ -289,31 +289,43 @@ pub trait CreditsApi: Security {
         request: CreditsDestroyRequest,
     ) -> impl Future<Output = Result<CreditsDestroyResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_credits_index<S: CreditsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_credits_index<S: CreditsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CreditsIndex;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, _) = request.into_parts();
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_credits_index(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_credits_index(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_credits_index(&query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CreditsApi>::index(&service, ctx, request).await {
+        let response = match <S as CreditsApi>::index(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -324,8 +336,9 @@ pub(super) async fn handle_credits_index<S: CreditsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_index<S: Security>(
+async fn authenticate_credits_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -345,15 +358,17 @@ async fn authenticate_credits_index<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_credits_index(
     __query: &[(String, String)],
@@ -401,31 +416,38 @@ fn build_credits_index(
         filter_user_id,
     })
 }
-pub(super) async fn handle_credits_store<S: CreditsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_credits_store<S: CreditsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CreditsStore;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
-        let auth = match authenticate_credits_store(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_credits_store(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_credits_store(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CreditsApi>::store(&service, ctx, request).await {
+        let response = match <S as CreditsApi>::store(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -436,8 +458,9 @@ pub(super) async fn handle_credits_store<S: CreditsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_store<S: Security>(
+async fn authenticate_credits_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -457,15 +480,17 @@ async fn authenticate_credits_store<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_credits_store(
     __headers: &HeaderMap,
@@ -475,14 +500,15 @@ fn build_credits_store(
         .expect("required body checked");
     Ok(CreditsStoreRequest { body })
 }
-pub(super) async fn handle_credits_show<S: CreditsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_credits_show<S: CreditsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CreditsShow;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -490,24 +516,40 @@ pub(super) async fn handle_credits_show<S: CreditsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
         let query = match Query::<Vec<(String, String)>>::try_from_uri(&parts.uri) {
             Ok(Query(query)) => query,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_credits_show(&*service, &parts.headers, &[]).await
+        let auth = match authenticate_credits_show(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
         {
             Ok(auth) => auth,
             Err(response) => return response,
         };
         let request = match build_credits_show(&path, &query) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CreditsApi>::show(&service, ctx, request).await {
+        let response = match <S as CreditsApi>::show(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -518,8 +560,9 @@ pub(super) async fn handle_credits_show<S: CreditsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_show<S: Security>(
+async fn authenticate_credits_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -539,15 +582,17 @@ async fn authenticate_credits_show<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_credits_show(
     __path: &[(String, String)],
@@ -566,14 +611,15 @@ fn build_credits_show(
         include,
     })
 }
-pub(super) async fn handle_credits_update<S: CreditsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_credits_update<S: CreditsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CreditsUpdate;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, body) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -581,9 +627,19 @@ pub(super) async fn handle_credits_update<S: CreditsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_credits_update(&*service, &parts.headers, &[])
+        let auth = match authenticate_credits_update(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -591,15 +647,15 @@ pub(super) async fn handle_credits_update<S: CreditsApi>(
         };
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_credits_update(&path, &parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CreditsApi>::update(&service, ctx, request).await {
+        let response = match <S as CreditsApi>::update(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -610,8 +666,9 @@ pub(super) async fn handle_credits_update<S: CreditsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_update<S: Security>(
+async fn authenticate_credits_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -631,15 +688,17 @@ async fn authenticate_credits_update<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_credits_update(
     __path: &[(String, String)],
@@ -656,14 +715,15 @@ fn build_credits_update(
         body,
     })
 }
-pub(super) async fn handle_credits_destroy<S: CreditsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_credits_destroy<S: CreditsApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::CreditsDestroy;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (mut parts, _) = request.into_parts();
         let path = match axum::extract::Path::<
             Vec<(String, String)>,
@@ -671,9 +731,19 @@ pub(super) async fn handle_credits_destroy<S: CreditsApi>(
             .await
         {
             Ok(axum::extract::Path(path)) => path,
-            Err(rejection) => return rejection.into_response(),
+            Err(rejection) => {
+                return rt::reject(
+                    problems,
+                    rt::Problem::uri(rejection.status(), rejection.body_text()),
+                );
+            }
         };
-        let auth = match authenticate_credits_destroy(&*service, &parts.headers, &[])
+        let auth = match authenticate_credits_destroy(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
             .await
         {
             Ok(auth) => auth,
@@ -681,11 +751,11 @@ pub(super) async fn handle_credits_destroy<S: CreditsApi>(
         };
         let request = match build_credits_destroy(&path) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as CreditsApi>::destroy(&service, ctx, request).await {
+        let response = match <S as CreditsApi>::destroy(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
@@ -696,8 +766,9 @@ pub(super) async fn handle_credits_destroy<S: CreditsApi>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_destroy<S: Security>(
+async fn authenticate_credits_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
+    problems: &P,
     __headers: &HeaderMap,
     __query: &[(String, String)],
 ) -> Result<S::Principal, Response> {
@@ -717,15 +788,17 @@ async fn authenticate_credits_destroy<S: Security>(
                 forbidden = true;
                 break 'alternative;
             }
-            Err(rt::AuthError::Invalid) => return Err(rt::unauthorized(CHALLENGES)),
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
             Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
         };
         return Ok(principal);
     }
     if forbidden {
-        return Err(rt::auth_failed(rt::AuthError::Forbidden, CHALLENGES));
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
     }
-    Err(rt::unauthorized(CHALLENGES))
+    Err(rt::unauthorized(problems, CHALLENGES))
 }
 fn build_credits_destroy(
     __path: &[(String, String)],

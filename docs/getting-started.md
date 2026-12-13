@@ -33,6 +33,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
 regex = "1"        # only if the spec uses `pattern`; crabspec tells you
+# With `--format-types chrono,uuid` (off by default), the crates you chose; crabspec tells you:
+# chrono = { version = "0.4", default-features = false }
+# uuid = { version = "1", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

@@ -196,28 +196,43 @@ pub fn router<S>(service: Arc<S>) -> Router
 where
     S: Send + Sync + 'static + NotificationsApi + PetsApi + TreesApi,
 {
+    router_with_problems(service, rt::DefaultRenderer)
+}
+/// Like [`router`], with requests that don't match the spec (and failed
+/// authentication) answered by `problems` instead of crabspec's default JSON. See
+/// [`rt::ProblemRenderer`].
+pub fn router_with_problems<S, P>(service: Arc<S>, problems: P) -> Router
+where
+    S: Send + Sync + 'static + NotificationsApi + PetsApi + TreesApi,
+    P: rt::ProblemRenderer,
+{
     Router::new()
         .without_v07_checks()
         .route(
             "/notifications",
-            axum::routing::post(notifications::handle_notifications_send::<S>),
+            axum::routing::post(notifications::handle_notifications_send::<S, P>),
         )
         .route(
             "/pets",
-            axum::routing::get(pets::handle_pets_list::<S>)
-                .post(pets::handle_pets_create::<S>),
+            axum::routing::get(pets::handle_pets_list::<S, P>)
+                .post(pets::handle_pets_create::<S, P>),
         )
-        .route("/pets/search", axum::routing::post(pets::handle_pets_search::<S>))
+        .route("/pets/search", axum::routing::post(pets::handle_pets_search::<S, P>))
         .route(
             "/pets/{petId}",
-            axum::routing::get(pets::handle_pets_read::<S>)
-                .delete(pets::handle_pets_delete::<S>)
-                .patch(pets::handle_pets_update::<S>),
+            axum::routing::get(pets::handle_pets_read::<S, P>)
+                .delete(pets::handle_pets_delete::<S, P>)
+                .patch(pets::handle_pets_update::<S, P>),
         )
         .route(
             "/pets/{petId}/photo",
-            axum::routing::post(pets::handle_pets_upload_photo::<S>),
+            axum::routing::post(pets::handle_pets_upload_photo::<S, P>),
         )
-        .route("/trees", axum::routing::post(trees::handle_trees_plant::<S>))
-        .with_state(service)
+        .route("/trees", axum::routing::post(trees::handle_trees_plant::<S, P>))
+        .with_state(
+            Arc::new(rt::RouterState {
+                service,
+                problems,
+            }),
+        )
 }

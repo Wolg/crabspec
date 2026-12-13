@@ -80,28 +80,31 @@ pub trait NotificationsApi: Send + Sync + 'static {
         request: NotificationsSendRequest,
     ) -> impl Future<Output = Result<NotificationsSendResponse, Self::Error>> + Send;
 }
-pub(super) async fn handle_notifications_send<S: NotificationsApi>(
-    State(service): State<Arc<S>>,
+pub(super) async fn handle_notifications_send<
+    S: NotificationsApi,
+    P: rt::ProblemRenderer,
+>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
     mut request: axum::extract::Request,
 ) -> Response {
     const OPERATION: Operation = Operation::NotificationsSend;
     request.extensions_mut().insert(OPERATION);
     request.extensions_mut().insert(OPERATION.info());
     let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
         let (parts, body) = request.into_parts();
         let auth = ();
         let body = match rt::read_body(&parts, body).await {
             Ok(body) => body,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let request = match build_notifications_send(&parts.headers, body) {
             Ok(request) => request,
-            Err(problem) => return problem.into_response(),
+            Err(problem) => return rt::reject(problems, problem),
         };
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
-        let response = match <S as NotificationsApi>::send(&service, ctx, request).await
-        {
+        let response = match <S as NotificationsApi>::send(service, ctx, request).await {
             Ok(response) => response.into_response(),
             Err(error) => error.into_response(),
         };
