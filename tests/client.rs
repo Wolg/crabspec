@@ -114,10 +114,14 @@ fn without_client_nothing_changes_and_module_mode_names_the_dependency() {
             .iter()
             .any(|w| w.contains("reqwest = \"0.13\""))
     );
-    // Only `mod.rs` (which declares `client`) and the new files differ.
+    // Only `mod.rs` (which declares `client`), `AGENTS.md` (which lists it) and the new
+    // files differ: the server, models and runtime are the same.
     for (path, contents) in &plain.files {
         let other = &with.files.iter().find(|(p, _)| p == path).unwrap().1;
-        assert!(path == "mod.rs" || other == contents, "{path} changed");
+        assert!(
+            path == "mod.rs" || path == "AGENTS.md" || other == contents,
+            "{path} changed"
+        );
     }
 }
 
@@ -371,7 +375,7 @@ async fn statuses_codes_ranges_and_default() {
         other => panic!("{other:?}"),
     }
     // A 501 the operation doesn't declare, with the body kept.
-    match client.items().unexpected(UnexpectedRequest {}).await {
+    match client.items().unexpected(UnexpectedRequest { call: Some("c".into()), response: None }).await {
         Err(ClientError::UnexpectedStatus { status, body, .. }) => {
             assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
             assert!(!body.is_empty());

@@ -253,8 +253,9 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
     }
     let doc = doc_attr(&Some(doc));
 
-    let field_names: Vec<_> = op.params.iter().map(|p| ident(&p.ident)).collect();
-    let body_field = op.body.as_ref().map(|_| quote!(body,));
+    // Fields are read through `request.`: a parameter named `call` or `response` can't
+    // shadow the method's own locals.
+    let unused = (op.params.is_empty() && op.body.is_none()).then(|| quote!(let _ = request;));
     let params = op.params.iter().map(|p| {
         let name = ident(&p.ident);
         let wire = &p.wire;
@@ -262,7 +263,11 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
         let value = arg(
             &p.ty,
             models,
-            if always { quote!(&#name) } else { quote!(v) },
+            if always {
+                quote!(&request.#name)
+            } else {
+                quote!(v)
+            },
         );
         let call = match p.location {
             ParamLocation::Path => quote!(call.path(#wire, #value)?;),
@@ -286,20 +291,20 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
         if always {
             call
         } else {
-            quote!(if let Some(v) = &#name { #call })
+            quote!(if let Some(v) = &request.#name { #call })
         }
     });
     let body = op.body.as_ref().map(|b| match &b.kind {
         BodyKind::Json(ty) => {
             if b.required {
-                let value = arg(ty, models, quote!(&body));
+                let value = arg(ty, models, quote!(&request.body));
                 quote!(call.json(#value)?;)
             } else {
                 let value = arg(ty, models, quote!(body));
-                quote!(if let Some(body) = &body { call.json(#value)?; })
+                quote!(if let Some(body) = &request.body { call.json(#value)?; })
             }
         }
-        BodyKind::Raw(media) => quote!(call.raw(body, #media);),
+        BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),
     });
     let auth = auth(op, schemes);
     let arms = response_arms(op, models);
@@ -308,7 +313,7 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
     quote! {
         #doc
         pub async fn #method(&self, request: #request) -> Result<#response, ClientError> {
-            let #request { #(#field_names,)* #body_field } = request;
+            #unused
             let #mutable call = Call::new(Method::#http_method, #path);
             #(#params)*
             #body

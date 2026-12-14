@@ -229,6 +229,16 @@ paths:
     get:
       tags: [items]
       operationId: unexpected
+      parameters:
+        # Named like the client method's locals.
+        - name: call
+          in: query
+          schema:
+            type: string
+        - name: response
+          in: header
+          schema:
+            type: string
       responses:
         "200":
           description: Never sent.
