@@ -1,6 +1,6 @@
 # 🦀 crabspec
 
-[![CI](https://github.com/Wolg/crabspec/actions/workflows/ci.yml/badge.svg)](https://github.com/Wolg/crabspec/actions/workflows/ci.yml)
+[![CI](https://github.com/Wolg/crabspec/actions/workflows/ci.yml/badge.svg)](https://github.com/Wolg/crabspec/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/crabspec.svg)](https://crates.io/crates/crabspec)
 
 **Generate an Axum server from your OpenAPI or TypeSpec spec.**
 
@@ -63,7 +63,7 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
 
 ```sh
-cargo install --path .          # crates.io release coming soon
+cargo install crabspec
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
 crabspec scaffold openapi.yaml -o src/handlers      # stubs you own, written once

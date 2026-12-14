@@ -5,7 +5,7 @@ This page takes a spec to a running server. The examples use a small Todo API; t
 ## Install
 
 ```sh
-cargo install --git https://github.com/Wolg/crabspec crabspec
+cargo install crabspec
 ```
 
 A crates.io release is coming soon.
