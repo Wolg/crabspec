@@ -1,0 +1,10 @@
+name: Feature request
+description: Something crabspec should support.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need?
+      description: The problem first, then the solution you have in mind. A spec snippet helps.
+    validations: { required: true }
