@@ -29,4 +29,4 @@ tempfile = "3.27.0"
 [workspace]
 members = [".", "examples/typespec-petstore", "examples/secured"]
 # Built separately: needs `bench/setup.sh` to generate the OpenAPI Generator crate first.
-exclude = ["bench"]
+exclude = ["bench", "demo"]

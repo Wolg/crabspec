@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info: { title: Todos, version: 1.0.0 }
+paths:
+  /todos:
+    get:
+      operationId: listTodos
+      tags: [Todos]
+      responses:
+        "200": { description: All todos, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Todo" } } } } }
+    post:
+      operationId: createTodo
+      tags: [Todos]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/NewTodo" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Todo" } } } }
+  /todos/{id}:
+    get:
+      operationId: getTodo
+      tags: [Todos]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        "200": { description: The todo, content: { application/json: { schema: { $ref: "#/components/schemas/Todo" } } } }
+        "404": { description: Not found }
+components:
+  schemas:
+    NewTodo:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 80 }
+        done: { type: boolean, default: false }
+    Todo:
+      type: object
+      required: [id, title, done]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        done: { type: boolean }

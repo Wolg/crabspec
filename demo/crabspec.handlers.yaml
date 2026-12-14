@@ -1,0 +1,8 @@
+version: 1
+spec: openapi.yaml
+generators:
+  memory: { builtin: memory, out: src/memory, module: crate::memory }
+operations:
+  listTodos:  { generator: memory, kind: index, model: Todo }
+  createTodo: { generator: memory, kind: store, model: Todo }
+  getTodo:    { generator: memory, kind: show,  model: Todo }

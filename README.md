@@ -11,6 +11,8 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io)
 > On the same spec, OpenAPI Generator's `rust-axum` server burns **2.6× the CPU** per request: crabspec uses 62% less.
 > crabspec's generated server runs level with hand-written Axum.
 
+![crabspec: spec to running, validated API](demo/demo.gif)
+
 ## Built for coding agents
 
 **Save CPUs and tokens.** An agent that hand-writes routing, parsing and validation burns tokens and adds bugs. With crabspec that code is generated: deterministic, reviewed once, and free to regenerate. The agent writes business logic only.
