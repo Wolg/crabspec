@@ -10,3 +10,9 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /examples/typespec-petstore
+    schedule: { interval: monthly }
+    groups:
+      typespec:
+        patterns: ["*"]
