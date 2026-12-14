@@ -24,7 +24,7 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io)
 
 ## Tested on 1,520 real-world specs
 
-Every OpenAPI 3.x spec in [APIs.guru](https://apis.guru) (about 102,000 operations, Microsoft Graph and AWS included) generates with no crashes, and a random sample of 40 generated crates all compile. Reproduce it with `corpus/run.sh`; the numbers are in [corpus/STATS.md](corpus/STATS.md).
+All 1,520 OpenAPI 3.x specs downloaded from [APIs.guru](https://apis.guru) (about 102,000 operations, Microsoft Graph and AWS included; one download failed) generate with no crashes, and 40 randomly sampled crates pass `cargo check`; the full corpus isn't compile-checked yet. Reproduce it with `corpus/run.sh`; the numbers are in [corpus/STATS.md](corpus/STATS.md).
 
 ## Benchmark
 
