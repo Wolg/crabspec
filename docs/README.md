@@ -7,6 +7,7 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to Ope
 - [Getting started](getting-started.md): install, generate, scaffold, serve. With TypeSpec, plain Axum or Laravel for Rust.
 - [Implementing the API](implementing.md): the traits, request structs, response enums, errors and state.
 - [Generated handlers](handlers.md): CRUD bodies generated from a manifest (`crabspec handlers`), in memory for now.
+- [The generated client](client.md): a typed async client (`--client`) that shares the server's request and response types.
 
 ## Reference
 

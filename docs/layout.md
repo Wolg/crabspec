@@ -12,6 +12,8 @@ src/api/                 generated: don't edit, regenerate from the spec
   server/todos.rs        TodosApi, request and response types, handlers (one file per tag)
   models/mod.rs          re-exports every model
   models/todo.rs         one file per schema
+  client/mod.rs          only with `--client`: Client, its transport and errors
+  client/todos.rs        TodosClient, a method per operation (one file per tag)
 src/handlers/            yours: written once by `crabspec scaffold`
   AGENTS.md, CLAUDE.md
   mod.rs                 App, router(app), impl Security

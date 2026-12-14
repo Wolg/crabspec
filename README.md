@@ -66,6 +66,7 @@ The [documentation](docs/README.md) covers every step in detail ([online](https:
 cargo install crabspec
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
+crabspec generate openapi.yaml -o my-api --client   # plus a typed client sharing the server's types
 crabspec scaffold openapi.yaml -o src/handlers      # stubs you own, written once
 ```
 
@@ -178,6 +179,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - One enum per operation, with variants named after the status, built with constructors (`ok(body)`, `created(body, location)`, `not_found(err)`, `.with_etag(..)` for optional headers) that keep compiling when the spec adds an optional header.
   - Response headers are fields.
   - Range responses (`4XX`) check the status class.
+- **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket ([docs](docs/client.md)).
 - **Observable:** routes keep the spec's parameter names (`/pets/{petId}` in `TraceLayer` and metrics), and every response carries `rt::OperationInfo` with the operation id ([docs](docs/observability.md)).
 - **No overhead:**
   - Serialization happens inline. Validation allocates nothing for valid input.
@@ -186,7 +188,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
   - Files for tags or schemas removed from the spec are deleted on regeneration (only if they still carry the marker).
   - `crabspec generate --check` fails CI when the generated code is stale.
-- **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns and the crates you pick with `--format-types`.
+- **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns, the crates you pick with `--format-types`, and `reqwest` with `--client`.
 
 ## Status
 
@@ -195,8 +197,6 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. Not supported ye
 - **Partial support:**
   - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
-- **Not generated yet:**
-  - Clients.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.
   - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.

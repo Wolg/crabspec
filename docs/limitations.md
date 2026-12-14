@@ -4,7 +4,7 @@ crabspec is **v0.1 and experimental**. Expect breaking changes. A spec that brea
 
 ## Not supported yet
 
-- **Clients**: only servers are generated.
+- **Client-only output**: the client (`--client`) is generated next to the server and shares its types, so the code depends on `axum` either way. See [the client](client.md#not-supported-yet).
 - **Non-JSON request bodies**: multipart and form bodies arrive as raw `Bytes`.
 - **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body`.
 
