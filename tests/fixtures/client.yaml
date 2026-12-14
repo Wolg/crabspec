@@ -1,0 +1,448 @@
+openapi: 3.0.3
+info:
+  title: Client round trips
+  version: "1.0"
+tags:
+  - name: items
+  - name: account
+  - name: events
+paths:
+  /items:
+    get:
+      tags: [items]
+      operationId: listItems
+      parameters:
+        - name: filter
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            $ref: "#/components/schemas/Filter"
+        - name: sort
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Item"
+    post:
+      tags: [items]
+      operationId: createItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Item"
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "422":
+          description: Invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /items/search:
+    get:
+      tags: [items]
+      operationId: searchItems
+      parameters:
+        - name: page
+          in: query
+          style: form
+          explode: true
+          schema:
+            $ref: "#/components/schemas/Page"
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Echo.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  q:
+                    type: string
+                  offset:
+                    type: integer
+                  size:
+                    type: integer
+  /items/{itemId}:
+    get:
+      tags: [items]
+      operationId: getItem
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: fields
+          in: query
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: tag
+          in: query
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+        - name: X-Trace
+          in: header
+          schema:
+            type: string
+        - name: X-Ids
+          in: header
+          schema:
+            type: array
+            items:
+              type: integer
+        - name: session
+          in: cookie
+          schema:
+            type: string
+        - name: verbose
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The item, and what was sent.
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: string
+            X-Rate:
+              schema:
+                type: integer
+            X-Tags:
+              schema:
+                type: array
+                items:
+                  type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Echo"
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        4XX:
+          description: Another client error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Anything else.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    patch:
+      tags: [items]
+      operationId: patchItem
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ItemPatch"
+      responses:
+        "200":
+          description: What was received.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemPatch"
+        "204":
+          description: No body was sent.
+  /items/{itemId}/blob:
+    put:
+      tags: [items]
+      operationId: putBlob
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The bytes, reversed.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /unexpected:
+    get:
+      tags: [items]
+      operationId: unexpected
+      responses:
+        "200":
+          description: Never sent.
+  /me:
+    get:
+      tags: [account]
+      operationId: me
+      security:
+        - bearer: []
+        - key: []
+      responses:
+        "200":
+          description: Who the caller is.
+          content:
+            application/json:
+              schema:
+                type: string
+  /admin:
+    get:
+      tags: [account]
+      operationId: admin
+      security:
+        - queryKey: []
+          cookieKey: []
+      responses:
+        "200":
+          description: Both keys.
+          content:
+            application/json:
+              schema:
+                type: string
+  /basic:
+    get:
+      tags: [account]
+      operationId: basic
+      security:
+        - basic: []
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                type: string
+  /maybe:
+    get:
+      tags: [account]
+      operationId: maybe
+      security:
+        - bearer: []
+        - {}
+      responses:
+        "200":
+          description: The caller, if any.
+          content:
+            application/json:
+              schema:
+                type: string
+  /events/{id}:
+    post:
+      tags: [events]
+      operationId: postEvent
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: since
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: days
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+              format: date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Event"
+      responses:
+        "200":
+          description: The event back.
+          headers:
+            X-Expires:
+              required: true
+              schema:
+                type: string
+                format: date-time
+            X-Days:
+              schema:
+                type: array
+                items:
+                  type: string
+                  format: date
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    key:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+    queryKey:
+      type: apiKey
+      in: query
+      name: api_key
+    cookieKey:
+      type: apiKey
+      in: cookie
+      name: auth
+    basic:
+      type: http
+      scheme: basic
+  schemas:
+    Status:
+      type: string
+      enum: [open, closed]
+    Filter:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/Status"
+        min:
+          type: integer
+        ids:
+          type: array
+          items:
+            type: integer
+    Page:
+      type: object
+      properties:
+        offset:
+          type: integer
+        size:
+          type: integer
+    Item:
+      type: object
+      required: [name, owner]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        owner:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        color:
+          type: string
+    ItemPatch:
+      type: object
+      properties:
+        name:
+          type: string
+        note:
+          type: string
+          nullable: true
+    Echo:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        fields:
+          type: array
+          items:
+            type: string
+        tag:
+          type: array
+          items:
+            type: integer
+        trace:
+          type: string
+        ids:
+          type: array
+          items:
+            type: integer
+        session:
+          type: string
+        verbose:
+          type: boolean
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    Event:
+      type: object
+      required: [id, at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        days:
+          type: array
+          items:
+            type: string
+            format: date

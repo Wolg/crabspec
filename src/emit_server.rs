@@ -397,7 +397,7 @@ fn status_expr(r: &Response) -> TokenStream {
     }
 }
 
-fn is_display(ty: &Ty, models: &Models) -> bool {
+pub(crate) fn is_display(ty: &Ty, models: &Models) -> bool {
     match resolve(ty, models) {
         Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 => true,
         Ty::Named(name) => matches!(
