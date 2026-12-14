@@ -2,7 +2,11 @@
 name = "crabspec"
 version = "0.1.0"
 edition = "2024"
-description = "OpenAPI and TypeSpec in, fast and correct Axum servers out"
+description = "Generate Axum servers from OpenAPI 3.0/3.1 and TypeSpec specs: routing, typed requests and responses, validation"
+repository = "https://github.com/Wolg/crabspec"
+homepage = "https://crabspec.wolg.dev"
+documentation = "https://crabspec.wolg.dev/docs/"
+exclude = ["corpus/", ".github/", "bench/", "demo/", "examples/"]
 license = "MIT"
 readme = "README.md"
 keywords = ["openapi", "typespec", "axum", "codegen", "server"]
