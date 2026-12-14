@@ -20,6 +20,10 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io)
 - **Small files with a map.** One file per tag and one per schema. A generated `AGENTS.md` (and a `CLAUDE.md` that imports it) lists every operation with its trait and file, says what not to edit, and gives the command that regenerates it.
 - **A tight loop when the spec changes.** Regenerate, then run `crabspec scaffold` again: it lists the methods the spec added, and `cargo build` points at every signature that changed.
 
+## Tested on 1,520 real-world specs
+
+Every OpenAPI 3.x spec in [APIs.guru](https://apis.guru) (about 102,000 operations, Microsoft Graph and AWS included) generates with no crashes, and a random sample of 40 generated crates all compile. Reproduce it with `corpus/run.sh`; the numbers are in [corpus/STATS.md](corpus/STATS.md).
+
 ## Benchmark
 
 Petstore, the same in-memory logic in all three servers, `oha` with 64 connections for 8 s per endpoint, averaged over `GET /pets`, `GET /pets/{id}` and `POST /pets`, Apple Silicon, load generator on the same machine. All requests returned 2xx. Expect a few percent of run-to-run noise.
