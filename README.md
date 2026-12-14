@@ -153,12 +153,13 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
   - Path, query (arrays as repeated keys or comma-separated, per `explode`), header and cookie parameters are parsed into typed fields, with defaults applied.
+  - Object query parameters: `deepObject` (`?filter[status]=paid&filter[user_id]=3`) and form-style objects become typed structs or maps, validated like bodies.
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
   - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years), `uuid`, `ipv4`, `ipv6`, `hostname`, `email` (a pragmatic RFC 5321 check), `uri` (absolute RFC 3986) and `byte` (base64).
   - Opt-in typed formats: `--format-types chrono,uuid,ip,bytes` (or `time` instead of `chrono`) generates `chrono::DateTime<FixedOffset>`, `NaiveDate`, `uuid::Uuid`, `std::net::Ipv4Addr` and `Vec<u8>` instead of `String`s, accepting exactly the same text.
-  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``.
+  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``. Want your own error format? `router_with_problems(app, renderer)` hands you each rejection as structured data ([docs](docs/validation.md)).
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
   - The methods have no defaults: a server with a secured operation can't compile until the check is written.
@@ -170,10 +171,12 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - `crabspec scaffold` writes a stub for every operation that answers `501`, so a 70-operation API compiles before you've written a handler, and the compiler lists any operation the spec adds later.
   - `crabspec scaffold` writes the handler files you own: a stub per operation, written once and never overwritten.
   - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
+  - Want working CRUD instead of stubs? List operations in `crabspec.handlers.yaml` and `crabspec handlers` generates their bodies; your handler files call them in one line, and you can replace any of them by hand ([docs](docs/handlers.md)). The built-in `memory` generator is the first; database-backed ones are next.
 - **Typed responses:**
   - One enum per operation, with variants named after the status, built with constructors (`ok(body)`, `created(body, location)`, `not_found(err)`, `.with_etag(..)` for optional headers) that keep compiling when the spec adds an optional header.
   - Response headers are fields.
   - Range responses (`4XX`) check the status class.
+- **Observable:** routes keep the spec's parameter names (`/pets/{petId}` in `TraceLayer` and metrics), and every response carries `rt::OperationInfo` with the operation id ([docs](docs/observability.md)).
 - **No overhead:**
   - Serialization happens inline. Validation allocates nothing for valid input.
   - No `async_trait` and no boxing of futures.
