@@ -5,7 +5,7 @@
     "compile": "tsp compile . && cp tsp-output/openapi/3.1.0/openapi.2026-06-01.yaml openapi.yaml"
   },
   "devDependencies": {
-    "@typespec/compiler": "^1.18.0",
+    "@typespec/compiler": "^1.19.0",
     "@typespec/http": "^1.18.0",
     "@typespec/openapi": "^1.18.0",
     "@typespec/openapi3": "^1.18.0",
