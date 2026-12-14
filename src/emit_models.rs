@@ -61,6 +61,8 @@ pub fn wire_tokens(ty: &Ty, models: &Models) -> Option<TokenStream> {
 pub fn doc_attr(doc: &Option<String>) -> TokenStream {
     match doc {
         Some(text) if !text.trim().is_empty() => {
+            // A bare `\r` isn't allowed in a doc comment: treat it as a line break.
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
             let lines = text
                 .trim()
                 .lines()

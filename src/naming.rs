@@ -123,7 +123,25 @@ pub fn module_name(
     if KEYWORDS.contains(&name.as_str()) || reserved.contains(&name.as_str()) {
         name.push('_');
     }
-    unique(&name, taken)
+    unique(&shorten(&name), taken)
+}
+
+/// Keeps file names well under filesystem limits (255 bytes): a long name is cut and gets
+/// a hash of the full name, so distinct long names stay distinct.
+fn shorten(name: &str) -> String {
+    const MAX: usize = 96;
+    if name.len() <= MAX {
+        return name.to_string();
+    }
+    // FNV-1a: stable across runs and platforms, unlike `DefaultHasher`.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    let mut cut = MAX - 17;
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}_{hash:016x}", name[..cut].trim_end_matches('_'))
 }
 
 /// Picks `base`, or `base2`, `base3`, ... if taken.

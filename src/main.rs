@@ -247,7 +247,19 @@ fn main() -> Result<()> {
                 .with_context(|| format!("reading {}", spec.display()))?;
             let crate_name = name.clone().unwrap_or_else(|| {
                 out.file_name()
-                    .map(|n| n.to_string_lossy().replace('-', "_"))
+                    .map(|n| {
+                        // Cargo package names: letters, digits, `_`, `-`; `my.api` becomes `my_api`.
+                        let name: String = n
+                            .to_string_lossy()
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                            .collect();
+                        if name.starts_with(|c: char| c.is_ascii_digit()) {
+                            format!("api_{name}")
+                        } else {
+                            name
+                        }
+                    })
                     .unwrap_or_else(|| "api".into())
             });
             let mut command = format!(

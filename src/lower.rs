@@ -429,6 +429,13 @@ impl<'a> Lowerer<'a> {
 
     fn enumeration(&mut self, values: &[Value], s: &Value, name: &str) -> ModelKind {
         let values: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
+        if values.is_empty() {
+            // `enum: [null]`: no value but null, which an empty Rust enum can't hold.
+            self.warnings.push(format!(
+                "{name}: enum allows only null; typed as `serde_json::Value`"
+            ));
+            return ModelKind::Alias(Ty::Json);
+        }
         if values.iter().all(|v| v.is_string()) {
             let strings: Vec<String> = values
                 .iter()
