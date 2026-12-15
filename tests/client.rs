@@ -212,6 +212,13 @@ impl ItemsApi for App {
         })
     }
 
+    async fn head_item(&self, _: Ctx, request: HeadItemRequest) -> Result<HeadItemResponse, rt::Error> {
+        Ok(match request.item_id.as_str() {
+            "missing" => HeadItemResponse::not_found(),
+            _ => HeadItemResponse::ok().with_x_size(3),
+        })
+    }
+
     async fn patch_item(&self, _: Ctx, request: PatchItemRequest) -> Result<PatchItemResponse, rt::Error> {
         Ok(match request.body {
             Some(body) => PatchItemResponse::ok(body),
@@ -418,6 +425,20 @@ async fn json_bodies_keep_presence_and_option() {
     assert!(matches!(client.items().patch_item(request).await.unwrap(), PatchItemResponse::NoContent));
 }
 
+/// A HEAD response has no body, so its variant has none, over HTTP too.
+#[tokio::test]
+async fn head_responses_have_no_body() {
+    let head = |id: &str| HeadItemRequest { item_id: id.into() };
+    let client = client();
+    assert!(matches!(client.items().head_item(head("1")).await.unwrap(), HeadItemResponse::Ok { x_size: Some(3) }));
+    assert!(matches!(client.items().head_item(head("missing")).await.unwrap(), HeadItemResponse::NotFound));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router(Arc::new(App))).await.unwrap() });
+    let client = Client::new(format!("http://{address}"));
+    assert!(matches!(client.items().head_item(head("1")).await.unwrap(), HeadItemResponse::Ok { x_size: Some(3) }));
+}
+
 #[tokio::test]
 async fn raw_bodies() {
     let request = PutBlobRequest { item_id: "x".into(), body: Bytes::from_static(b"\x00abc") };
@@ -489,6 +510,7 @@ async fn values_that_would_not_read_back_are_rejected() {
     for id in [".", ".."] {
         assert!(rejected(client.items().get_item(get(id)).await).contains("can't be"));
     }
+    assert!(rejected(client.items().get_item(get("")).await).contains("can't be"));
     assert!(matches!(client.items().get_item(get("...")).await, Ok(GetItemResponse::Ok { .. })));
     // A cookie that would smuggle in another cookie.
     let request = GetItemRequest { session: Some("x; session=attacker".into()), ..get("1") };

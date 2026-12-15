@@ -172,6 +172,8 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
                 /// Its `reqwest::Client` follows no redirects and sends no `Referer`: a
                 /// redirect to another host would otherwise carry API-key headers there, and
                 /// a `Referer` the query (with any query API key).
+                ///
+                /// The methods are `async` and need a tokio runtime (reqwest runs on tokio).
                 pub fn new(base_url: impl Into<String>) -> Self {
                     let http = reqwest::Client::builder()
                         .redirect(reqwest::redirect::Policy::none())
@@ -184,8 +186,8 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
                 /// A client that sends its requests with `http` (timeouts, proxies, TLS settings).
                 ///
                 /// Its redirect and `Referer` settings are yours: with reqwest's defaults, a
-                /// redirect to another host keeps API-key headers and cookies (only
-                /// `Authorization` is dropped), and `Referer` carries query API keys.
+                /// redirect to another host keeps API-key headers (only `Authorization` and
+                /// `Cookie` are dropped), and `Referer` carries query API keys.
                 pub fn with_http(http: reqwest::Client, base_url: impl Into<String>) -> Self {
                     Self::with_transport(ReqwestTransport(http), base_url)
                 }

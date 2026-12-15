@@ -177,6 +177,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    head:
+      tags: [items]
+      operationId: headItem
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Exists. The body is declared, but HEAD responses have none.
+          headers:
+            X-Size:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "404":
+          description: Not found.
     patch:
       tags: [items]
       operationId: patchItem

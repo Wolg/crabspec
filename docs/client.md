@@ -17,13 +17,18 @@ Without `--client` nothing changes: the output is byte for byte what it was. Reg
 use api::client::{Client, ClientError};
 use api::server::*;
 
-let client = Client::new("https://api.example.com/v1").with_bearer_auth(token);
+// Generated from examples/typespec-petstore/openapi.yaml.
+let client = Client::new("https://api.example.com/v1");
 
-match client.pets().read(PetsReadRequest { pet_id: 42 }).await? {
-    PetsReadResponse::Ok { body, etag } => println!("{} ({etag})", body.name),
+let request = PetsReadRequest { pet_id: 42, if_none_match: None };
+match client.pets().read(request).await? {
+    PetsReadResponse::Ok { body, etag } => println!("{body:?} ({etag})"),
     PetsReadResponse::NotFound(error) => println!("no such pet: {}", error.message),
+    other => println!("{other:?}"), // 304, 400, 409, 422
 }
 ```
+
+The methods are `async` and need a runtime: reqwest runs on tokio (`#[tokio::main]`).
 
 - **One method per operation**, grouped by tag like the server's traits: `client.<tag>()` returns a `<Tag>Client` whose methods have the trait methods' names (`client.pets().read(..)` for `PetsApi::read`).
 - **`Client::new(base_url)`** uses a `reqwest::Client` that follows no redirects and sends no `Referer` (see [Credentials](#credentials)); a `3xx` comes back as `UnexpectedStatus` unless the spec declares it. `Client::with_http(reqwest_client, base_url)` takes your own (timeouts, proxies, TLS settings). The base URL may include a path prefix (`https://host/v1`); the operation's path is appended.
@@ -42,6 +47,8 @@ Every parameter is written the way the generated server reads it, so a request t
 | Cookies | One `Cookie` header, `name=value` pairs, values as they are. |
 | JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. |
 | Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). For `multipart/form-data` you build the body; its boundary isn't known to crabspec. |
+
+HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.
 
 Strings go on the wire as they are; numbers, booleans and integer enums as their JSON text; typed formats (`--format-types`) in their format (`2026-12-05T13:02:00Z`, lowercase UUIDs). Optional parameters are sent only when `Some`. A parameter with a spec `default` is a plain field and is always sent.
 
@@ -77,7 +84,7 @@ Each security scheme in the spec gets a setter on `Client`, named after its key 
 
 Schemes that can't be sent from a request (`mutualTLS`) get no setter.
 
-**Redirects and `Referer`.** `Client::new` turns both off: on a redirect to another host, reqwest drops `Authorization` but keeps API-key headers and cookies, and a `Referer` would carry a query API key. With `Client::with_http`, the `reqwest::Client` is yours, and so is that risk; build it with `.redirect(reqwest::redirect::Policy::none())` and `.referer(false)` unless you trust every host the API can redirect to.
+**Redirects and `Referer`.** `Client::new` turns both off: on a redirect to another host, reqwest drops `Authorization` and `Cookie` but keeps other headers, so an API key sent in a header would reach that host, and a `Referer` would carry a query API key. With `Client::with_http`, the `reqwest::Client` is yours, and so is that risk; build it with `.redirect(reqwest::redirect::Policy::none())` and `.referer(false)` unless you trust every host the API can redirect to.
 
 For each call the client picks the first of the operation's alternatives (in spec order) whose schemes all have a credential set, and sends those. With none set, the request goes without credentials and the server decides (an operation that allows anonymous access answers it; others answer `401`, which arrives as `UnexpectedStatus` unless the spec declares it).
 

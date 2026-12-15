@@ -140,8 +140,9 @@ impl Call {
     /// Fills in `{name}`, percent-encoded. Arrays are comma-separated.
     pub fn path<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), ClientError> {
         let text = joined("path", name, value)?;
-        // Percent-encoding doesn't help: URLs are normalized, `/items/..` is `/`.
-        if text == "." || text == ".." {
+        // An empty segment can't match the route, and percent-encoding doesn't help with dot
+        // segments: URLs are normalized, `/items/..` is `/`.
+        if text.is_empty() || text == "." || text == ".." {
             return Err(ClientError::Request(format!("path parameter `{name}` can't be `{text}`")));
         }
         self.path = self.path.replace(&format!("{{{name}}}"), &encode(&text));
