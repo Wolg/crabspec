@@ -167,13 +167,25 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
             }
 
             impl Client {
-                /// A client for the API at `base_url` (e.g. `https://api.example.com/v1`), with a
-                /// default `reqwest::Client`.
+                /// A client for the API at `base_url` (e.g. `https://api.example.com/v1`).
+                ///
+                /// Its `reqwest::Client` follows no redirects and sends no `Referer`: a
+                /// redirect to another host would otherwise carry API-key headers there, and
+                /// a `Referer` the query (with any query API key).
                 pub fn new(base_url: impl Into<String>) -> Self {
-                    Self::with_http(reqwest::Client::new(), base_url)
+                    let http = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .referer(false)
+                        .build()
+                        .expect("a reqwest client with no redirects builds");
+                    Self::with_http(http, base_url)
                 }
 
                 /// A client that sends its requests with `http` (timeouts, proxies, TLS settings).
+                ///
+                /// Its redirect and `Referer` settings are yours: with reqwest's defaults, a
+                /// redirect to another host keeps API-key headers and cookies (only
+                /// `Authorization` is dropped), and `Referer` carries query API keys.
                 pub fn with_http(http: reqwest::Client, base_url: impl Into<String>) -> Self {
                     Self::with_transport(ReqwestTransport(http), base_url)
                 }
@@ -362,7 +374,7 @@ fn auth(op: &Operation, schemes: &[&SecurityScheme]) -> TokenStream {
                 SchemeKind::ApiKey { location, name } => match location {
                     KeyLocation::Header => quote!(call.raw_header(#name, #c)?;),
                     KeyLocation::Query => quote!(call.raw_query(#name, #c);),
-                    KeyLocation::Cookie => quote!(call.raw_cookie(#name, #c);),
+                    KeyLocation::Cookie => quote!(call.raw_cookie(#name, #c)?;),
                 },
                 SchemeKind::Unsupported { .. } => unreachable!("filtered out"),
             }

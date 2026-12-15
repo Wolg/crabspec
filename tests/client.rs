@@ -475,6 +475,92 @@ async fn formats_round_trip() {
     assert_eq!(x_days, Some(days));
 }
 
+fn rejected<T: std::fmt::Debug>(result: Result<T, ClientError>) -> String {
+    match result {
+        Err(ClientError::Request(message)) => message,
+        other => panic!("expected a rejected request, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn values_that_would_not_read_back_are_rejected() {
+    let client = client();
+    // `..` would be normalized away, encoded or not: `/items/..` is `/`.
+    for id in [".", ".."] {
+        assert!(rejected(client.items().get_item(get(id)).await).contains("can't be"));
+    }
+    assert!(matches!(client.items().get_item(get("...")).await, Ok(GetItemResponse::Ok { .. })));
+    // A cookie that would smuggle in another cookie.
+    let request = GetItemRequest { session: Some("x; session=attacker".into()), ..get("1") };
+    assert!(rejected(client.items().get_item(request).await).contains("cookie `session`"));
+    let error = self::client().with_cookie_key("a b").with_query_key("q").account().admin(AdminRequest {}).await;
+    assert!(rejected(error).contains("cookie `auth`"));
+    // Commas separate the items of a non-exploded array and a flat object's keys and values.
+    let request = GetItemRequest { fields: Some(vec!["a,b".into()]), ..get("1") };
+    assert!(rejected(client.items().get_item(request).await).contains("comma"));
+    let request = ListItemsRequest { filter: None, sort: Some(HashMap::from([("name".to_string(), "a,b".to_string())])), limit: 1 };
+    assert!(rejected(client.items().list_items(request).await).contains("comma"));
+    // Exploded arrays repeat the key: commas are fine there.
+    let request = GetItemRequest { tag: Some(vec![1]), x_trace: Some("a,b".into()), ..get("1") };
+    assert!(client.items().get_item(request).await.is_ok());
+}
+
+#[tokio::test]
+async fn errors_dont_show_secrets() {
+    // Nothing listens on port 1: reqwest's error would carry the URL, with the query key.
+    let client = Client::new("http://127.0.0.1:1").with_query_key("SECRET").with_cookie_key("c");
+    let error = client.account().admin(AdminRequest {}).await.unwrap_err();
+    assert!(matches!(error, ClientError::Transport(_)));
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains("SECRET"), "{shown}");
+
+    // An undeclared response: its headers and body are there to read, not to print.
+    let leaky = Client::with_transport(
+        |_: Request<Bytes>| async {
+            let mut response = Response::new(Bytes::from_static(b"SECRET body"));
+            *response.status_mut() = StatusCode::FORBIDDEN;
+            response.headers_mut().insert("set-cookie", "session=SECRET".parse().unwrap());
+            Ok(response)
+        },
+        "http://localhost",
+    );
+    let error = leaky.items().unexpected(UnexpectedRequest { call: None, response: None }).await.unwrap_err();
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains("SECRET") && shown.contains("set-cookie") && shown.contains("body_len"), "{shown}");
+    match error {
+        ClientError::UnexpectedStatus { headers, body, .. } => {
+            assert_eq!(headers["set-cookie"], "session=SECRET");
+            assert_eq!(&body[..], b"SECRET body");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `Client::new` follows no redirect: one to another host would take the API key along.
+#[tokio::test]
+async fn redirects_are_not_followed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let hit = Arc::new(AtomicBool::new(false));
+    let seen = hit.clone();
+    let evil = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let evil_address = evil.local_addr().unwrap();
+    let catcher = axum::Router::new().fallback(move || {
+        seen.store(true, Ordering::SeqCst);
+        async { "caught" }
+    });
+    tokio::spawn(async move { axum::serve(evil, catcher).await.unwrap() });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let redirecting = axum::Router::new().fallback(move || async move {
+        axum::response::Redirect::temporary(&format!("http://{evil_address}/me"))
+    });
+    tokio::spawn(async move { axum::serve(listener, redirecting).await.unwrap() });
+
+    let client = Client::new(format!("http://{address}")).with_key("SECRET");
+    assert_eq!(status(client.account().me(MeRequest {}).await), 307);
+    assert!(!hit.load(Ordering::SeqCst));
+}
+
 /// The default transport, reqwest, against a real server on localhost.
 #[tokio::test]
 async fn over_http_with_reqwest() {

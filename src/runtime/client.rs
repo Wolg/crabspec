@@ -27,10 +27,11 @@ pub struct ReqwestTransport(pub reqwest::Client);
 impl Transport for ReqwestTransport {
     async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
         let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
-        let response = self.0.execute(request).await.map_err(ClientError::transport)?;
+        // reqwest's errors carry the URL, which may hold a query API key: dropped.
+        let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(ClientError::transport)?;
+        let body = response.bytes().await.map_err(|e| ClientError::transport(e.without_url()))?;
         let mut out = http::Response::new(body);
         *out.status_mut() = status;
         *out.headers_mut() = headers;
@@ -38,8 +39,8 @@ impl Transport for ReqwestTransport {
     }
 }
 
-/// Why a call failed.
-#[derive(Debug)]
+/// Why a call failed. Its `Debug` and `Display` leave out header values and bodies (they may
+/// hold credentials or cookies); match on the variant to read them.
 #[non_exhaustive]
 pub enum ClientError {
     /// The request couldn't be sent, or the response couldn't be read.
@@ -63,6 +64,27 @@ impl ClientError {
         match self {
             ClientError::UnexpectedStatus { status, .. } | ClientError::Decode { status, .. } => Some(*status),
             _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClientError::Transport(error) => f.debug_tuple("Transport").field(error).finish(),
+            ClientError::Request(message) => f.debug_tuple("Request").field(message).finish(),
+            ClientError::UnexpectedStatus { status, headers, body } => f
+                .debug_struct("UnexpectedStatus")
+                .field("status", status)
+                .field("headers", &headers.keys().collect::<Vec<_>>())
+                .field("body_len", &body.len())
+                .finish(),
+            ClientError::Decode { status, message, body } => f
+                .debug_struct("Decode")
+                .field("status", status)
+                .field("message", message)
+                .field("body_len", &body.len())
+                .finish(),
         }
     }
 }
@@ -117,18 +139,23 @@ impl Call {
 
     /// Fills in `{name}`, percent-encoded. Arrays are comma-separated.
     pub fn path<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), ClientError> {
-        let text = texts(value)?.join(",");
+        let text = joined("path", name, value)?;
+        // Percent-encoding doesn't help: URLs are normalized, `/items/..` is `/`.
+        if text == "." || text == ".." {
+            return Err(ClientError::Request(format!("path parameter `{name}` can't be `{text}`")));
+        }
         self.path = self.path.replace(&format!("{{{name}}}"), &encode(&text));
         Ok(())
     }
 
     /// A query parameter. Arrays are repeated keys (`explode`) or comma-separated.
     pub fn query<T: Serialize + ?Sized>(&mut self, name: &str, value: &T, explode: bool) -> Result<(), ClientError> {
-        let (values, list) = (texts(value)?, is_list(value)?);
+        let (values, list) = texts(value)?;
         if list && explode {
             self.query.extend(values.into_iter().map(|v| (name.to_string(), v)));
         } else if !list || !values.is_empty() {
-            self.query.push((name.to_string(), values.join(",")));
+            let text = joined("query", name, value)?;
+            self.query.push((name.to_string(), text));
         }
         Ok(())
     }
@@ -151,6 +178,10 @@ impl Call {
             QueryStyle::Deep => self.query.extend(pairs.into_iter().map(|(k, v)| (format!("{name}[{k}]"), v))),
             QueryStyle::Exploded => self.query.extend(pairs),
             QueryStyle::Flat => {
+                if let Some((k, v)) = pairs.iter().find(|(k, v)| k.contains(',') || v.contains(',')) {
+                    let what = if k.contains(',') { k } else { v };
+                    return Err(ClientError::Request(format!("query parameter `{name}`: `{what}` contains a comma, which separates its keys and values")));
+                }
                 let flat: Vec<String> = pairs.into_iter().flat_map(|(k, v)| [k, v]).collect();
                 self.query.push((name.to_string(), flat.join(",")));
             }
@@ -160,7 +191,7 @@ impl Call {
 
     /// A header. Arrays are comma-separated.
     pub fn header<T: Serialize + ?Sized>(&mut self, name: &'static str, value: &T) -> Result<(), ClientError> {
-        let text = texts(value)?.join(",");
+        let text = joined("header", name, value)?;
         self.raw_header(name, &text)
     }
 
@@ -171,15 +202,21 @@ impl Call {
         Ok(())
     }
 
-    /// A cookie, sent as is. Arrays are comma-separated.
+    /// A cookie, sent as is (the server doesn't decode cookies). Arrays are comma-separated.
     pub fn cookie<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), ClientError> {
-        let text = texts(value)?.join(",");
-        self.raw_cookie(name, &text);
+        let (values, _) = texts(value)?;
+        for value in &values {
+            cookie_value(name, value)?;
+        }
+        self.cookies.push(format!("{name}={}", joined("cookie", name, value)?));
         Ok(())
     }
 
-    pub fn raw_cookie(&mut self, name: &str, value: &str) {
+    /// A cookie credential.
+    pub fn raw_cookie(&mut self, name: &str, value: &str) -> Result<(), ClientError> {
+        cookie_value(name, value)?;
         self.cookies.push(format!("{name}={value}"));
+        Ok(())
     }
 
     pub fn raw_query(&mut self, name: &str, value: &str) {
@@ -218,7 +255,8 @@ impl Call {
         }
         let mut request = http::Request::new(self.body);
         *request.method_mut() = self.method;
-        *request.uri_mut() = uri.parse().map_err(|e| ClientError::Request(format!("URL `{uri}`: {e}")))?;
+        // The URL isn't quoted: its query may hold an API key.
+        *request.uri_mut() = uri.parse().map_err(|e| ClientError::Request(format!("invalid URL: {e}")))?;
         *request.headers_mut() = self.headers;
         Ok(request)
     }
@@ -228,17 +266,34 @@ fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<serde_json::Value, Client
     serde_json::to_value(value).map_err(|e| ClientError::Request(e.to_string()))
 }
 
-fn is_list<T: Serialize + ?Sized>(value: &T) -> Result<bool, ClientError> {
-    Ok(to_json(value)?.is_array())
+/// A parameter as the server reads it: strings as they are, other scalars as JSON, arrays item
+/// by item; and whether it is an array.
+fn texts<T: Serialize + ?Sized>(value: &T) -> Result<(Vec<String>, bool), ClientError> {
+    Ok(match to_json(value)? {
+        serde_json::Value::Array(items) => (items.iter().map(text).collect(), true),
+        value => (vec![text(&value)], false),
+    })
 }
 
-/// A parameter as the server reads it: strings as they are, other scalars as JSON, arrays item
-/// by item.
-fn texts<T: Serialize + ?Sized>(value: &T) -> Result<Vec<String>, ClientError> {
-    Ok(match to_json(value)? {
-        serde_json::Value::Array(items) => items.iter().map(text).collect(),
-        value => vec![text(&value)],
-    })
+/// A parameter as one text, arrays comma-separated. The server splits arrays on commas, so an
+/// item holding one can't be sent.
+fn joined<T: Serialize + ?Sized>(location: &str, name: &str, value: &T) -> Result<String, ClientError> {
+    let (values, list) = texts(value)?;
+    if list && let Some(item) = values.iter().find(|v| v.contains(',')) {
+        return Err(ClientError::Request(format!("{location} parameter `{name}`: item `{item}` contains a comma, which separates the items")));
+    }
+    Ok(values.join(","))
+}
+
+/// RFC 6265's cookie-octets: no whitespace, controls, `"`, `,`, `;` or `\`. Anything else
+/// could end the value early (`x; session=other`) or not read back as sent.
+fn cookie_value(name: &str, value: &str) -> Result<(), ClientError> {
+    let ok = |b: u8| matches!(b, 0x21 | 0x23..=0x2B | 0x2D..=0x3A | 0x3C..=0x5B | 0x5D..=0x7E);
+    if value.bytes().all(ok) {
+        Ok(())
+    } else {
+        Err(ClientError::Request(format!("cookie `{name}` can't hold whitespace, `\"`, `,`, `;`, `\\`, control or non-ASCII characters")))
+    }
 }
 
 fn text(value: &serde_json::Value) -> String {

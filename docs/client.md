@@ -26,7 +26,7 @@ match client.pets().read(PetsReadRequest { pet_id: 42 }).await? {
 ```
 
 - **One method per operation**, grouped by tag like the server's traits: `client.<tag>()` returns a `<Tag>Client` whose methods have the trait methods' names (`client.pets().read(..)` for `PetsApi::read`).
-- **`Client::new(base_url)`** uses a default `reqwest::Client`. `Client::with_http(reqwest_client, base_url)` takes your own (timeouts, proxies, TLS settings). The base URL may include a path prefix (`https://host/v1`); the operation's path is appended.
+- **`Client::new(base_url)`** uses a `reqwest::Client` that follows no redirects and sends no `Referer` (see [Credentials](#credentials)); a `3xx` comes back as `UnexpectedStatus` unless the spec declares it. `Client::with_http(reqwest_client, base_url)` takes your own (timeouts, proxies, TLS settings). The base URL may include a path prefix (`https://host/v1`); the operation's path is appended.
 - **`Client` is cheap to clone** when its transport is (`reqwest::Client` is), and every method takes `&self`.
 
 ## What is sent
@@ -45,7 +45,11 @@ Every parameter is written the way the generated server reads it, so a request t
 
 Strings go on the wire as they are; numbers, booleans and integer enums as their JSON text; typed formats (`--format-types`) in their format (`2026-12-05T13:02:00Z`, lowercase UUIDs). Optional parameters are sent only when `Some`. A parameter with a spec `default` is a plain field and is always sent.
 
-The client doesn't validate requests: the server does, and answers `400`/`422` with the details.
+The client doesn't validate requests against the schema: the server does, and answers `400`/`422` with the details. It does refuse, with `ClientError::Request`, values the server couldn't read back as sent:
+
+- a path parameter that is exactly `.` or `..` (URLs are normalized, so `/items/..` would reach `/`);
+- a cookie value with whitespace, control or non-ASCII characters, `"`, `,`, `;` or `\` (the server doesn't decode cookies, so `x; session=other` would set a second cookie);
+- a comma inside an item of a comma-separated array (path, header, cookie, or query with `explode: false`), or inside a key or value of a `form` object with `explode: false`: the server splits on it.
 
 ## What comes back
 
@@ -58,7 +62,7 @@ Errors are `ClientError`:
 - `UnexpectedStatus { status, headers, body }`: a status the operation doesn't declare, with the raw body. For example a `401` from authentication, or crabspec's own `400`/`422` problem responses when the spec doesn't declare them.
 - `Decode { status, message, body }`: a declared status whose body or headers don't match the spec. A declared `422` whose schema differs from crabspec's problem body ends up here too.
 
-`error.status()` gives the status for the last two.
+`error.status()` gives the status for the last two. `Display` and `Debug` leave out what may hold secrets: header values (`Set-Cookie`), bodies (only their length is shown) and URLs (a query API key); match on the variant to read the headers and body.
 
 ## Credentials
 
@@ -72,6 +76,8 @@ Each security scheme in the spec gets a setter on `Client`, named after its key 
 | `apiKey` in a header, query or cookie | `.with_x(key)` | the named header, query parameter or cookie |
 
 Schemes that can't be sent from a request (`mutualTLS`) get no setter.
+
+**Redirects and `Referer`.** `Client::new` turns both off: on a redirect to another host, reqwest drops `Authorization` but keeps API-key headers and cookies, and a `Referer` would carry a query API key. With `Client::with_http`, the `reqwest::Client` is yours, and so is that risk; build it with `.redirect(reqwest::redirect::Policy::none())` and `.referer(false)` unless you trust every host the API can redirect to.
 
 For each call the client picks the first of the operation's alternatives (in spec order) whose schemes all have a credential set, and sends those. With none set, the request goes without credentials and the server decides (an operation that allows anonymous access answers it; others answer `401`, which arrives as `UnexpectedStatus` unless the spec declares it).
 
