@@ -20,7 +20,11 @@ pub const RUNTIME: &str = include_str!("runtime/client.rs");
 
 /// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
 /// one file per tag.
-pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
+///
+/// With `client_only` there is no `server/` to share types with: each tag file also holds its
+/// operations' request and response types, and nothing depends on axum (the `http` and `bytes`
+/// crates instead; a raw response body is `Bytes`).
+pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> {
     let mut groups: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
     for op in &api.operations {
         groups.entry(op.group.as_str()).or_default().push(op);
@@ -132,6 +136,26 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
     let client_doc = doc_attr(&Some(format!(
         "A client for {title}.\n\n```ignore\nlet client = Client::new(\"https://api.example.com\");{example}\n```"
     )));
+    let imports = if client_only {
+        quote! {
+            use bytes::Bytes;
+            use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+            use serde::Serialize;
+            use serde::de::DeserializeOwned;
+
+            use super::{models, rt};
+        }
+    } else {
+        quote! {
+            use axum::body::{Body, Bytes};
+            use axum::http::{self, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+            use serde::Serialize;
+            use serde::de::DeserializeOwned;
+
+            use super::server::*;
+            use super::{models, rt};
+        }
+    };
     let mut files = vec![(
         "mod.rs".to_string(),
         quote! {
@@ -142,13 +166,7 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
 
             use std::future::Future;
 
-            use axum::body::{Body, Bytes};
-            use axum::http::{self, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
-            use serde::Serialize;
-            use serde::de::DeserializeOwned;
-
-            use super::server::*;
-            use super::{models, rt};
+            #imports
 
             #(#module_items)*
 
@@ -211,7 +229,15 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
     )];
     for (group, name, _, ops) in &tags {
         let methods = ops.iter().map(|op| operation(op, &api.models, &schemes));
-        let doc = format!(" `{group}`: the client side.");
+        let types = ops
+            .iter()
+            .filter(|_| client_only)
+            .map(|op| crate::emit_server::op_types(op, &quote!(Bytes)));
+        let doc = if client_only {
+            format!(" `{group}`: request and response types, and the client.")
+        } else {
+            format!(" `{group}`: the client side.")
+        };
         let struct_doc = format!(" The operations of `{group}`, from [`Client`].");
         files.push((
             format!("{}.rs", modules[group]),
@@ -220,6 +246,8 @@ pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
                 #![allow(unused_imports)]
 
                 use super::*;
+
+                #(#types)*
 
                 #[doc = #struct_doc]
                 pub struct #name<'a, T = ReqwestTransport> {

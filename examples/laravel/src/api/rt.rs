@@ -12,9 +12,6 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -1355,6 +1352,115 @@ impl Drop for UnionScope {
     }
 }
 
+// ------------------------------------------------------------------------------ text
+
+/// A value that is a string on the wire (strings, string enums), read from text such as a
+/// parameter or header: the error describes the problem with `raw`.
+#[doc(hidden)]
+pub fn text_string<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
+    serde_json::from_value(serde_json::Value::String(raw.to_string())).map_err(|e| readable(&e))
+}
+
+/// A scalar read as JSON, as `parse_scalar` reads parameters and object properties do: the
+/// message describes the problem with `raw`.
+#[doc(hidden)]
+pub fn scalar<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
+    // serde_json turns an out-of-range float (`1e39` as `f32`) into infinity: refuse it.
+    let float = matches!(std::any::type_name::<T>(), "f32" | "f64");
+    if float {
+        let finite = match raw.trim().parse::<f64>() {
+            Ok(v) if std::any::type_name::<T>() == "f32" => (v as f32).is_finite(),
+            Ok(v) => v.is_finite(),
+            Err(_) => true, // reported as "expected a number" below
+        };
+        if !finite {
+            return Err(format!("`{raw}` is out of range"));
+        }
+    }
+    serde_json::from_str(raw).map_err(|e| {
+        let expected = match std::any::type_name::<T>() {
+            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => "an integer".to_string(),
+            "f32" | "f64" => "a number".to_string(),
+            "bool" => "`true` or `false`".to_string(),
+            _ => readable(&e),
+        };
+        format!("expected {expected}, got `{raw}`")
+    })
+}
+
+/// serde_json messages end in " at line 1 column 7", which means nothing to an API client.
+fn without_position(e: &serde_json::Error) -> String {
+    let message = e.to_string();
+    match message.rfind(" at line ") {
+        Some(i) => message[..i].to_string(),
+        None => message,
+    }
+}
+
+/// Marks an error message that carries the path where it happened inside a union, so the
+/// outer path can be joined to it. Never shown to clients as is.
+///
+/// Encoded as `\u{1}{byte length of path}:{path}{message}`: length-prefixed, so paths may
+/// contain any character (map keys such as `"a: b"` included).
+const NESTED: char = '\u{1}';
+
+fn nest(path: &str, message: &str) -> String {
+    format!("{NESTED}{}:{path}{message}", path.len())
+}
+
+/// Splits a [`nest`]ed message into its path and message.
+fn split_nested(message: &str) -> (Option<&str>, &str) {
+    let parsed = message.strip_prefix(NESTED).and_then(|rest| {
+        let (len, rest) = rest.split_once(':')?;
+        let len: usize = len.parse().ok()?;
+        (rest.is_char_boundary(len) && len <= rest.len()).then(|| rest.split_at(len))
+    });
+    match parsed {
+        Some((path, message)) => (Some(path), message),
+        None => (None, message),
+    }
+}
+
+/// A serde_json error as a client-facing message: no parser positions, and a nested union
+/// path (if any) spelled out as `path: message`.
+fn readable(e: &serde_json::Error) -> String {
+    let message = without_position(e);
+    match split_nested(&message) {
+        (Some(path), inner) => format!("{path}: {inner}"),
+        (None, inner) => inner.to_string(),
+    }
+}
+
+/// `outer` and `inner` are serde_path_to_error paths (`.` is the root).
+fn join_paths(outer: &str, inner: Option<&str>) -> String {
+    match (outer, inner) {
+        (".", None) => ".".into(),
+        (".", Some(inner)) => inner.into(),
+        (outer, None) => outer.into(),
+        (outer, Some(inner)) if inner.starts_with('[') => format!("{outer}{inner}"),
+        (outer, Some(inner)) => format!("{outer}.{inner}"),
+    }
+}
+
+/// Deserializes a buffered union variant, keeping the path of any error inside it.
+#[doc(hidden)]
+pub fn from_value<T: DeserializeOwned, E: serde::de::Error>(value: serde_json::Value) -> Result<T, E> {
+    serde_path_to_error::deserialize(value).map_err(|e| {
+        let message = e.inner().to_string();
+        let (inner, message) = split_nested(&message);
+        let path = join_paths(&e.path().to_string(), inner);
+        if path == "." {
+            E::custom(message)
+        } else {
+            E::custom(nest(&path, message))
+        }
+    })
+}
+
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
 // ------------------------------------------------------------------------------ security
 
 /// What a `Security` method returns when it does not accept a credential.
@@ -1988,39 +2094,13 @@ fn malformed(location: &str, name: &str, message: String) -> Problem {
 /// Parses a parameter whose type is a string on the wire (strings, string enums).
 #[doc(hidden)]
 pub fn parse_string<T: DeserializeOwned>(location: &str, name: &str, raw: &str) -> Result<T, Problem> {
-    serde_json::from_value(serde_json::Value::String(raw.to_string())).map_err(|e| malformed(location, name, readable(&e)))
+    text_string(raw).map_err(|message| malformed(location, name, message))
 }
 
 /// Parses a parameter whose type is a JSON scalar (numbers, booleans, integer enums).
 #[doc(hidden)]
 pub fn parse_scalar<T: DeserializeOwned>(location: &str, name: &str, raw: &str) -> Result<T, Problem> {
     scalar(raw).map_err(|message| malformed(location, name, message))
-}
-
-/// A scalar read as JSON, as `parse_scalar` reads parameters and object properties do: the
-/// message describes the problem with `raw`.
-fn scalar<T: DeserializeOwned>(raw: &str) -> Result<T, String> {
-    // serde_json turns an out-of-range float (`1e39` as `f32`) into infinity: refuse it.
-    let float = matches!(std::any::type_name::<T>(), "f32" | "f64");
-    if float {
-        let finite = match raw.trim().parse::<f64>() {
-            Ok(v) if std::any::type_name::<T>() == "f32" => (v as f32).is_finite(),
-            Ok(v) => v.is_finite(),
-            Err(_) => true, // reported as "expected a number" below
-        };
-        if !finite {
-            return Err(format!("`{raw}` is out of range"));
-        }
-    }
-    serde_json::from_str(raw).map_err(|e| {
-        let expected = match std::any::type_name::<T>() {
-            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => "an integer".to_string(),
-            "f32" | "f64" => "a number".to_string(),
-            "bool" => "`true` or `false`".to_string(),
-            _ => readable(&e),
-        };
-        format!("expected {expected}, got `{raw}`")
-    })
 }
 
 // ------------------------------------------------------------------------------ object parameters
@@ -2338,74 +2418,6 @@ impl<'de> serde::de::SeqAccess<'de> for QueryItems<'de, '_> {
     }
 }
 
-/// serde_json messages end in " at line 1 column 7", which means nothing to an API client.
-fn without_position(e: &serde_json::Error) -> String {
-    let message = e.to_string();
-    match message.rfind(" at line ") {
-        Some(i) => message[..i].to_string(),
-        None => message,
-    }
-}
-
-/// Marks an error message that carries the path where it happened inside a union, so the
-/// outer path can be joined to it. Never shown to clients as is.
-///
-/// Encoded as `\u{1}{byte length of path}:{path}{message}`: length-prefixed, so paths may
-/// contain any character (map keys such as `"a: b"` included).
-const NESTED: char = '\u{1}';
-
-fn nest(path: &str, message: &str) -> String {
-    format!("{NESTED}{}:{path}{message}", path.len())
-}
-
-/// Splits a [`nest`]ed message into its path and message.
-fn split_nested(message: &str) -> (Option<&str>, &str) {
-    let parsed = message.strip_prefix(NESTED).and_then(|rest| {
-        let (len, rest) = rest.split_once(':')?;
-        let len: usize = len.parse().ok()?;
-        (rest.is_char_boundary(len) && len <= rest.len()).then(|| rest.split_at(len))
-    });
-    match parsed {
-        Some((path, message)) => (Some(path), message),
-        None => (None, message),
-    }
-}
-
-/// A serde_json error as a client-facing message: no parser positions, and a nested union
-/// path (if any) spelled out as `path: message`.
-fn readable(e: &serde_json::Error) -> String {
-    let message = without_position(e);
-    match split_nested(&message) {
-        (Some(path), inner) => format!("{path}: {inner}"),
-        (None, inner) => inner.to_string(),
-    }
-}
-
-/// `outer` and `inner` are serde_path_to_error paths (`.` is the root).
-fn join_paths(outer: &str, inner: Option<&str>) -> String {
-    match (outer, inner) {
-        (".", None) => ".".into(),
-        (".", Some(inner)) => inner.into(),
-        (outer, None) => outer.into(),
-        (outer, Some(inner)) if inner.starts_with('[') => format!("{outer}{inner}"),
-        (outer, Some(inner)) => format!("{outer}.{inner}"),
-    }
-}
-
-/// Deserializes a buffered union variant, keeping the path of any error inside it.
-#[doc(hidden)]
-pub fn from_value<T: DeserializeOwned, E: serde::de::Error>(value: serde_json::Value) -> Result<T, E> {
-    serde_path_to_error::deserialize(value).map_err(|e| {
-        let message = e.inner().to_string();
-        let (inner, message) = split_nested(&message);
-        let path = join_paths(&e.path().to_string(), inner);
-        if path == "." {
-            E::custom(message)
-        } else {
-            E::custom(nest(&path, message))
-        }
-    })
-}
 
 /// Builds the error for a body that failed to deserialize. Only on this failure path is the
 /// body parsed a second time, with path tracking, to say where the problem is.

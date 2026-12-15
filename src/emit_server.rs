@@ -25,6 +25,9 @@ const RESERVED_MODULES: &[&str] = &[
     "serde_json",
     "regex",
     "axum",
+    "http",
+    "bytes",
+    "reqwest",
     "std",
     "core",
     "alloc",
@@ -93,7 +96,11 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
         },
     )];
     for (group, ops) in &groups {
-        let types = ops.iter().map(|op| op_types(op, &api.models));
+        let types = ops.iter().map(|op| {
+            let types = op_types(op, &quote!(Body));
+            let into_response = into_response(op, &api.models);
+            quote!(#types #into_response)
+        });
         let group_trait = group_trait(group, ops);
         let handlers = ops
             .iter()
@@ -128,7 +135,9 @@ pub(crate) fn ctx_ty(op: &Operation, principal: TokenStream) -> TokenStream {
     }
 }
 
-fn op_types(op: &Operation, models: &Models) -> TokenStream {
+/// The request struct and response enum of `op`, with the response's constructors: the
+/// types the server and the client share. `raw_body` is the type of a raw response body.
+pub(crate) fn op_types(op: &Operation, raw_body: &TokenStream) -> TokenStream {
     let request = request_name(op);
     let response = response_name(op);
     let fields = op.params.iter().map(|p| {
@@ -147,9 +156,8 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
     });
     let request_doc = format!(" Input of `{} {}`.", op.http_method.to_uppercase(), op.path);
 
-    let variants = op.responses.iter().map(response_variant);
-    let constructors = response_constructors(op);
-    let arms = op.responses.iter().map(|r| response_arm(r, models));
+    let variants = op.responses.iter().map(|r| response_variant(r, raw_body));
+    let constructors = response_constructors(op, raw_body);
     let response_doc = format!(
         " Responses of `{} {}`.",
         op.http_method.to_uppercase(),
@@ -170,7 +178,14 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
         }
 
         #constructors
+    }
+}
 
+/// `impl IntoResponse` for `op`'s response enum.
+fn into_response(op: &Operation, models: &Models) -> TokenStream {
+    let response = response_name(op);
+    let arms = op.responses.iter().map(|r| response_arm(r, models));
+    quote! {
         impl IntoResponse for #response {
             fn into_response(self) -> Response {
                 match self {
@@ -185,7 +200,7 @@ fn op_types(op: &Operation, models: &Models) -> TokenStream {
 /// constructor per variant (status if it's a range or `default`, then the body, then
 /// required headers), and a setter per optional header. Code built on these keeps compiling
 /// when the spec adds an optional header, which changes the variant's shape.
-fn response_constructors(op: &Operation) -> TokenStream {
+fn response_constructors(op: &Operation, raw_body: &TokenStream) -> TokenStream {
     let response = response_name(op);
     let constructors = op.responses.iter().map(|r| {
         let variant = ident(&r.variant);
@@ -198,7 +213,7 @@ fn response_constructors(op: &Operation) -> TokenStream {
             fields.push(quote!(status));
         }
         if let Some(body) = &r.body {
-            let ty = response_body_ty(body);
+            let ty = response_body_ty(body, raw_body);
             params.push(quote!(body: #ty));
             fields.push(quote!(body));
         }
@@ -335,10 +350,10 @@ fn status_label(status: &Status) -> String {
     }
 }
 
-fn response_body_ty(body: &BodyKind) -> TokenStream {
+fn response_body_ty(body: &BodyKind, raw_body: &TokenStream) -> TokenStream {
     match body {
         BodyKind::Json(ty) => ty_tokens(ty, &models_prefix()),
-        BodyKind::Raw(_) => quote!(Body),
+        BodyKind::Raw(_) => raw_body.clone(),
     }
 }
 
@@ -347,7 +362,7 @@ fn header_ty(h: &ResponseHeader) -> TokenStream {
     if h.required { ty } else { quote!(Option<#ty>) }
 }
 
-fn response_variant(r: &Response) -> TokenStream {
+fn response_variant(r: &Response, raw_body: &TokenStream) -> TokenStream {
     let name = ident(&r.variant);
     let mut doc = r.doc.clone().unwrap_or_default();
     match r.status {
@@ -362,7 +377,7 @@ fn response_variant(r: &Response) -> TokenStream {
     if fixed && r.headers.is_empty() {
         return match &r.body {
             Some(body) => {
-                let ty = response_body_ty(body);
+                let ty = response_body_ty(body, raw_body);
                 quote!(#doc #name(#ty),)
             }
             None => quote!(#doc #name,),
@@ -370,7 +385,7 @@ fn response_variant(r: &Response) -> TokenStream {
     }
     let status = (!fixed).then(|| quote!(status: StatusCode,));
     let body = r.body.as_ref().map(|b| {
-        let ty = response_body_ty(b);
+        let ty = response_body_ty(b, raw_body);
         quote!(body: #ty,)
     });
     let headers = r.headers.iter().map(|h| {

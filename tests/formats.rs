@@ -27,6 +27,7 @@ fn check(name: &str, format_types: &str, behaviour: &str) {
             command: None,
             format_types: crabspec::FormatTypes::parse(format_types).unwrap(),
             client: false,
+            client_only: false,
         },
     )
     .unwrap();

@@ -33,6 +33,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
             command: None,
             format_types: crabspec::FormatTypes::parse(format_types).unwrap(),
             client: true,
+            client_only: false,
         },
     )
     .unwrap();
@@ -1466,6 +1467,7 @@ fn examples_are_up_to_date() {
                 command: Some(format!("crabspec generate {spec_file} -o src/api --module")),
                 format_types: Default::default(),
                 client: false,
+                client_only: false,
             },
         )
         .unwrap();
