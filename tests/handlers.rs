@@ -43,6 +43,7 @@ fn generated_handlers_compile_and_behave() {
             module_only: false,
             command: None,
             format_types: Default::default(),
+            client: false,
         },
     )
     .unwrap();

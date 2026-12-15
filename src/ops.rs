@@ -115,6 +115,18 @@ pub fn lower_operations(
                 .get("requestBody")
                 .map(|b| lower_body(l, doc, b, &op_ptr, &type_prefix));
             let responses = lower_responses(l, doc, op, &op_ptr, &type_prefix);
+            // A response to `HEAD` has no body (RFC 9110 9.3.2; hyper drops one), so a declared
+            // body is left out of the types rather than promised and never delivered.
+            let mut responses = responses;
+            if *method == "head" {
+                for r in responses.iter_mut().filter(|r| r.body.is_some()) {
+                    r.body = None;
+                    l.warnings.push(format!(
+                        "{type_prefix}: the `{}` response of a HEAD operation declares a body; HEAD responses have none, so it is left out",
+                        r.variant
+                    ));
+                }
+            }
             let doc_text = [str_field(op, "summary"), str_field(op, "description")]
                 .into_iter()
                 .flatten()

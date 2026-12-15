@@ -1,0 +1,517 @@
+//! Emits `client/`: a typed async client that shares the server's request and response
+//! types. `client/mod.rs` holds `Client` (with a credential setter per security scheme) and
+//! the client runtime; `client/<tag>.rs` holds one `<Tag>Client` per tag with a method per
+//! operation, named like the server's trait methods.
+
+use std::collections::HashSet;
+
+use indexmap::IndexMap;
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+
+use crate::emit_models::{doc_attr, is_stringish, resolve, ty_tokens, wire_tokens};
+use crate::emit_server::{is_display, tag_modules};
+use crate::ir::*;
+use crate::naming::{ident, unique};
+use crate::shape::{method_ident, models_prefix, request_name, response_name};
+
+/// The client's runtime, appended to `client/mod.rs`.
+pub const RUNTIME: &str = include_str!("runtime/client.rs");
+
+/// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
+/// one file per tag.
+pub fn client_files(api: &Api) -> Vec<(String, TokenStream)> {
+    let mut groups: IndexMap<&str, Vec<&Operation>> = IndexMap::new();
+    for op in &api.operations {
+        groups.entry(op.group.as_str()).or_default().push(op);
+    }
+    let modules = tag_modules(api);
+
+    // Method names on `Client`: the fixed ones, a setter per scheme, then an accessor per tag.
+    let mut taken: HashSet<String> = ["new", "with_http", "with_transport", "send"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let schemes: Vec<&SecurityScheme> = api
+        .security_schemes
+        .iter()
+        .filter(|s| !matches!(s.kind, SchemeKind::Unsupported { .. }))
+        .collect();
+    let mut setters = Vec::new();
+    let mut fields = Vec::new();
+    for scheme in &schemes {
+        let field = ident(&scheme.method);
+        let setter = format_ident!("{}", unique(&format!("with_{}", scheme.method), &mut taken));
+        let mut doc = match &scheme.kind {
+            SchemeKind::Bearer => format!(
+                " Sends `Authorization: Bearer <token>` for operations that accept `{}`.",
+                scheme.name
+            ),
+            SchemeKind::HttpOther { scheme: s } => format!(
+                " Sends `Authorization: {s} <credentials>` for operations that accept `{}`.",
+                scheme.name
+            ),
+            SchemeKind::Basic => format!(
+                " Sends `Authorization: Basic ...` for operations that accept `{}`.",
+                scheme.name
+            ),
+            SchemeKind::ApiKey { location, name } => {
+                let place = match location {
+                    KeyLocation::Header => "header",
+                    KeyLocation::Query => "query parameter",
+                    KeyLocation::Cookie => "cookie",
+                };
+                format!(
+                    " Sends the key as the `{name}` {place} for operations that accept `{}`.",
+                    scheme.name
+                )
+            }
+            SchemeKind::Unsupported { .. } => unreachable!("filtered out above"),
+        };
+        if let Some(d) = &scheme.doc {
+            doc = format!("{doc}\n\n{d}");
+        }
+        let doc = doc_attr(&Some(doc));
+        fields.push(quote!(#field: Option<String>,));
+        setters.push(if matches!(scheme.kind, SchemeKind::Basic) {
+            quote! {
+                #doc
+                pub fn #setter(mut self, username: &str, password: &str) -> Self {
+                    self.credentials.#field = Some(basic(username, password));
+                    self
+                }
+            }
+        } else {
+            quote! {
+                #doc
+                pub fn #setter(mut self, credential: impl Into<String>) -> Self {
+                    self.credentials.#field = Some(credential.into());
+                    self
+                }
+            }
+        });
+    }
+
+    let mut struct_names: HashSet<String> = HashSet::new();
+    let mut tags = Vec::new();
+    for (group, ops) in &groups {
+        let base = group
+            .strip_suffix("Api")
+            .filter(|b| !b.is_empty())
+            .unwrap_or(group);
+        let name = format_ident!("{}", unique(&format!("{base}Client"), &mut struct_names));
+        let accessor = format_ident!("{}", unique(&modules[group], &mut taken));
+        tags.push((*group, name, accessor, ops));
+    }
+
+    let module_items = tags.iter().map(|(group, ..)| {
+        let module = format_ident!("{}", modules[group]);
+        quote! {
+            mod #module;
+            pub use #module::*;
+        }
+    });
+    let accessors = tags.iter().map(|(group, name, accessor, _)| {
+        let doc = format!(" The operations of `{group}`.");
+        quote! {
+            #[doc = #doc]
+            pub fn #accessor(&self) -> #name<'_, T> {
+                #name { client: self }
+            }
+        }
+    });
+    let title = crate::naming::one_line(&api.title, 120);
+    let example = match tags.first() {
+        Some((_, _, accessor, ops)) => format!(
+            "\nlet response = client.{accessor}().{}({} {{ .. }}).await?;",
+            method_ident(ops[0]),
+            request_name(ops[0])
+        ),
+        None => String::new(),
+    };
+    let client_doc = doc_attr(&Some(format!(
+        "A client for {title}.\n\n```ignore\nlet client = Client::new(\"https://api.example.com\");{example}\n```"
+    )));
+    let mut files = vec![(
+        "mod.rs".to_string(),
+        quote! {
+            //! A typed client for the API: [`Client`], with one method per operation, grouped
+            //! by tag like the server. It sends the server's `*Request` types and returns its
+            //! `*Response` enums.
+            #![allow(unused_imports)]
+
+            use std::future::Future;
+
+            use axum::body::{Body, Bytes};
+            use axum::http::{self, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+            use serde::Serialize;
+            use serde::de::DeserializeOwned;
+
+            use super::server::*;
+            use super::{models, rt};
+
+            #(#module_items)*
+
+            /// Credentials set with the `with_*` methods, one per security scheme.
+            #[derive(Clone, Default)]
+            struct Credentials {
+                #(#fields)*
+            }
+
+            #client_doc
+            #[derive(Clone)]
+            pub struct Client<T = ReqwestTransport> {
+                transport: T,
+                base_url: String,
+                credentials: Credentials,
+            }
+
+            impl Client {
+                /// A client for the API at `base_url` (e.g. `https://api.example.com/v1`).
+                ///
+                /// Its `reqwest::Client` follows no redirects and sends no `Referer`: a
+                /// redirect to another host would otherwise carry API-key headers there, and
+                /// a `Referer` the query (with any query API key).
+                ///
+                /// The methods are `async` and need a tokio runtime (reqwest runs on tokio).
+                pub fn new(base_url: impl Into<String>) -> Self {
+                    let http = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .referer(false)
+                        .build()
+                        .expect("a reqwest client with no redirects builds");
+                    Self::with_http(http, base_url)
+                }
+
+                /// A client that sends its requests with `http` (timeouts, proxies, TLS settings).
+                ///
+                /// Its redirect and `Referer` settings are yours: with reqwest's defaults, a
+                /// redirect to another host keeps API-key headers (only `Authorization` and
+                /// `Cookie` are dropped), and `Referer` carries query API keys.
+                pub fn with_http(http: reqwest::Client, base_url: impl Into<String>) -> Self {
+                    Self::with_transport(ReqwestTransport(http), base_url)
+                }
+            }
+
+            impl<T: Transport> Client<T> {
+                /// A client that sends its requests with `transport`.
+                pub fn with_transport(transport: T, base_url: impl Into<String>) -> Self {
+                    let base_url = base_url.into().trim_end_matches('/').to_string();
+                    Client { transport, base_url, credentials: Credentials::default() }
+                }
+
+                #(#setters)*
+                #(#accessors)*
+
+                async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
+                    self.transport.send(call.build(&self.base_url)?).await
+                }
+            }
+        },
+    )];
+    for (group, name, _, ops) in &tags {
+        let methods = ops.iter().map(|op| operation(op, &api.models, &schemes));
+        let doc = format!(" `{group}`: the client side.");
+        let struct_doc = format!(" The operations of `{group}`, from [`Client`].");
+        files.push((
+            format!("{}.rs", modules[group]),
+            quote! {
+                #![doc = #doc]
+                #![allow(unused_imports)]
+
+                use super::*;
+
+                #[doc = #struct_doc]
+                pub struct #name<'a, T = ReqwestTransport> {
+                    pub(super) client: &'a Client<T>,
+                }
+
+                impl<T: Transport> #name<'_, T> {
+                    #(#methods)*
+                }
+            },
+        ));
+    }
+    files
+}
+
+/// `value` as passed to a `Call` method: typed formats go through `rt::Ser`.
+fn arg(ty: &Ty, models: &Models, value: TokenStream) -> TokenStream {
+    match wire_tokens(ty, models) {
+        Some(wire) => quote!(&rt::Ser::<#wire>::new(#value)),
+        None => value,
+    }
+}
+
+fn is_query_object(p: &Param, models: &Models) -> bool {
+    p.location == ParamLocation::Query
+        && match resolve(&p.ty, models) {
+            Ty::Map(_) => true,
+            Ty::Named(name) => matches!(
+                models.get(name).map(|m| &m.kind),
+                Some(ModelKind::Struct { .. })
+            ),
+            _ => false,
+        }
+}
+
+fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> TokenStream {
+    let method = method_ident(op);
+    let request = request_name(op);
+    let response = response_name(op);
+    let http_method = format_ident!("{}", op.http_method.to_uppercase());
+    let path = &op.path;
+    let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);
+    if let Some(d) = &op.doc {
+        doc = format!("{doc}\n\n{d}");
+    }
+    let doc = doc_attr(&Some(doc));
+
+    // Fields are read through `request.`: a parameter named `call` or `response` can't
+    // shadow the method's own locals.
+    let unused = (op.params.is_empty() && op.body.is_none()).then(|| quote!(let _ = request;));
+    let params = op.params.iter().map(|p| {
+        let name = ident(&p.ident);
+        let wire = &p.wire;
+        let always = p.required || p.default.is_some();
+        let value = arg(
+            &p.ty,
+            models,
+            if always {
+                quote!(&request.#name)
+            } else {
+                quote!(v)
+            },
+        );
+        let call = match p.location {
+            ParamLocation::Path => quote!(call.path(#wire, #value)?;),
+            ParamLocation::Query if is_query_object(p, models) => {
+                let style = if p.deep_object {
+                    quote!(QueryStyle::Deep)
+                } else if p.explode {
+                    quote!(QueryStyle::Exploded)
+                } else {
+                    quote!(QueryStyle::Flat)
+                };
+                quote!(call.query_object(#wire, #value, #style)?;)
+            }
+            ParamLocation::Query => {
+                let explode = p.explode;
+                quote!(call.query(#wire, #value, #explode)?;)
+            }
+            ParamLocation::Header => quote!(call.header(#wire, #value)?;),
+            ParamLocation::Cookie => quote!(call.cookie(#wire, #value)?;),
+        };
+        if always {
+            call
+        } else {
+            quote!(if let Some(v) = &request.#name { #call })
+        }
+    });
+    let body = op.body.as_ref().map(|b| match &b.kind {
+        BodyKind::Json(ty) => {
+            if b.required {
+                let value = arg(ty, models, quote!(&request.body));
+                quote!(call.json(#value)?;)
+            } else {
+                let value = arg(ty, models, quote!(body));
+                quote!(if let Some(body) = &request.body { call.json(#value)?; })
+            }
+        }
+        BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),
+    });
+    let auth = auth(op, schemes);
+    let arms = response_arms(op, models);
+    let mutable =
+        (!op.params.is_empty() || op.body.is_some() || !auth.is_empty()).then(|| quote!(mut));
+    quote! {
+        #doc
+        pub async fn #method(&self, request: #request) -> Result<#response, ClientError> {
+            #unused
+            let #mutable call = Call::new(Method::#http_method, #path);
+            #(#params)*
+            #body
+            #auth
+            let response = self.client.send(call).await?;
+            #arms
+        }
+    }
+}
+
+/// Credentials for the first of the operation's alternatives whose schemes all have one set.
+/// With none set, the request goes without (the server decides).
+fn auth(op: &Operation, schemes: &[&SecurityScheme]) -> TokenStream {
+    let Some(security) = &op.security else {
+        return quote!();
+    };
+    let usable: Vec<Vec<&SecurityScheme>> = security
+        .alternatives
+        .iter()
+        .filter_map(|r| {
+            r.schemes
+                .iter()
+                .map(|(name, _)| schemes.iter().find(|s| &s.name == name).copied())
+                .collect::<Option<Vec<_>>>()
+        })
+        .filter(|r| !r.is_empty())
+        .collect();
+    let count = usable.len();
+    let alternatives = usable.iter().enumerate().map(|(n, requirement)| {
+        let credentials: Vec<_> = (0..requirement.len())
+            .map(|i| format_ident!("c{i}"))
+            .collect();
+        let fields = requirement.iter().map(|s| {
+            let field = ident(&s.method);
+            quote!(&self.client.credentials.#field)
+        });
+        let applies = requirement.iter().zip(&credentials).map(|(s, c)| {
+            let authorization = |scheme: &str| {
+                let text = format!("{} {{{c}}}", scheme.replace('{', "{{").replace('}', "}}"));
+                quote!(call.raw_header("authorization", &format!(#text))?;)
+            };
+            match &s.kind {
+                SchemeKind::Bearer => authorization("Bearer"),
+                SchemeKind::Basic => authorization("Basic"),
+                SchemeKind::HttpOther { scheme } => authorization(scheme),
+                SchemeKind::ApiKey { location, name } => match location {
+                    KeyLocation::Header => quote!(call.raw_header(#name, #c)?;),
+                    KeyLocation::Query => quote!(call.raw_query(#name, #c);),
+                    KeyLocation::Cookie => quote!(call.raw_cookie(#name, #c)?;),
+                },
+                SchemeKind::Unsupported { .. } => unreachable!("filtered out"),
+            }
+        });
+        let brk = (count > 1 && n + 1 < count).then(|| quote!(break 'auth;));
+        let pattern = if credentials.len() == 1 {
+            quote!(Some(#(#credentials)*))
+        } else {
+            quote!((#(Some(#credentials)),*))
+        };
+        let fields = if credentials.len() == 1 {
+            quote!(#(#fields)*)
+        } else {
+            quote!((#(#fields),*))
+        };
+        quote! {
+            if let #pattern = #fields {
+                #(#applies)*
+                #brk
+            }
+        }
+    });
+    match count {
+        0 => quote!(),
+        1 => quote!(#(#alternatives)*),
+        _ => quote!('auth: { #(#alternatives)* }),
+    }
+}
+
+/// `match` on the status: exact codes, then ranges, then `default` (or an error).
+fn response_arms(op: &Operation, models: &Models) -> TokenStream {
+    let response = response_name(op);
+    let mut ordered: Vec<&Response> = op
+        .responses
+        .iter()
+        .filter(|r| matches!(r.status, Status::Code(_)))
+        .collect();
+    ordered.extend(
+        op.responses
+            .iter()
+            .filter(|r| matches!(r.status, Status::Range(_))),
+    );
+    let default = op.responses.iter().find(|r| r.status == Status::Default);
+    let mut arms: Vec<TokenStream> = ordered
+        .iter()
+        .map(|r| {
+            let pattern = match r.status {
+                Status::Code(code) => {
+                    let code = proc_macro2::Literal::u16_unsuffixed(code);
+                    quote!(#code)
+                }
+                Status::Range(class) => {
+                    let low = proc_macro2::Literal::u16_unsuffixed(class * 100);
+                    let high = proc_macro2::Literal::u16_unsuffixed(class * 100 + 99);
+                    quote!(#low..=#high)
+                }
+                Status::Default => unreachable!(),
+            };
+            let value = variant_value(&response, r, models);
+            quote!(#pattern => Ok(#value),)
+        })
+        .collect();
+    let fallback = match default {
+        Some(r) => {
+            let value = variant_value(&response, r, models);
+            quote!(Ok(#value))
+        }
+        None => quote!(unexpected(response)),
+    };
+    if arms.is_empty() {
+        return fallback;
+    }
+    arms.push(quote!(_ => #fallback,));
+    quote! {
+        match response.status().as_u16() {
+            #(#arms)*
+        }
+    }
+}
+
+fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -> TokenStream {
+    let variant = ident(&r.variant);
+    let body = r.body.as_ref().map(|b| match b {
+        BodyKind::Json(ty) => match wire_tokens(ty, models) {
+            Some(wire) => quote!(json::<rt::De<#wire>>(&response)?.0),
+            None => {
+                let ty = ty_tokens(ty, &models_prefix());
+                quote!(json::<#ty>(&response)?)
+            }
+        },
+        BodyKind::Raw(_) => quote!(raw(&response)),
+    });
+    let fixed = matches!(r.status, Status::Code(_));
+    if fixed && r.headers.is_empty() {
+        return match body {
+            Some(body) => quote!(#response::#variant(#body)),
+            None => quote!(#response::#variant),
+        };
+    }
+    let status = (!fixed).then(|| quote!(status: response.status(),));
+    let body = body.map(|b| quote!(body: #b,));
+    let headers = r.headers.iter().map(|h| {
+        let name = ident(&h.ident);
+        let wire = &h.wire;
+        let value = header_value(&h.ty, wire, models);
+        if h.required {
+            quote!(#name: required(&response, #value, #wire)?,)
+        } else {
+            quote!(#name: #value,)
+        }
+    });
+    quote!(#response::#variant { #status #body #(#headers)* })
+}
+
+/// A response header as `Option<T>`, read the way the server writes it.
+fn header_value(ty: &Ty, wire: &str, models: &Models) -> TokenStream {
+    if let Ty::Vec(item) = resolve(ty, models)
+        && (is_display(item, models) || matches!(resolve(item, models), Ty::Format(_)))
+    {
+        let stringish = is_stringish(item, models);
+        return match wire_tokens(item, models) {
+            Some(w) => quote!(header_list::<rt::De<#w>>(&response, #wire, #stringish)?
+                .map(|v| v.into_iter().map(|x| x.0).collect())),
+            None => {
+                let item = ty_tokens(item, &models_prefix());
+                quote!(header_list::<#item>(&response, #wire, #stringish)?)
+            }
+        };
+    }
+    let stringish = is_stringish(ty, models);
+    match wire_tokens(ty, models) {
+        Some(w) => quote!(header::<rt::De<#w>>(&response, #wire, #stringish)?.map(|v| v.0)),
+        None => {
+            let ty = ty_tokens(ty, &models_prefix());
+            quote!(header::<#ty>(&response, #wire, #stringish)?)
+        }
+    }
+}

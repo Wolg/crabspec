@@ -299,3 +299,37 @@ fn format_types_are_recorded_and_checked() {
         stderr(&output)
     );
 }
+
+#[test]
+fn client_flag_adds_client_files_and_dropping_it_removes_them() {
+    let dir = scratch("client");
+    let output = crabspec(
+        &dir,
+        &["generate", SPEC, "-o", "api", "--module", "--client"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("reqwest = \"0.13\""),
+        "module mode names the dependency: {}",
+        stderr(&output)
+    );
+    let api = dir.join("api");
+    assert!(api.join("client/mod.rs").exists());
+    let agents = std::fs::read_to_string(api.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("--module --client"), "{agents}");
+    let check = crabspec(
+        &dir,
+        &[
+            "generate", SPEC, "-o", "api", "--module", "--client", "--check",
+        ],
+    );
+    assert!(check.status.success(), "{}", stderr(&check));
+    // Without `--client`, the client is stale: `--check` fails and regeneration removes it.
+    let check = crabspec(
+        &dir,
+        &["generate", SPEC, "-o", "api", "--module", "--check"],
+    );
+    assert!(!check.status.success());
+    assert!(generate(&dir).status.success());
+    assert!(!api.join("client").join("mod.rs").exists());
+}

@@ -62,6 +62,12 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
         w,
         "- `{src}models/`: one file per schema, all re-exported from `models`."
     );
+    if options.client {
+        let _ = writeln!(
+            w,
+            "- `{src}client/`: a typed client. `Client::new(base_url)`, then `client.<tag>().<operation>(request)`, sending the same `*Request` types and returning the same `*Response` enums as the server."
+        );
+    }
     let _ = writeln!(
         w,
         "- `{src}rt.rs`: runtime support (validation, errors, auth helpers).\n"

@@ -32,6 +32,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
             module_only: false,
             command: None,
             format_types: crabspec::FormatTypes::parse(format_types).unwrap(),
+            client: true,
         },
     )
     .unwrap();
@@ -64,6 +65,13 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
     let lib = out.join("src/lib.rs");
     let with_handlers = std::fs::read_to_string(&lib).unwrap() + "\npub mod handlers;\n";
     std::fs::write(&lib, with_handlers).unwrap();
+    // Every fixture gets a client too. Without reqwest's default TLS stack: it builds faster.
+    let manifest = out.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace(
+        "reqwest = \"0.13\"",
+        "reqwest = { version = \"0.13\", default-features = false }",
+    );
+    std::fs::write(&manifest, text).unwrap();
     // Compiling isn't enough: axum validates routes when the router is built, and panics on
     // ones it can't register. Build it in a test.
     let crate_name = fixture.replace('-', "_");
@@ -133,6 +141,21 @@ fn real_world_shapes_compile() {
 #[test]
 fn security_compiles() {
     generate_and_check("security");
+}
+
+/// The examples' real specs, as whole crates with a client.
+#[test]
+fn example_specs_compile_with_a_client() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (name, spec) in [
+        (
+            "example-typespec-petstore",
+            "typespec-petstore/openapi.yaml",
+        ),
+        ("example-paymenter", "paymenter/openapi.json"),
+    ] {
+        generate_and_check_file(name, &root.join("examples").join(spec), "");
+    }
 }
 
 #[test]
@@ -1442,6 +1465,7 @@ fn examples_are_up_to_date() {
                 // What the CLI records when run from the example's directory.
                 command: Some(format!("crabspec generate {spec_file} -o src/api --module")),
                 format_types: Default::default(),
+                client: false,
             },
         )
         .unwrap();

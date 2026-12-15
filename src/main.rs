@@ -38,6 +38,10 @@ enum Command {
         /// `bytes` (byte as Vec<u8>). Your crate needs the chosen crates as dependencies.
         #[arg(long, value_name = "LIST", value_parser = parse_format_types)]
         format_types: Option<crabspec::FormatTypes>,
+        /// Also generate `client/`: a typed async client (reqwest) that shares the server's
+        /// request and response types. Adds `reqwest` to the crate's dependencies.
+        #[arg(long)]
+        client: bool,
     },
     /// Write handler stubs you own: `impl <Tag>Api for App` with every operation, an
     /// `impl Security` that rejects everything until written, and an AGENTS.md. Existing
@@ -241,6 +245,7 @@ fn main() -> Result<()> {
             module,
             check,
             format_types,
+            client,
         } => {
             let format_types = format_types.unwrap_or_default();
             let text = std::fs::read_to_string(&spec)
@@ -277,6 +282,9 @@ fn main() -> Result<()> {
             if !format_arg.is_empty() {
                 command.push_str(&format!(" --format-types {format_arg}"));
             }
+            if client {
+                command.push_str(" --client");
+            }
             let output = crabspec::generate(
                 &text,
                 &crabspec::Options {
@@ -284,6 +292,7 @@ fn main() -> Result<()> {
                     module_only: module,
                     command: Some(command),
                     format_types,
+                    client,
                 },
             )?;
             let base = if module { out.clone() } else { out.join("src") };
@@ -612,7 +621,7 @@ fn stale_files(out: &Path, base: &Path, files: &[(String, String)]) -> Result<Ve
         base.join("server.rs"),
         base.join("formats.rs"),
     ];
-    for dir in ["models", "server"] {
+    for dir in ["models", "server", "client"] {
         if let Ok(entries) = std::fs::read_dir(base.join(dir)) {
             candidates.extend(entries.flatten().map(|e| e.path()));
         }

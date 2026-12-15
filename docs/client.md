@@ -1,0 +1,122 @@
+# The generated client
+
+`crabspec generate --client` adds a typed async client to the generated code. It is built from the same spec as the server and uses the same types: you send the server's `*Request` structs and get back its `*Response` enums. A Rust service and the Rust code that calls it can't disagree about the API.
+
+```sh
+crabspec generate openapi.yaml -o my-api --client            # a whole crate: reqwest is added to its Cargo.toml
+crabspec generate openapi.yaml -o src/api --module --client  # a module: add the dependency crabspec prints
+```
+
+In module mode, add `reqwest = "0.13"` to your `Cargo.toml`. Pick reqwest's features as you need: its defaults bring TLS (rustls); `default-features = false` is enough for plain HTTP.
+
+Without `--client` nothing changes: the output is byte for byte what it was. Regenerating without the flag removes the `client/` directory again (only files that still carry the generated marker), and `--check` reports it as stale.
+
+## Calling the API
+
+```rust
+use api::client::{Client, ClientError};
+use api::server::*;
+
+// Generated from examples/typespec-petstore/openapi.yaml.
+let client = Client::new("https://api.example.com/v1");
+
+let request = PetsReadRequest { pet_id: 42, if_none_match: None };
+match client.pets().read(request).await? {
+    PetsReadResponse::Ok { body, etag } => println!("{body:?} ({etag})"),
+    PetsReadResponse::NotFound(error) => println!("no such pet: {}", error.message),
+    other => println!("{other:?}"), // 304, 400, 409, 422
+}
+```
+
+The methods are `async` and need a runtime: reqwest runs on tokio (`#[tokio::main]`).
+
+- **One method per operation**, grouped by tag like the server's traits: `client.<tag>()` returns a `<Tag>Client` whose methods have the trait methods' names (`client.pets().read(..)` for `PetsApi::read`).
+- **`Client::new(base_url)`** uses a `reqwest::Client` that follows no redirects and sends no `Referer` (see [Credentials](#credentials)); a `3xx` comes back as `UnexpectedStatus` unless the spec declares it. `Client::with_http(reqwest_client, base_url)` takes your own (timeouts, proxies, TLS settings). The base URL may include a path prefix (`https://host/v1`); the operation's path is appended.
+- **`Client` is cheap to clone** when its transport is (`reqwest::Client` is), and every method takes `&self`.
+
+## What is sent
+
+Every parameter is written the way the generated server reads it, so a request the client builds always parses on the server:
+
+| | |
+|---|---|
+| Path | Percent-encoded into the path template (`a/b` is sent as `a%2Fb`). Arrays are comma-separated. |
+| Query | Scalars as `key=value`. Arrays as repeated keys (`explode: true`, the default) or comma-separated (`explode: false`). |
+| Query objects | `deepObject` as `filter[status]=paid`, exploded `form` as top-level keys (`status=paid`), `form` with `explode: false` as `filter=status,paid`. `null` properties are left out; array properties repeat the key. |
+| Headers | As text; arrays comma-separated. |
+| Cookies | One `Cookie` header, `name=value` pairs, values as they are. |
+| JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. |
+| Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). For `multipart/form-data` you build the body; its boundary isn't known to crabspec. |
+
+HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.
+
+Strings go on the wire as they are; numbers, booleans and integer enums as their JSON text; typed formats (`--format-types`) in their format (`2026-12-05T13:02:00Z`, lowercase UUIDs). Optional parameters are sent only when `Some`. A parameter with a spec `default` is a plain field and is always sent.
+
+The client doesn't validate requests against the schema: the server does, and answers `400`/`422` with the details. It does refuse, with `ClientError::Request`, values the server couldn't read back as sent:
+
+- a path parameter that is exactly `.` or `..` (URLs are normalized, so `/items/..` would reach `/`);
+- a cookie value with whitespace, control or non-ASCII characters, `"`, `,`, `;` or `\` (the server doesn't decode cookies, so `x; session=other` would set a second cookie);
+- a comma inside an item of a comma-separated array (path, header, cookie, or query with `explode: false`), or inside a key or value of a `form` object with `explode: false`: the server splits on it.
+
+## What comes back
+
+The response is decoded into the operation's `*Response` enum by status: an exact code first (`404`), then a range (`4XX`), then `default`. Range and `default` variants carry the actual `status`. JSON bodies are parsed into the models (typed formats included); raw bodies come back as an `axum::body::Body` (read it with `axum::body::to_bytes`). Response headers are parsed into the variant's fields as the server writes them; a required header that's missing is an error.
+
+Errors are `ClientError`:
+
+- `Transport`: the request couldn't be sent or the response read (connection refused, timeout).
+- `Request`: a value couldn't be written (a header value that isn't valid text).
+- `UnexpectedStatus { status, headers, body }`: a status the operation doesn't declare, with the raw body. For example a `401` from authentication, or crabspec's own `400`/`422` problem responses when the spec doesn't declare them.
+- `Decode { status, message, body }`: a declared status whose body or headers don't match the spec. A declared `422` whose schema differs from crabspec's problem body ends up here too.
+
+`error.status()` gives the status for the last two. `Display` and `Debug` leave out what may hold secrets: header values (`Set-Cookie`), bodies (only their length is shown) and URLs (a query API key); match on the variant to read the headers and body.
+
+## Credentials
+
+Each security scheme in the spec gets a setter on `Client`, named after its key in `components.securitySchemes` (`bearerAuth` gets `with_bearer_auth`, like the server's `Security::bearer_auth`):
+
+| Scheme | Setter (for a scheme named `x`) | Sent as |
+|---|---|---|
+| `http` bearer, `oauth2`, `openIdConnect` | `.with_x(token)` | `Authorization: Bearer <token>` |
+| `http` basic | `.with_x(username, password)` | `Authorization: Basic <base64>` |
+| other `http` schemes | `.with_x(credentials)` | `Authorization: <scheme> <credentials>` |
+| `apiKey` in a header, query or cookie | `.with_x(key)` | the named header, query parameter or cookie |
+
+Schemes that can't be sent from a request (`mutualTLS`) get no setter.
+
+**Redirects and `Referer`.** `Client::new` turns both off: on a redirect to another host, reqwest drops `Authorization` and `Cookie` but keeps other headers, so an API key sent in a header would reach that host, and a `Referer` would carry a query API key. With `Client::with_http`, the `reqwest::Client` is yours, and so is that risk; build it with `.redirect(reqwest::redirect::Policy::none())` and `.referer(false)` unless you trust every host the API can redirect to.
+
+For each call the client picks the first of the operation's alternatives (in spec order) whose schemes all have a credential set, and sends those. With none set, the request goes without credentials and the server decides (an operation that allows anonymous access answers it; others answer `401`, which arrives as `UnexpectedStatus` unless the spec declares it).
+
+## Testing without a network
+
+`Client::with_transport(transport, base_url)` sends through any `client::Transport`. An async closure from `http::Request<Bytes>` to `Result<http::Response<Bytes>, ClientError>` is one, so a test can call the generated router in process:
+
+```rust
+use axum::body::{Body, Bytes};
+use axum::http::{Request, Response};
+use tower::ServiceExt; // tower = { version = "0.5", features = ["util"] }, as a dev-dependency
+
+let router = api::server::router(Arc::new(App::default()));
+let client = Client::with_transport(
+    move |request: Request<Bytes>| {
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request.map(Body::from)).await.unwrap();
+            let (parts, body) = response.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.map_err(ClientError::transport)?;
+            Ok(Response::from_parts(parts, body))
+        }
+    },
+    "http://localhost",
+);
+```
+
+Requests go through the whole server stack (routing, parsing, authentication, validation, your handlers) without a socket. crabspec's own tests run every operation shape this way, and once over localhost with reqwest.
+
+## Not supported yet
+
+- **A client without the server.** The client reuses the server's types, which live in `server/` next to axum code, so the generated code always depends on `axum`. A client-only mode would move the shared types out of `server/`.
+- **Streaming**: request and response bodies are read whole.
+- **Request validation** on the client side.
+- **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another.
