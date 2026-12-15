@@ -134,6 +134,12 @@ fn without_client_nothing_changes_and_module_mode_names_the_dependency() {
 fn client_only_has_no_axum() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let spec = std::fs::read_to_string(root.join("tests/fixtures/client.yaml")).unwrap();
+    // Tags named like the crates the client imports: their modules must not shadow them.
+    let spec = spec.replacen(
+        "paths:\n",
+        "paths:\n  /shadow-bytes:\n    get:\n      tags: [bytes]\n      operationId: shadowBytes\n      responses:\n        \"204\": {description: ok}\n  /shadow-http:\n    get:\n      tags: [http]\n      operationId: shadowHttp\n      responses:\n        \"204\": {description: ok}\n",
+        1,
+    );
     let name = "client-only";
     let output = crabspec::generate(
         &spec,
