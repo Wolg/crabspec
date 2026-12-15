@@ -44,6 +44,7 @@ fn generated_handlers_compile_and_behave() {
             command: None,
             format_types: Default::default(),
             client: false,
+            client_only: false,
         },
     )
     .unwrap();

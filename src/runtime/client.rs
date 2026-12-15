@@ -344,8 +344,8 @@ pub fn json<T: DeserializeOwned>(response: &http::Response<Bytes>) -> Result<T, 
 
 /// A raw response body.
 #[doc(hidden)]
-pub fn raw(response: &http::Response<Bytes>) -> Body {
-    Body::from(response.body().clone())
+pub fn raw<B: From<Bytes>>(response: &http::Response<Bytes>) -> B {
+    B::from(response.body().clone())
 }
 
 fn decode(response: &http::Response<Bytes>, message: String) -> ClientError {
@@ -360,8 +360,8 @@ fn header_text<'a>(response: &'a http::Response<Bytes>, name: &str) -> Result<Op
 }
 
 fn header_item<T: DeserializeOwned>(response: &http::Response<Bytes>, name: &str, raw: &str, stringish: bool) -> Result<T, ClientError> {
-    let parsed = if stringish { rt::parse_string("header", name, raw) } else { rt::parse_scalar("header", name, raw) };
-    parsed.map_err(|problem| decode(response, problem.title))
+    let parsed = if stringish { rt::text_string(raw) } else { rt::scalar(raw) };
+    parsed.map_err(|message| decode(response, format!("invalid header parameter `{name}`: {message}")))
 }
 
 /// A response header, read as the server writes it; `stringish` for types that are strings on

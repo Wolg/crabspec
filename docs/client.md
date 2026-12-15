@@ -11,6 +11,26 @@ In module mode, add `reqwest = "0.13"` to your `Cargo.toml`. Pick reqwest's feat
 
 Without `--client` nothing changes: the output is byte for byte what it was. Regenerating without the flag removes the `client/` directory again (only files that still carry the generated marker), and `--check` reports it as stale.
 
+## Client only
+
+To call an API without serving it, use `--client-only` instead of `--client`:
+
+```sh
+crabspec generate openapi.yaml -o my-api-client --client-only     # a whole crate, without axum
+crabspec generate openapi.yaml -o src/api --module --client-only  # a module: add the dependencies crabspec prints
+```
+
+The output is `client/`, `models/` and `rt.rs`, with no `server/` and no `axum` dependency: the crate depends on `reqwest`, `http` and `bytes` (plus `serde`, `serde_json`, `serde_path_to_error`, and `regex` or the `--format-types` crates when the spec needs them). In module mode, add `reqwest = "0.13"`, `http = "1"` and `bytes = "1"`.
+
+The differences from `--client`:
+
+- The `*Request` structs and `*Response` enums live in `client/` (each tag's types in its file, all re-exported from `client`), not in `server/`: `use api::client::*;` instead of `use api::server::*;`. They have the same fields, variants and constructors, without `impl IntoResponse`.
+- A raw (non-JSON) response body is `bytes::Bytes`, already read, instead of `axum::body::Body`. Raw request bodies are `Bytes` either way.
+- `rt` holds only the validation and serde helpers the models use; the server runtime (`Ctx`, `Problem`, `ProblemRenderer`, ...) is left out.
+- `AGENTS.md` describes the client. `crabspec scaffold` and `crabspec handlers` write server handlers, so they don't apply.
+
+Switching between `--client-only` and the server (`--client` or neither) regenerates the other layout and removes the files that are no longer generated.
+
 ## Calling the API
 
 ```rust
@@ -116,7 +136,6 @@ Requests go through the whole server stack (routing, parsing, authentication, va
 
 ## Not supported yet
 
-- **A client without the server.** The client reuses the server's types, which live in `server/` next to axum code, so the generated code always depends on `axum`. A client-only mode would move the shared types out of `server/`.
 - **Streaming**: request and response bodies are read whole.
 - **Request validation** on the client side.
 - **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another.

@@ -3,10 +3,10 @@
 ## `crabspec generate`
 
 ```
-crabspec generate <SPEC> -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client] [--check]
+crabspec generate <SPEC> -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--check]
 ```
 
-Generates the server (and, with `--client`, a client) from an OpenAPI 3.0/3.1 document (YAML or JSON).
+Generates the server (and, with `--client`, a client; with `--client-only`, only a client) from an OpenAPI 3.0/3.1 document (YAML or JSON).
 
 | Option | |
 |---|---|
@@ -16,7 +16,8 @@ Generates the server (and, with `--client`, a client) from an OpenAPI 3.0/3.1 do
 | `--name <NAME>` | Crate name for a whole crate. Defaults to the output directory's name. |
 | `--format-types <LIST>` | String formats to generate as Rust types instead of validated `String`s, comma-separated: `chrono` or `time` (`date-time`, `date`), `uuid`, `ip` (`ipv4`, `ipv6` as `std::net` types), `bytes` (`byte` as `Vec<u8>`). Your crate needs the chosen crates; see [Types](types.md#string-formats). Off by default. |
 | `--client` | Also generate `client/`: a typed async client built on `reqwest` that sends the server's `*Request` types and returns its `*Response` enums. A whole crate gets `reqwest` in its `Cargo.toml`; in module mode crabspec prints the line to add. Off by default. See [The generated client](client.md). |
-| `--check` | Write nothing; fail if the generated code is stale. For CI. Pass the same options as when generating (`--module`, `--name`, `--format-types`, `--client`): with different ones the code counts as stale, and crabspec says which `--format-types` the code on disk was generated with. |
+| `--client-only` | Generate only the client: `client/` (with the `*Request` and `*Response` types), `models/` and `rt.rs`, without `server/` and without `axum`. A whole crate gets `reqwest`, `http` and `bytes` in its `Cargo.toml`; in module mode crabspec prints the lines to add. Can't be combined with `--client`. See [Client only](client.md#client-only). |
+| `--check` | Write nothing; fail if the generated code is stale. For CI. Pass the same options as when generating (`--module`, `--name`, `--format-types`, `--client`, `--client-only`): with different ones the code counts as stale, and crabspec says which `--format-types` the code on disk was generated with. |
 
 Warnings (patterns that can't be enforced, unsupported schemes, ambiguous unions) are printed and also listed in the generated `AGENTS.md`. The command that generated the code is recorded there too, with its options; `--format-types` is also recorded at the top of the generated `mod.rs` (or `lib.rs`).
 
@@ -49,7 +50,6 @@ Generates handler bodies for the operations a [handlers manifest](handlers.md) a
 |---|---|
 | `[SPEC]` | The spec. Default: the manifest's `spec`, relative to the manifest. |
 | `--manifest <MANIFEST>` | Default: `crabspec.handlers.yaml`. Output directories are relative to it. |
-| `--client` | Also generate `client/`: a typed async client built on `reqwest` that sends the server's `*Request` types and returns its `*Response` enums. A whole crate gets `reqwest` in its `Cargo.toml`; in module mode crabspec prints the line to add. Off by default. See [The generated client](client.md). |
 | `--check` | Write nothing; fail if a generated file is missing, differs, or would be removed. |
 
 Every generator must succeed before anything is written. The command prints what your crate needs (the module declaration, the `App` field and trait impl); it never edits `Cargo.toml` or your files.

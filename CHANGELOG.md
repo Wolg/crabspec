@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `--client-only`: generates the typed client with its request and response types, the models and the validation runtime, without `server/` and without an `axum` dependency (the crate depends on `reqwest`, `http` and `bytes`). Raw response bodies are `bytes::Bytes`. See [docs/client.md](docs/client.md#client-only).
+
+### Changed
+- The generated `rt.rs` is assembled from a framework-free core (validation and serde helpers) and the server runtime; its contents are the same, in a different order.
+
 ## 0.2.0 — 2026-12-15
 
 ### Added

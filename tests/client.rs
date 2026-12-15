@@ -35,6 +35,7 @@ fn check(name: &str, format_types: &str) {
             command: None,
             format_types: crabspec::FormatTypes::parse(format_types).unwrap(),
             client: true,
+            client_only: false,
         },
     )
     .unwrap();
@@ -97,6 +98,7 @@ fn without_client_nothing_changes_and_module_mode_names_the_dependency() {
         command: None,
         format_types: Default::default(),
         client,
+        client_only: false,
     };
     let plain = crabspec::generate(&spec, &options(false)).unwrap();
     let with = crabspec::generate(&spec, &options(true)).unwrap();
@@ -124,6 +126,137 @@ fn without_client_nothing_changes_and_module_mode_names_the_dependency() {
         );
     }
 }
+
+/// `--client-only` on the same spec, with typed formats and raw bodies: the crate builds
+/// without warnings, has no axum anywhere in its dependency tree, and its client works
+/// against a transport that answers like the server.
+#[test]
+fn client_only_has_no_axum() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let spec = std::fs::read_to_string(root.join("tests/fixtures/client.yaml")).unwrap();
+    let name = "client-only";
+    let output = crabspec::generate(
+        &spec,
+        &crabspec::Options {
+            crate_name: name.replace('-', "_"),
+            module_only: false,
+            command: None,
+            format_types: crabspec::FormatTypes::parse("chrono,uuid").unwrap(),
+            client: false,
+            client_only: true,
+        },
+    )
+    .unwrap();
+    assert!(
+        output
+            .files
+            .iter()
+            .all(|(path, _)| !path.starts_with("src/server/"))
+    );
+    // Comments may mention axum (e.g. as a test transport); code and manifests may not.
+    for (path, contents) in &output.files {
+        let code = contents
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && !path.ends_with(".md"));
+        for line in code {
+            assert!(!line.contains("axum"), "{path} uses axum: {line}");
+        }
+    }
+    let out = work_dir().join(name);
+    let _ = std::fs::remove_dir_all(out.join("src"));
+    let _ = std::fs::remove_dir_all(out.join("tests"));
+    for (relative, contents) in &output.files {
+        let path = out.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let manifest = out.join("Cargo.toml");
+    light_reqwest(&manifest);
+    let deps =
+        "\n[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\"] }\n";
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text + deps).unwrap();
+    std::fs::create_dir_all(out.join("tests")).unwrap();
+    std::fs::write(out.join("tests/client_only.rs"), CLIENT_ONLY).unwrap();
+    for args in [
+        &["clippy", "--quiet", "--all-targets", "--", "-D", "warnings"][..],
+        &["test", "--quiet"][..],
+        &["tree", "--edges", "normal,build", "--prefix", "none"][..],
+    ] {
+        let result = Command::new(env!("CARGO"))
+            .args(args)
+            .current_dir(&out)
+            .env("CARGO_TARGET_DIR", work_dir().join("target"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{name}: `cargo {}` failed:\n{}\n{}",
+            args[0],
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if args[0] == "tree" {
+            let tree = String::from_utf8_lossy(&result.stdout);
+            assert!(tree.contains("reqwest"), "{tree}");
+            assert!(
+                !tree.contains("axum"),
+                "axum in the dependency tree:\n{tree}"
+            );
+        }
+    }
+}
+
+const CLIENT_ONLY: &str = r###"
+use bytes::Bytes;
+use client_only::client::*;
+use client_only::models::Event;
+use http::{Request, Response};
+
+/// Answers like the server would: a raw body reversed, a JSON event echoed with headers.
+fn client() -> Client<impl Transport> {
+    Client::with_transport(
+        |request: Request<Bytes>| async move {
+            let raw = request.headers()["content-type"] == "application/octet-stream";
+            let (status, mut body) = (200, request.body().to_vec());
+            if raw {
+                body.reverse();
+            }
+            let response = Response::builder()
+                .status(status)
+                .header("content-type", if raw { "application/octet-stream" } else { "application/json" })
+                .header("x-expires", "2026-12-05T13:02:00.500+01:00")
+                .header("x-days", "2024-02-29, 2025-01-01")
+                .body(Bytes::from(body))
+                .unwrap();
+            Ok(response)
+        },
+        "http://localhost/",
+    )
+}
+
+#[tokio::test]
+async fn raw_bodies_are_bytes() {
+    let request = PutBlobRequest { item_id: "x".into(), body: Bytes::from_static(b"\x00abc") };
+    let PutBlobResponse::Ok(body) = client().items().put_blob(request).await.unwrap();
+    let body: Bytes = body;
+    assert_eq!(&body[..], b"cba\x00");
+}
+
+#[tokio::test]
+async fn typed_formats_round_trip() {
+    let id = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11".parse().unwrap();
+    let since = "2026-12-05T13:02:00.500+01:00".parse().unwrap();
+    let days = vec!["2024-02-29".parse().unwrap(), "2025-01-01".parse().unwrap()];
+    let event = Event { id, at: since, days: None };
+    let request = PostEventRequest { id, since, days: None, body: event.clone() };
+    let PostEventResponse::Ok { body, x_expires, x_days } = client().events().post_event(request).await.unwrap();
+    assert_eq!(body.id, event.id);
+    assert_eq!(body.at, event.at);
+    assert_eq!(x_expires, since);
+    assert_eq!(x_days, Some(days));
+}
+"###;
 
 const BEHAVIOUR: &str = r###"
 use std::collections::HashMap;

@@ -16,7 +16,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Generate an Axum server crate (or module) from an OpenAPI 3.0/3.1 document.
+    /// Generate an Axum server crate (or module) from an OpenAPI 3.0/3.1 document, or with
+    /// `--client-only` just a typed client.
     Generate {
         /// OpenAPI document (YAML or JSON). TypeSpec users: point this at `tsp compile` output.
         spec: PathBuf,
@@ -42,6 +43,11 @@ enum Command {
         /// request and response types. Adds `reqwest` to the crate's dependencies.
         #[arg(long)]
         client: bool,
+        /// Generate only the client: `client/` (with the request and response types), the
+        /// models and the runtime, without `server/` and without axum. The crate depends on
+        /// `reqwest`, `http` and `bytes` instead.
+        #[arg(long, conflicts_with = "client")]
+        client_only: bool,
     },
     /// Write handler stubs you own: `impl <Tag>Api for App` with every operation, an
     /// `impl Security` that rejects everything until written, and an AGENTS.md. Existing
@@ -246,6 +252,7 @@ fn main() -> Result<()> {
             check,
             format_types,
             client,
+            client_only,
         } => {
             let format_types = format_types.unwrap_or_default();
             let text = std::fs::read_to_string(&spec)
@@ -285,6 +292,9 @@ fn main() -> Result<()> {
             if client {
                 command.push_str(" --client");
             }
+            if client_only {
+                command.push_str(" --client-only");
+            }
             let output = crabspec::generate(
                 &text,
                 &crabspec::Options {
@@ -293,6 +303,7 @@ fn main() -> Result<()> {
                     command: Some(command),
                     format_types,
                     client,
+                    client_only,
                 },
             )?;
             let base = if module { out.clone() } else { out.join("src") };
