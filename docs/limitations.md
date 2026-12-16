@@ -1,6 +1,6 @@
 # Limitations
 
-crabspec is **v0.2 and experimental**. Expect breaking changes. A spec that breaks crabspec is the best bug report.
+crabspec is **v0.3 and experimental**. Expect breaking changes. A spec that breaks crabspec is the best bug report.
 
 ## Not supported yet
 
