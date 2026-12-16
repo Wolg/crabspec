@@ -33,7 +33,10 @@ These checks apply to parameters and to model properties: on a field, next to a 
 - Formats beyond those above (`uri-reference`, `iri`, `idn-email`, `idn-hostname`, `json-pointer`, `regex`, `duration`, ...): any string is accepted.
 - Patterns that need lookaround or backreferences.
 
-crabspec prints a warning when generating for some of these (unsupported patterns, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`. The warnings aren't an exhaustive report: keywords crabspec doesn't know are ignored silently. See [Limitations](limitations.md).
+- Schema keywords crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` and the others listed in [Command line](cli.md#diagnostics).
+- Schemas behind a `$ref` to another file, or to a place missing from the document: any JSON is accepted.
+
+crabspec prints a warning when generating for these (unsupported patterns and keywords, unfollowed `$ref`s, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`; `--report` writes them as JSON and `--strict` fails on them (see [Command line](cli.md#diagnostics)). Annotations (`description`, `example`, `x-*`, ...) and formats aren't reported, and neither are the first two items above. See [Limitations](limitations.md).
 
 ## Error responses
 

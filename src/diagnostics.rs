@@ -1,0 +1,428 @@
+//! Diagnostics: what crabspec couldn't carry from the spec into the generated code.
+//!
+//! Each has a stable `code`, a JSON Pointer into the spec when one is known, and an
+//! [`Impact`] saying how the contract is weakened. `--strict` fails on the impacts for which
+//! [`Impact::is_contract_loss`] holds; `--report` writes them as JSON.
+
+use serde_json::{Value, json};
+
+use crate::spec::escape;
+
+/// How a diagnostic weakens the contract the generated code enforces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Impact {
+    /// A constraint of the spec is not checked: invalid input can get through.
+    IgnoredConstraint,
+    /// A type is weakened (typically to `serde_json::Value` or raw bytes).
+    LostType,
+    /// Input the spec allows is rejected.
+    RejectsValidInput,
+    /// An operation (or a part of the API the spec describes, such as a webhook) is not
+    /// generated.
+    SkippedOperation,
+    /// Everything else: notes about the spec or the build, no contract loss.
+    Other,
+}
+
+impl Impact {
+    /// The name used in `--report` output.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Impact::IgnoredConstraint => "ignored-constraint",
+            Impact::LostType => "lost-type",
+            Impact::RejectsValidInput => "rejects-valid-input",
+            Impact::SkippedOperation => "skipped-operation",
+            Impact::Other => "other",
+        }
+    }
+
+    /// Whether `--strict` fails on it: every impact except [`Impact::Other`].
+    pub fn is_contract_loss(self) -> bool {
+        !matches!(self, Impact::Other)
+    }
+}
+
+/// One thing crabspec couldn't carry from the spec into the generated code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Stable identifier, e.g. `external-ref`.
+    pub code: &'static str,
+    /// JSON Pointer into the spec (without the leading `#`), when known.
+    pub pointer: Option<String>,
+    pub impact: Impact,
+    /// The human-readable text printed as `warning: ...` and listed in `AGENTS.md`.
+    pub message: String,
+}
+
+impl Diagnostic {
+    pub fn new(code: &'static str, impact: Impact, message: impl Into<String>) -> Self {
+        Diagnostic {
+            code,
+            pointer: None,
+            impact,
+            message: message.into(),
+        }
+    }
+
+    /// Sets the JSON Pointer into the spec.
+    pub fn at(mut self, pointer: impl Into<String>) -> Self {
+        self.pointer = Some(pointer.into());
+        self
+    }
+
+    /// The `--report` form: `{code, pointer, impact, message}`.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "code": self.code,
+            "pointer": self.pointer,
+            "impact": self.impact.as_str(),
+            "message": self.message,
+        })
+    }
+}
+
+/// `diagnostics` as the JSON array `--report` writes.
+pub fn report_json(diagnostics: &[Diagnostic]) -> String {
+    let array = Value::Array(diagnostics.iter().map(Diagnostic::to_json).collect());
+    serde_json::to_string_pretty(&array).expect("JSON values always serialize") + "\n"
+}
+
+/// Schema keywords that change what a schema accepts but that crabspec doesn't implement,
+/// with what ignoring them does.
+const UNSUPPORTED_KEYWORDS: &[(&str, Impact)] = &[
+    ("not", Impact::IgnoredConstraint),
+    ("if", Impact::IgnoredConstraint),
+    ("then", Impact::IgnoredConstraint),
+    ("else", Impact::IgnoredConstraint),
+    ("dependentRequired", Impact::IgnoredConstraint),
+    ("dependentSchemas", Impact::IgnoredConstraint),
+    ("dependencies", Impact::IgnoredConstraint),
+    ("prefixItems", Impact::IgnoredConstraint),
+    ("additionalItems", Impact::IgnoredConstraint),
+    ("unevaluatedItems", Impact::IgnoredConstraint),
+    // Renamed to `additionalProperties` when that is absent (see `spec::normalize`), so
+    // only reported next to an explicit `additionalProperties`.
+    ("unevaluatedProperties", Impact::IgnoredConstraint),
+    ("contains", Impact::IgnoredConstraint),
+    ("minContains", Impact::IgnoredConstraint),
+    ("maxContains", Impact::IgnoredConstraint),
+    ("propertyNames", Impact::IgnoredConstraint),
+    ("patternProperties", Impact::IgnoredConstraint),
+    ("minProperties", Impact::IgnoredConstraint),
+    ("maxProperties", Impact::IgnoredConstraint),
+    ("$dynamicRef", Impact::LostType),
+    ("$recursiveRef", Impact::LostType),
+];
+
+/// Diagnostics found by walking the (normalized) document itself rather than while
+/// lowering it: `$ref`s that can't be followed, callbacks and webhooks, and schema
+/// keywords crabspec doesn't implement. In document order.
+pub fn scan(doc: &Value) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Value::Object(root) = doc else {
+        return out;
+    };
+    for (key, value) in root {
+        let ptr = format!("/{}", escape(key));
+        match key.as_str() {
+            "webhooks" => {
+                if value.as_object().is_some_and(|m| !m.is_empty()) {
+                    out.push(
+                        Diagnostic::new(
+                            "webhooks-ignored",
+                            Impact::SkippedOperation,
+                            "`webhooks` are not generated: no code sends or receives them",
+                        )
+                        .at(ptr),
+                    );
+                }
+            }
+            "paths" | "components" => walk(doc, value, &ptr, &mut out),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The non-schema parts of the document: path items, operations, parameters, responses...
+fn walk(doc: &Value, value: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let child_ptr = format!("{ptr}/{}", escape(key));
+                match key.as_str() {
+                    "$ref" => {
+                        if let Some(r) = child.as_str() {
+                            check_ref(doc, r, &child_ptr, false, out);
+                        }
+                    }
+                    "schema" => walk_schema(doc, child, &child_ptr, out),
+                    "schemas" if ptr == "/components" => {
+                        if let Value::Object(schemas) = child {
+                            for (name, schema) in schemas {
+                                let p = format!("{child_ptr}/{}", escape(name));
+                                walk_schema(doc, schema, &p, out);
+                            }
+                        }
+                    }
+                    "callbacks" => {
+                        if ptr.starts_with("/paths/")
+                            && child.as_object().is_some_and(|m| !m.is_empty())
+                        {
+                            out.push(
+                                Diagnostic::new(
+                                    "callbacks-ignored",
+                                    Impact::SkippedOperation,
+                                    format!(
+                                        "#{ptr}: `callbacks` are not generated: no code sends them"
+                                    ),
+                                )
+                                .at(child_ptr),
+                            );
+                        }
+                    }
+                    "example" | "examples" | "default" | "links" | "securitySchemes" => {}
+                    k if k.starts_with("x-") => {}
+                    _ => walk(doc, child, &child_ptr, out),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                walk(doc, item, &format!("{ptr}/{i}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn walk_schema(doc: &Value, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
+    let Value::Object(map) = schema else { return };
+    for (key, child) in map {
+        let child_ptr = format!("{ptr}/{}", escape(key));
+        if let Some((_, impact)) = UNSUPPORTED_KEYWORDS.iter().find(|(k, _)| k == key) {
+            let effect = match impact {
+                Impact::LostType => "the schema is typed as any JSON",
+                _ => "it is not enforced",
+            };
+            out.push(
+                Diagnostic::new(
+                    "unsupported-keyword",
+                    *impact,
+                    format!("#{ptr}: schema keyword `{key}` is not supported; {effect}"),
+                )
+                .at(child_ptr),
+            );
+            continue;
+        }
+        match key.as_str() {
+            "$ref" => {
+                if let Some(r) = child.as_str() {
+                    check_ref(doc, r, &child_ptr, true, out);
+                }
+            }
+            "properties" | "$defs" | "definitions" => {
+                if let Value::Object(named) = child {
+                    for (name, s) in named {
+                        walk_schema(doc, s, &format!("{child_ptr}/{}", escape(name)), out);
+                    }
+                }
+            }
+            "items" | "additionalProperties" => match child {
+                // 3.0-era tuple form: `items: [..]`.
+                Value::Array(members) => {
+                    for (i, s) in members.iter().enumerate() {
+                        walk_schema(doc, s, &format!("{child_ptr}/{i}"), out);
+                    }
+                }
+                _ => walk_schema(doc, child, &child_ptr, out),
+            },
+            "allOf" | "anyOf" | "oneOf" => {
+                if let Value::Array(members) = child {
+                    for (i, s) in members.iter().enumerate() {
+                        walk_schema(doc, s, &format!("{child_ptr}/{i}"), out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Reports a `$ref` (found at `ptr`, pointing to `reference`) that can't be followed.
+fn check_ref(doc: &Value, reference: &str, ptr: &str, in_schema: bool, out: &mut Vec<Diagnostic>) {
+    let (code, what) = match reference.strip_prefix('#') {
+        Some(target) if doc.pointer(target).is_some() => return,
+        Some(_) => ("dangling-ref", "points to nothing in this document"),
+        None => (
+            "external-ref",
+            "points to another document, which crabspec doesn't load",
+        ),
+    };
+    let at = ptr.strip_suffix("/$ref").unwrap_or(ptr);
+    let segments: Vec<&str> = at.split('/').collect();
+    let parent = segments.len().checked_sub(2).map(|i| segments[i]);
+    let (impact, effect) = if in_schema {
+        (
+            Impact::LostType,
+            "the schema is typed as any JSON and not validated",
+        )
+    } else if (segments.len() == 3 && segments[1] == "paths") || parent == Some("pathItems") {
+        (
+            Impact::SkippedOperation,
+            "the path item's operations are not generated",
+        )
+    } else if parent == Some("parameters") || parent == Some("headers") {
+        (Impact::IgnoredConstraint, "it is skipped")
+    } else if matches!(parent, Some("responses" | "requestBodies"))
+        || segments.last() == Some(&"requestBody")
+    {
+        (Impact::LostType, "its content is not generated")
+    } else {
+        (Impact::Other, "it is ignored")
+    };
+    out.push(
+        Diagnostic::new(
+            code,
+            impact,
+            format!("#{at}: `$ref: {reference}` {what}; {effect}"),
+        )
+        .at(ptr),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(yaml: &str) -> Vec<(String, String, Impact)> {
+        let doc = crate::spec::load(yaml).unwrap();
+        scan(&doc)
+            .into_iter()
+            .map(|d| (d.code.to_string(), d.pointer.unwrap_or_default(), d.impact))
+            .collect()
+    }
+
+    const HEAD: &str = "openapi: 3.1.0\ninfo: {title: t, version: '1'}\n";
+
+    #[test]
+    fn external_and_dangling_refs() {
+        let found = codes(&format!(
+            "{HEAD}paths:
+  /a:
+    get:
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/Limit'
+      requestBody: {{$ref: '#/components/requestBodies/Missing'}}
+      responses:
+        '200': {{$ref: 'common.yaml#/components/responses/Ok'}}
+        '201':
+          description: ok
+          content:
+            application/json:
+              schema: {{$ref: 'other.yaml#/components/schemas/Thing'}}
+  /b: {{$ref: 'items.yaml#/Item'}}
+components:
+  schemas:
+    A:
+      type: object
+      properties:
+        b: {{$ref: '#/components/schemas/Nope'}}
+        c: {{$ref: '#/components/schemas/A'}}
+"
+        ));
+        assert_eq!(
+            found,
+            vec![
+                (
+                    "external-ref".into(),
+                    "/paths/~1a/get/parameters/0/$ref".into(),
+                    Impact::IgnoredConstraint
+                ),
+                (
+                    "dangling-ref".into(),
+                    "/paths/~1a/get/requestBody/$ref".into(),
+                    Impact::LostType
+                ),
+                (
+                    "external-ref".into(),
+                    "/paths/~1a/get/responses/200/$ref".into(),
+                    Impact::LostType
+                ),
+                (
+                    "external-ref".into(),
+                    "/paths/~1a/get/responses/201/content/application~1json/schema/$ref".into(),
+                    Impact::LostType
+                ),
+                (
+                    "external-ref".into(),
+                    "/paths/~1b/$ref".into(),
+                    Impact::SkippedOperation
+                ),
+                (
+                    "dangling-ref".into(),
+                    "/components/schemas/A/properties/b/$ref".into(),
+                    Impact::LostType
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn callbacks_webhooks_and_keywords() {
+        let found = codes(&format!(
+            "{HEAD}paths:
+  /a:
+    post:
+      callbacks:
+        done: {{'{{$request.body#/url}}': {{post: {{responses: {{'200': {{description: ok}}}}}}}}}}
+      responses: {{'200': {{description: ok}}}}
+webhooks:
+  ping: {{post: {{responses: {{'200': {{description: ok}}}}}}}}
+components:
+  schemas:
+    A:
+      type: object
+      description: not this
+      example: {{not: 1}}
+      x-not: 1
+      minProperties: 1
+      properties:
+        not: {{type: string}}
+        list: {{type: array, items: {{type: string}}, contains: {{const: a}}}}
+        either: {{anyOf: [{{type: string, not: {{const: ''}}}}, {{type: integer}}]}}
+      unevaluatedProperties: false
+"
+        ));
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(c, p, _)| (c.as_str(), p.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("callbacks-ignored", "/paths/~1a/post/callbacks"),
+                ("webhooks-ignored", "/webhooks"),
+                ("unsupported-keyword", "/components/schemas/A/minProperties"),
+                (
+                    "unsupported-keyword",
+                    "/components/schemas/A/properties/list/contains"
+                ),
+                (
+                    "unsupported-keyword",
+                    "/components/schemas/A/properties/either/anyOf/0/not"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn report_shape() {
+        let d = Diagnostic::new("x", Impact::LostType, "m").at("/a");
+        assert_eq!(
+            report_json(&[d, Diagnostic::new("y", Impact::Other, "n")]),
+            "[\n  {\n    \"code\": \"x\",\n    \"pointer\": \"/a\",\n    \"impact\": \"lost-type\",\n    \"message\": \"m\"\n  },\n  {\n    \"code\": \"y\",\n    \"pointer\": null,\n    \"impact\": \"other\",\n    \"message\": \"n\"\n  }\n]\n"
+        );
+    }
+}

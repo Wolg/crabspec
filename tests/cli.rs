@@ -333,3 +333,137 @@ fn client_flag_adds_client_files_and_dropping_it_removes_them() {
     assert!(generate(&dir).status.success());
     assert!(!api.join("client").join("mod.rs").exists());
 }
+
+/// A spec that hits the diagnostics added in 0.3.1: an external `$ref`, a dangling one,
+/// callbacks, webhooks and an unsupported keyword.
+const LOSSY: &str = "openapi: 3.1.0
+info: {title: Lossy, version: '1'}
+paths:
+  /things:
+    post:
+      operationId: makeThing
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: 'other.yaml#/components/schemas/Thing'}
+      callbacks:
+        done: {'{$request.body#/url}': {post: {responses: {'200': {description: ok}}}}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Missing'}
+webhooks:
+  ping: {post: {responses: {'200': {description: ok}}}}
+components:
+  schemas:
+    Box:
+      type: object
+      properties: {name: {type: string}}
+      minProperties: 1
+";
+
+#[test]
+fn strict_fails_without_writing_and_report_lists_diagnostics() {
+    let dir = scratch("strict");
+    std::fs::write(dir.join("lossy.yaml"), LOSSY).unwrap();
+
+    // Default: warnings only, files written.
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--report",
+            "report.json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let err = stderr(&output);
+    for needle in [
+        "points to another document",
+        "points to nothing in this document",
+        "`callbacks` are not generated",
+        "`webhooks` are not generated",
+        "schema keyword `minProperties` is not supported",
+    ] {
+        assert!(err.contains(needle), "missing {needle:?} in:\n{err}");
+    }
+    let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
+    assert!(agents.contains("schema keyword 'minProperties' is not supported"));
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("report.json")).unwrap()).unwrap();
+    let report = report.as_array().unwrap();
+    let codes: Vec<&str> = report.iter().map(|d| d["code"].as_str().unwrap()).collect();
+    assert_eq!(
+        codes,
+        [
+            "external-ref",
+            "callbacks-ignored",
+            "dangling-ref",
+            "webhooks-ignored",
+            "unsupported-keyword"
+        ]
+    );
+    for d in report {
+        let keys: Vec<&String> = d.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["code", "pointer", "impact", "message"]);
+    }
+    assert_eq!(report[0]["impact"], "lost-type");
+    assert_eq!(
+        report[0]["pointer"],
+        "/paths/~1things/post/requestBody/content/application~1json/schema/$ref"
+    );
+    assert_eq!(report[3]["impact"], "skipped-operation");
+    assert_eq!(report[4]["impact"], "ignored-constraint");
+
+    // `--strict`: fails, writes nothing; the report still goes to stdout.
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "strict",
+            "--strict",
+            "--report",
+            "-",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--strict: 5 diagnostic(s)"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!dir.join("strict").exists());
+    let stdout: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(stdout.as_array().unwrap().len(), 5);
+
+    // With `--check` too: still fails on the diagnostics even though the files match.
+    let output = crabspec(
+        &dir,
+        &["generate", "lossy.yaml", "-o", "api", "--strict", "--check"],
+    );
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("--strict"));
+}
+
+#[test]
+fn strict_passes_a_clean_spec_and_works_with_check() {
+    let dir = scratch("strict-clean");
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/petstore.yaml");
+    let output = crabspec(&dir, &["generate", spec, "-o", "api", "--strict"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = crabspec(
+        &dir,
+        &[
+            "generate", spec, "-o", "api", "--strict", "--check", "--report", "-",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "[]\n");
+}

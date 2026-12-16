@@ -692,5 +692,5 @@ pub struct Api {
     pub models: Models,
     pub operations: Vec<Operation>,
     pub security_schemes: Vec<SecurityScheme>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<crate::diagnostics::Diagnostic>,
 }

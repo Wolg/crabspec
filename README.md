@@ -18,7 +18,7 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io)
 **Save CPUs and tokens.** An agent that hand-writes routing, parsing and validation burns tokens and adds bugs. With crabspec that code is generated: deterministic, reviewed once, and free to regenerate. The agent writes business logic only.
 
 - **Stubs for every operation.** `crabspec scaffold` writes `impl PetsApi for App` with every method in place, each carrying the spec's description. The agent fills in bodies.
-- **The compiler keeps it honest.** A status the spec doesn't define, a missing field or a wrong type doesn't compile. Input that breaks the constraints crabspec enforces (types, lengths, ranges, patterns, formats) is rejected before the handler runs (anything crabspec can't enforce is listed in `AGENTS.md`). A server with secured operations doesn't compile until the auth checks exist.
+- **The compiler keeps it honest.** A status the spec doesn't define, a missing field or a wrong type doesn't compile. Input that breaks the constraints crabspec enforces (types, lengths, ranges, patterns, formats) is rejected before the handler runs (anything crabspec can't enforce is listed in `AGENTS.md`, or with `--strict` fails generation). A server with secured operations doesn't compile until the auth checks exist.
 - **Small files with a map.** One file per tag and one per schema. A generated `AGENTS.md` (and a `CLAUDE.md` that imports it) lists every operation with its trait and file, says what not to edit, and gives the command that regenerates it.
 - **A tight loop when the spec changes.** Regenerate, then run `crabspec scaffold` again: it lists the methods the spec added, and `cargo build` points at every signature that changed.
 

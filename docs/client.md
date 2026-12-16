@@ -88,8 +88,9 @@ Errors are `ClientError`:
 - `Request`: a value couldn't be written (a header value that isn't valid text).
 - `UnexpectedStatus { status, headers, body }`: a status the operation doesn't declare, with the raw body. For example a `401` from authentication, or crabspec's own `400`/`422` problem responses when the spec doesn't declare them.
 - `Decode { status, message, body }`: a declared status whose body or headers don't match the spec. A declared `422` whose schema differs from crabspec's problem body ends up here too.
+- `ResponseTooLarge { status, limit }`: the body is longer than the [size limit](#response-size-limit).
 
-`error.status()` gives the status for the last two. `Display` and `Debug` leave out what may hold secrets: header values (`Set-Cookie`), bodies (only their length is shown) and URLs (a query API key); match on the variant to read the headers and body.
+`error.status()` gives the status for the last three. `Display` and `Debug` leave out what may hold secrets: header values (`Set-Cookie`), bodies (only their length is shown) and URLs (a query API key); match on the variant to read the headers and body.
 
 ## Credentials
 
@@ -134,8 +135,18 @@ let client = Client::with_transport(
 
 Requests go through the whole server stack (routing, parsing, authentication, validation, your handlers) without a socket. crabspec's own tests run every operation shape this way, and once over localhost with reqwest.
 
+## Response size limit
+
+A response body, error bodies included, may have at most 32 MiB (`client::DEFAULT_MAX_RESPONSE_SIZE`); a longer one fails the call with `ClientError::ResponseTooLarge { status, limit }`. Change it with `.with_max_response_size(bytes)`:
+
+```rust
+let client = Client::new("https://api.example.com").with_max_response_size(256 * 1024 * 1024);
+```
+
+The default transport fails as soon as a `Content-Length` over the limit arrives, and otherwise counts the body as it is read, stopping once the limit is passed, so a server that streams without end can't exhaust memory. The `Client` passes the limit to its transport as a `client::ResponseLimit` request extension and checks the body any transport returns against it.
+
 ## Not supported yet
 
-- **Streaming**: request and response bodies are read whole.
+- **Streaming**: request and response bodies are read whole (up to the [size limit](#response-size-limit)).
 - **Request validation** on the client side.
 - **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another.

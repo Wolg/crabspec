@@ -27,7 +27,7 @@ pub enum Dir {
 pub struct Lowerer<'a> {
     doc: &'a Value,
     pub models: Models,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<crate::diagnostics::Diagnostic>,
     memo: HashMap<(String, Dir), String>,
     taken: HashSet<String>,
     /// Names reserved up front for component schemas, so they don't depend on traversal order.
@@ -276,9 +276,9 @@ impl<'a> Lowerer<'a> {
                     let entries = self.mapping_entries(s, refs);
                     return self.tagged(tag, entries, dir);
                 }
-                self.warnings.push(format!(
+                self.warnings.push(crate::diagnostics::Diagnostic::new("union-inline-members", crate::diagnostics::Impact::IgnoredConstraint, format!(
                     "{name}: discriminated union has inline members; treating it as untagged"
-                ));
+                )).at(ptr));
             }
             return self.untagged(&members, ptr, key, name, dir);
         }
@@ -379,10 +379,14 @@ impl<'a> Lowerer<'a> {
                 let (ty, nullable, constraints) =
                     self.ty_of(member, &format!("{ptr}/{key}/{i}"), &hint, dir);
                 if nullable {
-                    self.warnings.push(format!(
-                        "{name}: nullable union member {} ignored null",
-                        i + 1
-                    ));
+                    self.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "union-nullable-member",
+                            crate::diagnostics::Impact::RejectsValidInput,
+                            format!("{name}: nullable union member {} ignored null", i + 1),
+                        )
+                        .at(ptr),
+                    );
                 }
                 let base = match &ty {
                     Ty::Named(n) => n.clone(),
@@ -420,9 +424,9 @@ impl<'a> Lowerer<'a> {
                 .count()
                 > 1
         {
-            self.warnings.push(format!(
+            self.warnings.push(crate::diagnostics::Diagnostic::new("union-untagged", crate::diagnostics::Impact::IgnoredConstraint, format!(
                 "{name}: untagged union; the first variant that parses wins (exclusivity is not checked)"
-            ));
+            )).at(ptr));
         }
         ModelKind::Untagged { variants }
     }
@@ -431,8 +435,10 @@ impl<'a> Lowerer<'a> {
         let values: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
         if values.is_empty() {
             // `enum: [null]`: no value but null, which an empty Rust enum can't hold.
-            self.warnings.push(format!(
-                "{name}: enum allows only null; typed as `serde_json::Value`"
+            self.warnings.push(crate::diagnostics::Diagnostic::new(
+                "enum-null-only",
+                crate::diagnostics::Impact::LostType,
+                format!("{name}: enum allows only null; typed as `serde_json::Value`"),
             ));
             return ModelKind::Alias(Ty::Json);
         }
@@ -446,9 +452,9 @@ impl<'a> Lowerer<'a> {
             {
                 let regex = regex::Regex::new(&translated).expect("translate checks compilation");
                 for value in strings.iter().filter(|v| !regex.is_match(v)) {
-                    self.warnings.push(format!(
+                    self.warnings.push(crate::diagnostics::Diagnostic::new("enum-value-unmatchable", crate::diagnostics::Impact::Other, format!(
                             "{name}: enum value \"{value}\" doesn't match the schema's own pattern `{pattern}`, so the spec can never accept it"
-                        ));
+                        )));
                 }
             }
             if strings.len() == 1 {
@@ -516,9 +522,13 @@ impl<'a> Lowerer<'a> {
                 _ => "other",
             })
             .collect();
-        self.warnings.push(format!(
-            "{name}: enum mixes value types ({}); generated as any JSON",
-            kinds.join(", ")
+        self.warnings.push(crate::diagnostics::Diagnostic::new(
+            "enum-mixed-types",
+            crate::diagnostics::Impact::LostType,
+            format!(
+                "{name}: enum mixes value types ({}); generated as any JSON",
+                kinds.join(", ")
+            ),
         ));
         ModelKind::Alias(Ty::Json)
     }
@@ -768,7 +778,7 @@ impl<'a> Lowerer<'a> {
                 let (item, item_nullable, _) =
                     self.ty_of(&items, &format!("{ptr}/items"), &format!("{hint}Item"), dir);
                 if item_nullable {
-                    self.warnings.push(format!("{hint}: nullable array items are not supported yet; null items will be rejected"));
+                    self.warnings.push(crate::diagnostics::Diagnostic::new("array-nullable-items", crate::diagnostics::Impact::RejectsValidInput, format!("{hint}: nullable array items are not supported yet; null items will be rejected")).at(ptr));
                 }
                 Ty::Vec(Box::new(item))
             }
@@ -886,10 +896,10 @@ impl<'a> Lowerer<'a> {
                 if let Some(first) = seen.insert(v.wire.as_str(), v.model.as_str())
                     && first != v.model
                 {
-                    self.warnings.push(format!(
+                    self.warnings.push(crate::diagnostics::Diagnostic::new("union-duplicate-tag", crate::diagnostics::Impact::IgnoredConstraint, format!(
                             "{union_name}: {first} and {} share {tag} = \"{}\"; they are tried in order",
                             v.model, v.wire
-                        ));
+                        )));
                 }
             }
             if let ModelKind::Tagged { variants, .. } = &mut self.models[&union_name].kind {
@@ -927,9 +937,9 @@ impl<'a> Lowerer<'a> {
             if implicit_wire {
                 return (true, Some(value.clone()));
             }
-            self.warnings.push(format!(
+            self.warnings.push(crate::diagnostics::Diagnostic::new("union-tag-mismatch", crate::diagnostics::Impact::Other, format!(
                     "{union_name}: variant {model} has {tag} = \"{value}\" but the mapping says \"{wire}\""
-                ));
+                )));
             return (true, None);
         }
         if field.ty != Ty::String {

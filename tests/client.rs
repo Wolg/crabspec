@@ -49,7 +49,7 @@ fn check(name: &str, format_types: &str) {
     }
     let manifest = out.join("Cargo.toml");
     light_reqwest(&manifest);
-    let deps = "\n[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\", \"net\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n";
+    let deps = "\n[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\", \"net\", \"io-util\", \"time\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n";
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, text + deps).unwrap();
     std::fs::create_dir_all(out.join("tests")).unwrap();
@@ -271,7 +271,7 @@ use std::sync::Arc;
 use axum::body::{Body, Bytes};
 use axum::http::{Request, Response, StatusCode};
 use tower::ServiceExt;
-use CRATE::client::{Client, ClientError, Transport};
+use CRATE::client::{Client, ClientError, DEFAULT_MAX_RESPONSE_SIZE, ResponseLimit, Transport};
 use CRATE::models::*;
 use CRATE::rt::{self, Ctx, Presence};
 use CRATE::server::*;
@@ -735,5 +735,73 @@ async fn over_http_with_reqwest() {
         GetItemResponse::NotFound(body) => assert_eq!(body.message, "no such item"),
         other => panic!("{other:?}"),
     }
+}
+/// Serves one connection: reads the request head, then writes `head` and `chunks` of 1 KiB,
+/// and keeps the connection open without ending the body.
+async fn serve_once(head: &'static str, chunks: usize) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = [0u8; 4096];
+        let _ = socket.read(&mut buffer).await;
+        let _ = socket.write_all(head.as_bytes()).await;
+        for _ in 0..chunks {
+            let chunk = format!("400\r\n{}\r\n", "x".repeat(1024));
+            if socket.write_all(chunk.as_bytes()).await.is_err() {
+                return;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    });
+    address
+}
+
+fn too_large<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (u16, usize) {
+    match result {
+        Err(ClientError::ResponseTooLarge { status, limit }) => (status.as_u16(), limit),
+        other => panic!("expected ResponseTooLarge, got {other:?}"),
+    }
+}
+
+/// A chunked body longer than the limit fails as soon as the limit is passed, without
+/// waiting for the (never-ending) rest; error bodies are capped the same way.
+#[tokio::test]
+async fn response_size_is_limited_while_reading() {
+    let wait = std::time::Duration::from_secs(10);
+    let address = serve_once("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n", 8).await;
+    let client = Client::new(format!("http://{address}")).with_bearer("good").with_max_response_size(4096);
+    let result = tokio::time::timeout(wait, client.account().me(MeRequest {})).await.expect("stops reading at the limit");
+    assert_eq!(too_large(result), (200, 4096));
+
+    let address = serve_once("HTTP/1.1 500 Internal Server Error\r\ntransfer-encoding: chunked\r\n\r\n", 8).await;
+    let client = Client::new(format!("http://{address}")).with_max_response_size(2048);
+    let result = tokio::time::timeout(wait, client.account().me(MeRequest {})).await.expect("stops reading at the limit");
+    let error = result.unwrap_err();
+    assert_eq!(error.status().map(|s| s.as_u16()), Some(500));
+    assert_eq!(format!("{error}"), "500 Internal Server Error response body is longer than the 2048-byte limit");
+
+    // A declared length over the limit fails before any of the body arrives.
+    let address = serve_once("HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n", 0).await;
+    let client = Client::new(format!("http://{address}")).with_max_response_size(1000);
+    let result = tokio::time::timeout(wait, client.account().me(MeRequest {})).await.expect("fails on content-length");
+    assert_eq!(too_large(result), (200, 1000));
+}
+
+/// Any transport's response is checked against the limit, and gets it as an extension.
+#[tokio::test]
+async fn response_size_is_limited_for_any_transport() {
+    let client = Client::with_transport(
+        |request: Request<Bytes>| async move {
+            assert_eq!(request.extensions().get::<ResponseLimit>(), Some(&ResponseLimit(DEFAULT_MAX_RESPONSE_SIZE)));
+            let mut response = Response::new(Bytes::from(vec![b' '; DEFAULT_MAX_RESPONSE_SIZE + 1]));
+            *response.status_mut() = StatusCode::FORBIDDEN;
+            Ok(response)
+        },
+        "http://localhost",
+    );
+    let error = client.account().me(MeRequest {}).await.unwrap_err();
+    assert_eq!(format!("{error:?}"), format!("ResponseTooLarge {{ status: 403, limit: {DEFAULT_MAX_RESPONSE_SIZE} }}"));
 }
 "###;

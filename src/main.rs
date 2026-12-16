@@ -48,6 +48,14 @@ enum Command {
         /// `reqwest`, `http` and `bytes` instead.
         #[arg(long, conflicts_with = "client")]
         client_only: bool,
+        /// Fail, writing nothing, if any diagnostic weakens the contract (an ignored
+        /// constraint, a lost type, valid input rejected or a skipped operation).
+        #[arg(long)]
+        strict: bool,
+        /// Write the diagnostics as a JSON array of `{code, pointer, impact, message}` to
+        /// this file (`-` for stdout). Written even when `--strict` or `--check` fails.
+        #[arg(long, value_name = "PATH")]
+        report: Option<PathBuf>,
     },
     /// Write handler stubs you own: `impl <Tag>Api for App` with every operation, an
     /// `impl Security` that rejects everything until written, and an AGENTS.md. Existing
@@ -253,6 +261,8 @@ fn main() -> Result<()> {
             format_types,
             client,
             client_only,
+            strict,
+            report,
         } => {
             let format_types = format_types.unwrap_or_default();
             let text = std::fs::read_to_string(&spec)
@@ -311,6 +321,27 @@ fn main() -> Result<()> {
             let leftovers = stale_files(&out, &base, &output.files)?;
             for warning in &output.warnings {
                 eprintln!("warning: {warning}");
+            }
+            if let Some(report) = &report {
+                let json = crabspec::report_json(&output.diagnostics);
+                if report.as_os_str() == "-" {
+                    print!("{json}");
+                } else {
+                    std::fs::write(report, json)
+                        .with_context(|| format!("writing {}", report.display()))?;
+                }
+            }
+            if strict {
+                let fatal = output
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.impact.is_contract_loss())
+                    .count();
+                if fatal > 0 {
+                    bail!(
+                        "--strict: {fatal} diagnostic(s) weaken the contract; nothing was written"
+                    );
+                }
             }
             if check {
                 return check_files(&out, &output.files, &leftovers, "crabspec generate").map_err(|e| {
