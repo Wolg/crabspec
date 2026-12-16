@@ -138,19 +138,45 @@ pub fn scan(doc: &Value) -> Vec<Diagnostic> {
                     );
                 }
             }
-            "paths" | "components" => walk(doc, value, &ptr, &mut out),
+            "paths" => walk(doc, value, &ptr, Keys::Names { extensions: true }, &mut out),
+            "components" => walk(doc, value, &ptr, Keys::Fields, &mut out),
             _ => {}
         }
     }
     out
 }
 
+/// What an object's keys are: spec-defined field names, or names the spec author chose
+/// (status codes, header names, media types, component names...), where `default` or
+/// `x-request-id` is a name, not a keyword. `extensions`: `x-` keys there are extensions.
+#[derive(Clone, Copy)]
+enum Keys {
+    Fields,
+    Names { extensions: bool },
+}
+
+/// The keys under which an object's children are named entries rather than fields.
+fn child_keys(ptr: &str, key: &str) -> Keys {
+    match key {
+        "responses" => Keys::Names { extensions: true },
+        "headers" | "content" | "encoding" => Keys::Names { extensions: false },
+        _ if ptr == "/components" => Keys::Names { extensions: false },
+        _ => Keys::Fields,
+    }
+}
+
 /// The non-schema parts of the document: path items, operations, parameters, responses...
-fn walk(doc: &Value, value: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
+fn walk(doc: &Value, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnostic>) {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
                 let child_ptr = format!("{ptr}/{}", escape(key));
+                if let Keys::Names { extensions } = keys {
+                    if !(extensions && key.starts_with("x-")) {
+                        walk(doc, child, &child_ptr, Keys::Fields, out);
+                    }
+                    continue;
+                }
                 match key.as_str() {
                     "$ref" => {
                         if let Some(r) = child.as_str() {
@@ -167,8 +193,10 @@ fn walk(doc: &Value, value: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
                         }
                     }
                     "callbacks" => {
-                        if ptr.starts_with("/paths/")
-                            && child.as_object().is_some_and(|m| !m.is_empty())
+                        // Any operation's callbacks, wherever the operation sits (a path or
+                        // a `components/pathItems` entry); not the `components/callbacks`
+                        // definitions themselves.
+                        if ptr != "/components" && child.as_object().is_some_and(|m| !m.is_empty())
                         {
                             out.push(
                                 Diagnostic::new(
@@ -184,13 +212,13 @@ fn walk(doc: &Value, value: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
                     }
                     "example" | "examples" | "default" | "links" | "securitySchemes" => {}
                     k if k.starts_with("x-") => {}
-                    _ => walk(doc, child, &child_ptr, out),
+                    _ => walk(doc, child, &child_ptr, child_keys(ptr, key), out),
                 }
             }
         }
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                walk(doc, item, &format!("{ptr}/{i}"), out);
+                walk(doc, item, &format!("{ptr}/{i}"), Keys::Fields, out);
             }
         }
         _ => {}
@@ -412,6 +440,53 @@ components:
                 (
                     "unsupported-keyword",
                     "/components/schemas/A/properties/either/anyOf/0/not"
+                ),
+            ]
+        );
+    }
+
+    /// `default` and `x-...` are names in responses and headers, not keywords to skip; and
+    /// callbacks on an operation in `components/pathItems` are reported too.
+    #[test]
+    fn named_entries_and_component_callbacks() {
+        let found = codes(&format!(
+            "{HEAD}paths:
+  /a:
+    get:
+      responses:
+        default: {{$ref: 'other.yaml#/Error'}}
+        x-note: {{$ref: 'other.yaml#/Ignored'}}
+        '200':
+          description: ok
+          headers:
+            x-request-id: {{$ref: 'other.yaml#/Id'}}
+  /jobs: {{$ref: '#/components/pathItems/Jobs'}}
+components:
+  pathItems:
+    Jobs:
+      post:
+        callbacks:
+          done: {{'{{$request.body#/url}}': {{post: {{responses: {{'200': {{description: ok}}}}}}}}}}
+        responses: {{'200': {{description: ok}}}}
+  callbacks:
+    Unused: {{'{{$request.body#/url}}': {{post: {{responses: {{'200': {{description: ok}}}}}}}}}}
+"
+        ));
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(c, p, _)| (c.as_str(), p.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("external-ref", "/paths/~1a/get/responses/default/$ref"),
+                (
+                    "external-ref",
+                    "/paths/~1a/get/responses/200/headers/x-request-id/$ref"
+                ),
+                (
+                    "callbacks-ignored",
+                    "/components/pathItems/Jobs/post/callbacks"
                 ),
             ]
         );
