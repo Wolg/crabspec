@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 — Unreleased
+## 0.3.1 — 2026-12-16
 
 ### Added
 - Diagnostics: every warning now has a stable code, the JSON Pointer of its place in the spec (when known) and an impact (`ignored-constraint`, `lost-type`, `rejects-valid-input`, `skipped-operation`, `other`). The printed text and the generated `AGENTS.md` are unchanged. See [docs/cli.md](docs/cli.md#diagnostics).
