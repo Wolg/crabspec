@@ -2,6 +2,7 @@
 
 mod agents;
 mod defaults;
+mod diagnostics;
 mod ecma;
 mod emit_client;
 mod emit_models;
@@ -23,6 +24,7 @@ mod typed;
 
 use anyhow::{Context, Result};
 
+pub use diagnostics::{Diagnostic, Impact, report_json};
 pub use handler_gen::{GeneratorOutput, Manifest};
 pub use ir::{DateCrate, FormatTypes};
 use proc_macro2::TokenStream;
@@ -95,7 +97,11 @@ pub struct Options {
 pub struct Output {
     /// `(relative path, contents)`.
     pub files: Vec<(String, String)>,
+    /// The messages of [`Output::diagnostics`], in the same order.
     pub warnings: Vec<String>,
+    /// What couldn't be carried from the spec into the generated code, in a deterministic
+    /// order: found while lowering first, then by walking the document, then build notes.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Lowers a parsed spec into the IR.
@@ -126,6 +132,7 @@ pub(crate) fn lower_with(doc: &Value, format_types: FormatTypes) -> ir::Api {
     drop_unsupported_constraints(&mut api);
     typed::keep_constrained_as_strings(&mut api);
     defaults::apply(&mut api);
+    api.warnings.extend(diagnostics::scan(doc));
     api
 }
 
@@ -138,13 +145,13 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
     fn check(
         c: &mut ir::Constraints,
         warned: &mut std::collections::BTreeSet<String>,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<crate::diagnostics::Diagnostic>,
     ) {
         c.patterns.retain(|pattern| match ecma::translate(pattern) {
             Ok(_) => true,
             Err(reason) => {
                 if warned.insert(pattern.clone()) {
-                    warnings.push(format!("pattern `{pattern}` can't be checked in Rust ({reason}); it is not enforced"));
+                    warnings.push(crate::diagnostics::Diagnostic::new("pattern-unsupported", crate::diagnostics::Impact::IgnoredConstraint, format!("pattern `{pattern}` can't be checked in Rust ({reason}); it is not enforced")));
                 }
                 false
             }
@@ -158,8 +165,10 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
                 } else {
                     divisor.to_string()
                 };
-                warnings.push(format!(
-                    "`multipleOf: {shown}` isn't a positive number; it is not enforced"
+                warnings.push(crate::diagnostics::Diagnostic::new(
+                    "multiple-of-invalid",
+                    crate::diagnostics::Impact::IgnoredConstraint,
+                    format!("`multipleOf: {shown}` isn't a positive number; it is not enforced"),
                 ));
             }
             ok
@@ -283,24 +292,32 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
     if options.module_only {
         files.push(("mod.rs".to_string(), format!("{HEADER}{mod_body}")));
         if needs_regex {
-            warnings.push(
+            warnings.push(crate::diagnostics::Diagnostic::new(
+                "module-dependency",
+                crate::diagnostics::Impact::Other,
                 "the spec uses `pattern`: add `regex = \"1\"` to your Cargo.toml".to_string(),
-            );
+            ));
         }
         if options.client_only {
-            warnings.push(format!(
+            warnings.push(crate::diagnostics::Diagnostic::new("module-dependency", crate::diagnostics::Impact::Other, format!(
                 "`--client-only` uses reqwest, http and bytes: add `{CLIENT_DEPENDENCY}`, `{}` and `{}` to your Cargo.toml",
                 CLIENT_ONLY_DEPENDENCIES[0], CLIENT_ONLY_DEPENDENCIES[1]
-            ));
+            )));
         } else if options.client {
-            warnings.push(format!(
-                "`--client` uses reqwest: add `{CLIENT_DEPENDENCY}` to your Cargo.toml"
+            warnings.push(crate::diagnostics::Diagnostic::new(
+                "module-dependency",
+                crate::diagnostics::Impact::Other,
+                format!("`--client` uses reqwest: add `{CLIENT_DEPENDENCY}` to your Cargo.toml"),
             ));
         }
         for line in &dependencies {
-            warnings.push(format!(
-                "`--format-types {format_arg}` uses `{}`: add `{line}` to your Cargo.toml",
-                line.split(' ').next().unwrap_or_default()
+            warnings.push(crate::diagnostics::Diagnostic::new(
+                "module-dependency",
+                crate::diagnostics::Impact::Other,
+                format!(
+                    "`--format-types {format_arg}` uses `{}`: add `{line}` to your Cargo.toml",
+                    line.split(' ').next().unwrap_or_default()
+                ),
             ));
         }
     } else {
@@ -318,7 +335,11 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
     }
     files.push(("AGENTS.md".to_string(), agents_md));
     files.push(("CLAUDE.md".to_string(), claude_md));
-    Ok(Output { files, warnings })
+    Ok(Output {
+        files,
+        warnings: warnings.iter().map(|d| d.message.clone()).collect(),
+        diagnostics: warnings,
+    })
 }
 
 /// Handler bodies from a handlers manifest (see `crabspec handlers`): one output per
@@ -748,7 +769,7 @@ components:
                 .is_empty()
         );
         assert!(
-            api.warnings.iter().any(|w| w.contains("(?!admin)")),
+            api.warnings.iter().any(|w| w.message.contains("(?!admin)")),
             "{:?}",
             api.warnings
         );
@@ -823,7 +844,7 @@ components:
         assert!(
             api.warnings
                 .iter()
-                .any(|w| w.contains("\"HIGH\"") && w.contains("can never accept")),
+                .any(|w| w.message.contains("\"HIGH\"") && w.message.contains("can never accept")),
             "{:?}",
             api.warnings
         );
@@ -914,7 +935,7 @@ components:
         assert!(kept("WidgetInput", "color"));
         // Accessors don't change what a merge patch means: PATCH bodies keep theirs.
         assert!(kept("WidgetPatch", "color") && kept("PatchPart", "label"));
-        let warned = |needle: &str| api.warnings.iter().any(|w| w.contains(needle));
+        let warned = |needle: &str| api.warnings.iter().any(|w| w.message.contains(needle));
         assert!(warned("Settings.badPattern: default"));
         assert!(warned("Settings.badUnion: default"));
         assert!(warned("Settings.badFloat: default"));

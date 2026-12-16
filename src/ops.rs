@@ -121,10 +121,10 @@ pub fn lower_operations(
             if *method == "head" {
                 for r in responses.iter_mut().filter(|r| r.body.is_some()) {
                     r.body = None;
-                    l.warnings.push(format!(
+                    l.warnings.push(crate::diagnostics::Diagnostic::new("head-response-body", crate::diagnostics::Impact::Other, format!(
                         "{type_prefix}: the `{}` response of a HEAD operation declares a body; HEAD responses have none, so it is left out",
                         r.variant
-                    ));
+                    )).at(op_ptr.as_str()));
                 }
             }
             let doc_text = [str_field(op, "summary"), str_field(op, "description")]
@@ -297,9 +297,9 @@ fn lower_params(
             Some("header") => ParamLocation::Header,
             Some("cookie") => ParamLocation::Cookie,
             other => {
-                l.warnings.push(format!(
+                l.warnings.push(crate::diagnostics::Diagnostic::new("parameter-location-unsupported", crate::diagnostics::Impact::IgnoredConstraint, format!(
                     "{type_prefix}: parameter `{name}` in {other:?} is not supported yet; skipped"
-                ));
+                )).at(ptr.as_str()));
                 continue;
             }
         };
@@ -316,14 +316,14 @@ fn lower_params(
         if location == ParamLocation::Path
             && p.get("required").and_then(Value::as_bool) != Some(true)
         {
-            l.warnings.push(format!(
+            l.warnings.push(crate::diagnostics::Diagnostic::new("path-parameter-not-required", crate::diagnostics::Impact::Other, format!(
                 "{type_prefix}: path parameter `{name}` isn't marked `required: true`; path parameters are always required"
-            ));
+            )).at(ptr.as_str()));
         }
         if str_field(&p, "style") == Some("deepObject") && location != ParamLocation::Query {
-            l.warnings.push(format!(
+            l.warnings.push(crate::diagnostics::Diagnostic::new("deep-object-misplaced", crate::diagnostics::Impact::Other, format!(
                 "{type_prefix}: parameter `{name}` has `style: deepObject`, which applies to query parameters only; ignored"
-            ));
+            )).at(ptr.as_str()));
         }
         let (plain, _) = strip_null(&schema);
         let style_form = str_field(&p, "style").is_none_or(|s| s == "form");
@@ -388,9 +388,14 @@ fn lower_body(
             BodyKind::Json(ty)
         }
         Some((media, _)) => {
-            l.warnings.push(format!(
-                "{type_prefix}: `{media}` request body is passed through as raw bytes"
-            ));
+            l.warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "raw-request-body",
+                    crate::diagnostics::Impact::LostType,
+                    format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
+                )
+                .at(body_ptr.as_str()),
+            );
             BodyKind::Raw(media.clone())
         }
         None => BodyKind::Raw("application/octet-stream".into()),
@@ -422,9 +427,14 @@ fn lower_responses(
         } else if key.len() == 3 && key[1..].eq_ignore_ascii_case("xx") {
             Status::Range(key[..1].parse().unwrap_or(5))
         } else {
-            l.warnings.push(format!(
-                "{type_prefix}: unrecognised response key `{key}`; skipped"
-            ));
+            l.warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "response-key-unrecognised",
+                    crate::diagnostics::Impact::IgnoredConstraint,
+                    format!("{type_prefix}: unrecognised response key `{key}`; skipped"),
+                )
+                .at(resp_ptr.as_str()),
+            );
             continue;
         };
         let variant = unique(&status_variant(key), &mut variants);
@@ -464,9 +474,9 @@ fn lower_responses(
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
                 if !token {
-                    l.warnings.push(format!(
+                    l.warnings.push(crate::diagnostics::Diagnostic::new("response-header-invalid", crate::diagnostics::Impact::IgnoredConstraint, format!(
                         "{type_prefix}: response header `{name}` isn't a valid HTTP header name; skipped"
-                    ));
+                    )).at(format!("{resp_ptr}/headers/{}", escape(name))));
                     continue;
                 }
                 let header_ptr = ref_or(header, format!("{resp_ptr}/headers/{}", escape(name)));
@@ -502,9 +512,9 @@ fn lower_responses(
     }
     if out.is_empty() {
         // Without a variant the handler could only fail. Let it answer anything instead.
-        l.warnings.push(format!(
+        l.warnings.push(crate::diagnostics::Diagnostic::new("responses-missing", crate::diagnostics::Impact::LostType, format!(
             "{type_prefix}: the spec describes no responses; the handler answers with a raw status and body"
-        ));
+        )).at(format!("{op_ptr}/responses")));
         out.push(Response {
             variant: "Other".into(),
             status: Status::Default,
@@ -538,17 +548,31 @@ enum Segment {
 /// `#fragment`s are dropped (browsers never send them). Whatever axum still can't route
 /// (several parameters in one segment, two operations on the same route and method, any
 /// other conflict) is skipped with a warning, so the generated router never panics.
-pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
+pub fn normalize_routes(
+    ops: &mut Vec<Operation>,
+    warnings: &mut Vec<crate::diagnostics::Diagnostic>,
+) {
     // 1. Split each path into segments; drop what can't be routed at all.
     let mut parsed: Vec<(Operation, String, Vec<Segment>)> = Vec::with_capacity(ops.len());
     'ops: for op in ops.drain(..) {
         let label = format!("{} {}", op.http_method.to_uppercase(), op.path);
         let mut path = op.path.clone();
         if let Some(at) = path.find('#') {
-            warnings.push(format!(
-                "{label}: `{}` is a fragment, which clients never send; routed without it",
-                &path[at..]
-            ));
+            warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "path-fragment",
+                    crate::diagnostics::Impact::Other,
+                    format!(
+                        "{label}: `{}` is a fragment, which clients never send; routed without it",
+                        &path[at..]
+                    ),
+                )
+                .at(format!(
+                    "/paths/{}/{}",
+                    crate::spec::escape(&op.path),
+                    op.http_method
+                )),
+            );
             path.truncate(at);
         }
         let mut segments = Vec::new();
@@ -558,22 +582,44 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
                 0 => segments.push(Segment::Literal(segment.to_string())),
                 1 => {
                     let (Some(open), Some(close)) = (segment.find('{'), segment.find('}')) else {
-                        warnings.push(format!(
-                            "{label}: malformed path segment `{segment}`; operation skipped"
-                        ));
+                        warnings.push(
+                            crate::diagnostics::Diagnostic::new(
+                                "path-segment-malformed",
+                                crate::diagnostics::Impact::SkippedOperation,
+                                format!(
+                                    "{label}: malformed path segment `{segment}`; operation skipped"
+                                ),
+                            )
+                            .at(format!(
+                                "/paths/{}/{}",
+                                crate::spec::escape(&op.path),
+                                op.http_method
+                            )),
+                        );
                         continue 'ops;
                     };
                     let name = &segment[open + 1..close.max(open + 1)];
                     if close < open || name.is_empty() || name.starts_with('*') {
-                        warnings.push(format!(
-                            "{label}: malformed path segment `{segment}`; operation skipped"
-                        ));
+                        warnings.push(
+                            crate::diagnostics::Diagnostic::new(
+                                "path-segment-malformed",
+                                crate::diagnostics::Impact::SkippedOperation,
+                                format!(
+                                    "{label}: malformed path segment `{segment}`; operation skipped"
+                                ),
+                            )
+                            .at(format!(
+                                "/paths/{}/{}",
+                                crate::spec::escape(&op.path),
+                                op.http_method
+                            )),
+                        );
                         continue 'ops;
                     }
                     if !seen.insert(name.to_string()) {
-                        warnings.push(format!(
+                        warnings.push(crate::diagnostics::Diagnostic::new("path-parameter-duplicate", crate::diagnostics::Impact::SkippedOperation, format!(
                             "{label}: path parameter `{name}` appears twice; operation skipped"
-                        ));
+                        )).at(format!("/paths/{}/{}", crate::spec::escape(&op.path), op.http_method)));
                         continue 'ops;
                     }
                     segments.push(Segment::Param {
@@ -583,9 +629,9 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
                     });
                 }
                 _ => {
-                    warnings.push(format!(
+                    warnings.push(crate::diagnostics::Diagnostic::new("path-segment-multiple-parameters", crate::diagnostics::Impact::SkippedOperation, format!(
                         "{label}: path segment `{segment}` has several parameters, which axum can't route; operation skipped"
-                    ));
+                    )).at(format!("/paths/{}/{}", crate::spec::escape(&op.path), op.http_method)));
                     continue 'ops;
                 }
             }
@@ -679,18 +725,27 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
         let route = format!("/{}", rendered.join("/"));
         let methods = registered.entry(route.clone()).or_default();
         if methods.contains(&op.http_method) {
-            warnings.push(format!(
+            warnings.push(crate::diagnostics::Diagnostic::new("route-conflict", crate::diagnostics::Impact::SkippedOperation, format!(
                 "{label}: routes the same as another {} operation (`{route}`); operation skipped",
                 op.http_method.to_uppercase()
-            ));
+            )).at(format!("/paths/{}/{}", crate::spec::escape(&op.path), op.http_method)));
             continue;
         }
         if methods.is_empty()
             && let Err(e) = router.insert(route.as_str(), ())
         {
-            warnings.push(format!(
-                "{label}: axum can't route `{route}` ({e}); operation skipped"
-            ));
+            warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "route-invalid",
+                    crate::diagnostics::Impact::SkippedOperation,
+                    format!("{label}: axum can't route `{route}` ({e}); operation skipped"),
+                )
+                .at(format!(
+                    "/paths/{}/{}",
+                    crate::spec::escape(&op.path),
+                    op.http_method
+                )),
+            );
             continue;
         }
         methods.insert(op.http_method.clone());
@@ -698,10 +753,21 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
             if p.location != ParamLocation::Path || found.contains_key(&p.wire) {
                 return true;
             }
-            warnings.push(format!(
-                "{label}: path parameter `{}` isn't in the path; ignored",
-                p.wire
-            ));
+            warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "path-parameter-not-in-path",
+                    crate::diagnostics::Impact::Other,
+                    format!(
+                        "{label}: path parameter `{}` isn't in the path; ignored",
+                        p.wire
+                    ),
+                )
+                .at(format!(
+                    "/paths/{}/{}",
+                    crate::spec::escape(&op.path),
+                    op.http_method
+                )),
+            );
             false
         });
         for p in op
@@ -722,9 +788,9 @@ pub fn normalize_routes(ops: &mut Vec<Operation>, warnings: &mut Vec<String>) {
                 .iter()
                 .any(|p| p.location == ParamLocation::Path && &p.wire == name)
             {
-                warnings.push(format!(
+                warnings.push(crate::diagnostics::Diagnostic::new("path-parameter-missing", crate::diagnostics::Impact::Other, format!(
                     "{label}: `{{{name}}}` has no matching path parameter; its value is ignored"
-                ));
+                )).at(format!("/paths/{}/{}", crate::spec::escape(&op.path), op.http_method)));
             }
         }
         op.route = route;
@@ -848,6 +914,10 @@ mod tests {
         assert_eq!(op(&api, "one").route, "/a/{p1}");
         assert_eq!(op(&api, "three").route, "/a/{p1}");
         assert!(api.operations.iter().all(|op| op.operation_id != "two"));
-        assert!(api.warnings.iter().any(|w| w.contains("routes the same")));
+        assert!(
+            api.warnings
+                .iter()
+                .any(|w| w.message.contains("routes the same"))
+        );
     }
 }

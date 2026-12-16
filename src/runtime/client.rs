@@ -20,18 +20,41 @@ where
     }
 }
 
+/// The default most bytes a response body may have: 32 MiB. See `Client::with_max_response_size`.
+pub const DEFAULT_MAX_RESPONSE_SIZE: usize = 32 * 1024 * 1024;
+
+/// The most bytes the response to this request may have, set by the `Client` as a request
+/// extension for its [`Transport`]. [`ReqwestTransport`] stops reading once it is passed; a
+/// transport of your own may do the same (the `Client` checks the body it returns either way).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseLimit(pub usize);
+
 /// The default [`Transport`]: a `reqwest::Client`.
 #[derive(Debug, Clone, Default)]
 pub struct ReqwestTransport(pub reqwest::Client);
 
 impl Transport for ReqwestTransport {
     async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
+        let limit = request.extensions().get::<ResponseLimit>().map_or(DEFAULT_MAX_RESPONSE_SIZE, |l| l.0);
         let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
         // reqwest's errors carry the URL, which may hold a query API key: dropped.
-        let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
+        let mut response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
         let status = response.status();
+        let too_large = ClientError::ResponseTooLarge { status, limit };
+        // A declared length over the limit fails before reading; the body is still counted
+        // as it arrives, since the header may be absent or wrong.
+        if response.content_length().is_some_and(|n| n > limit as u64) {
+            return Err(too_large);
+        }
         let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(|e| ClientError::transport(e.without_url()))?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| ClientError::transport(e.without_url()))? {
+            if body.len() + chunk.len() > limit {
+                return Err(too_large);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let body = Bytes::from(body);
         let mut out = http::Response::new(body);
         *out.status_mut() = status;
         *out.headers_mut() = headers;
@@ -51,6 +74,8 @@ pub enum ClientError {
     UnexpectedStatus { status: StatusCode, headers: HeaderMap, body: Bytes },
     /// The response has a declared status, but its body or a header doesn't match the spec.
     Decode { status: StatusCode, message: String, body: Bytes },
+    /// The response body is longer than the limit (`Client::with_max_response_size`).
+    ResponseTooLarge { status: StatusCode, limit: usize },
 }
 
 impl ClientError {
@@ -62,7 +87,7 @@ impl ClientError {
     /// The response status, for errors that have a response.
     pub fn status(&self) -> Option<StatusCode> {
         match self {
-            ClientError::UnexpectedStatus { status, .. } | ClientError::Decode { status, .. } => Some(*status),
+            ClientError::UnexpectedStatus { status, .. } | ClientError::Decode { status, .. } | ClientError::ResponseTooLarge { status, .. } => Some(*status),
             _ => None,
         }
     }
@@ -85,6 +110,11 @@ impl std::fmt::Debug for ClientError {
                 .field("message", message)
                 .field("body_len", &body.len())
                 .finish(),
+            ClientError::ResponseTooLarge { status, limit } => f
+                .debug_struct("ResponseTooLarge")
+                .field("status", status)
+                .field("limit", limit)
+                .finish(),
         }
     }
 }
@@ -96,6 +126,7 @@ impl std::fmt::Display for ClientError {
             ClientError::Request(message) => write!(f, "invalid request: {message}"),
             ClientError::UnexpectedStatus { status, .. } => write!(f, "unexpected status {status}"),
             ClientError::Decode { status, message, .. } => write!(f, "invalid {status} response: {message}"),
+            ClientError::ResponseTooLarge { status, limit } => write!(f, "{status} response body is longer than the {limit}-byte limit"),
         }
     }
 }

@@ -8,7 +8,10 @@ use crate::ir::*;
 use crate::naming::{snake, unique};
 use crate::spec::str_field;
 
-pub fn lower_schemes(doc: &Value, warnings: &mut Vec<String>) -> Vec<SecurityScheme> {
+pub fn lower_schemes(
+    doc: &Value,
+    warnings: &mut Vec<crate::diagnostics::Diagnostic>,
+) -> Vec<SecurityScheme> {
     let Some(schemes) = doc
         .pointer("/components/securitySchemes")
         .and_then(Value::as_object)
@@ -39,9 +42,9 @@ pub fn lower_schemes(doc: &Value, warnings: &mut Vec<String>) -> Vec<SecuritySch
                 }
                 other => {
                     let kind = other.unwrap_or("unknown").to_string();
-                    warnings.push(format!(
+                    warnings.push(crate::diagnostics::Diagnostic::new("security-scheme-unsupported", crate::diagnostics::Impact::RejectsValidInput, format!(
                         "security scheme {name}: `{kind}` can't be checked from the request; operations that require it always answer 401"
-                    ));
+                    )).at(format!("/components/securitySchemes/{}", crate::spec::escape(name))));
                     SchemeKind::Unsupported { kind }
                 }
             };
@@ -70,7 +73,7 @@ pub fn operation_security(
     op: &Value,
     schemes: &[SecurityScheme],
     op_name: &str,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<crate::diagnostics::Diagnostic>,
 ) -> Option<OperationSecurity> {
     let list = op
         .get("security")
@@ -89,9 +92,9 @@ pub fn operation_security(
         let mut entries = Vec::new();
         for (name, scopes) in map {
             if !schemes.iter().any(|s| &s.name == name) {
-                warnings.push(format!(
+                warnings.push(crate::diagnostics::Diagnostic::new("security-scheme-unknown", crate::diagnostics::Impact::RejectsValidInput, format!(
                     "{op_name}: security requirement names unknown scheme `{name}`; that alternative never passes"
-                ));
+                )));
             }
             let scopes = scopes
                 .as_array()

@@ -32,10 +32,16 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
     let modules = tag_modules(api);
 
     // Method names on `Client`: the fixed ones, a setter per scheme, then an accessor per tag.
-    let mut taken: HashSet<String> = ["new", "with_http", "with_transport", "send"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut taken: HashSet<String> = [
+        "new",
+        "with_http",
+        "with_transport",
+        "with_max_response_size",
+        "send",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     let schemes: Vec<&SecurityScheme> = api
         .security_schemes
         .iter()
@@ -182,6 +188,7 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
                 transport: T,
                 base_url: String,
                 credentials: Credentials,
+                max_response_size: usize,
             }
 
             impl Client {
@@ -215,14 +222,36 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
                 /// A client that sends its requests with `transport`.
                 pub fn with_transport(transport: T, base_url: impl Into<String>) -> Self {
                     let base_url = base_url.into().trim_end_matches('/').to_string();
-                    Client { transport, base_url, credentials: Credentials::default() }
+                    Client {
+                        transport,
+                        base_url,
+                        credentials: Credentials::default(),
+                        max_response_size: DEFAULT_MAX_RESPONSE_SIZE,
+                    }
+                }
+
+                /// The most bytes a response body may have, error bodies included (default
+                /// [`DEFAULT_MAX_RESPONSE_SIZE`], 32 MiB). A longer one fails the call with
+                /// [`ClientError::ResponseTooLarge`]; [`ReqwestTransport`] stops reading as
+                /// soon as the limit is passed. Other transports get it as a [`ResponseLimit`]
+                /// request extension.
+                pub fn with_max_response_size(mut self, bytes: usize) -> Self {
+                    self.max_response_size = bytes;
+                    self
                 }
 
                 #(#setters)*
                 #(#accessors)*
 
                 async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
-                    self.transport.send(call.build(&self.base_url)?).await
+                    let mut request = call.build(&self.base_url)?;
+                    let limit = self.max_response_size;
+                    request.extensions_mut().insert(ResponseLimit(limit));
+                    let response = self.transport.send(request).await?;
+                    if response.body().len() > limit {
+                        return Err(ClientError::ResponseTooLarge { status: response.status(), limit });
+                    }
+                    Ok(response)
                 }
             }
         },

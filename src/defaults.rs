@@ -36,10 +36,10 @@ pub fn apply(api: &mut Api) {
                 // `default: null` says what absent already means for a nullable field; on a
                 // non-nullable one it can't be honoured.
                 if !field.nullable {
-                    warnings.push(format!(
+                    warnings.push(crate::diagnostics::Diagnostic::new("default-null-disallowed", crate::diagnostics::Impact::Other, format!(
                         "{}.{}: default `null` isn't allowed by the schema; it has no `_or_default()` accessor",
                         model.name, field.wire
-                    ));
+                    )));
                 }
                 field.default = None;
                 continue;
@@ -48,12 +48,12 @@ pub fn apply(api: &mut Api) {
             // `16777216`, which may break a bound or make two array items equal.
             let held = as_held(&value, &field.ty, &models, 0);
             if let Err(reason) = check(&held, &field.ty, false, &field.constraints, &models, 0) {
-                warnings.push(format!(
+                warnings.push(crate::diagnostics::Diagnostic::new("default-unused", crate::diagnostics::Impact::Other, format!(
                     "{}.{}: default `{}` is not used ({reason}); it has no `_or_default()` accessor",
                     model.name,
                     field.wire,
                     crate::naming::one_line(&value.to_string(), 80)
-                ));
+                )));
                 field.default = None;
             }
         }
@@ -73,12 +73,12 @@ pub fn apply(api: &mut Api) {
             }
             let held = as_held(&value, &param.ty, &models, 0);
             if let Err(reason) = check(&held, &param.ty, false, &param.constraints, &models, 0) {
-                warnings.push(format!(
+                warnings.push(crate::diagnostics::Diagnostic::new("parameter-default-unused", crate::diagnostics::Impact::Other, format!(
                     "{}: parameter `{}` default `{}` is not used ({reason}); the parameter is an `Option` instead",
                     op.type_prefix,
                     param.wire,
                     crate::naming::one_line(&value.to_string(), 80)
-                ));
+                )));
                 param.default = None;
             }
         }

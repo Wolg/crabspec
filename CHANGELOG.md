@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 — Unreleased
+
+### Added
+- Diagnostics: every warning now has a stable code, the JSON Pointer of its place in the spec (when known) and an impact (`ignored-constraint`, `lost-type`, `rejects-valid-input`, `skipped-operation`, `other`). The printed text and the generated `AGENTS.md` are unchanged. See [docs/cli.md](docs/cli.md#diagnostics).
+- `crabspec generate --strict`: fails, writing nothing, if any diagnostic weakens the contract. Works with `--check`.
+- `crabspec generate --report <PATH>`: writes the diagnostics as a JSON array of `{code, pointer, impact, message}` (`-` for stdout).
+- Client: responses are limited to 32 MiB by default, error bodies included, and read incrementally; a longer one fails with the new `ClientError::ResponseTooLarge`. Set the limit with `Client::with_max_response_size`.
+
+### Fixed
+- Contract losses that were silent are now warnings (and listed under "Not enforced" in `AGENTS.md`): `$ref`s to other files and `$ref`s to places missing from the document (both became `serde_json::Value`, or dropped a parameter, response body or path item), operation `callbacks` and top-level `webhooks` (nothing generated), and schema keywords crabspec doesn't implement (`not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`/`maxProperties` and others). Output is otherwise unchanged.
+- Client: `ReqwestTransport` read response bodies without a bound.
+
 ## 0.3.0 — 2026-12-16
 
 ### Added

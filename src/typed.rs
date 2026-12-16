@@ -514,7 +514,7 @@ paths:
             let dropped = api
                 .warnings
                 .iter()
-                .filter(|w| w.contains("default"))
+                .filter(|w| w.message.contains("default"))
                 .count();
             assert_eq!(dropped, 3, "{:?}", api.warnings);
         }

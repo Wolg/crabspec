@@ -173,7 +173,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
             "crabspec couldn't express these parts of the spec in Rust. Check them in your handlers if they matter:\n"
         );
         for warning in &api.warnings {
-            let _ = writeln!(w, "- {}", one_line(warning, 300));
+            let _ = writeln!(w, "- {}", one_line(&warning.message, 300));
         }
         let _ = writeln!(w);
     }

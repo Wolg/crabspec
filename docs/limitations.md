@@ -27,4 +27,12 @@ crabspec is **v0.3 and experimental**. Expect breaking changes. A spec that brea
 - Untagged unions nested more than 32 deep, or large payloads deep inside nested untagged unions (rejected with `422`; see [Validation](validation.md#cost-limits)).
 - `mutualTLS` security (operations that need only it always answer `401`).
 
-Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced". Not every gap produces a warning.
+## Reported, not supported
+
+- **`$ref`s to other files** (`common.yaml#/...`) aren't followed, and a `$ref` to a place missing from the document is treated as any JSON. Bundle the spec into one file first.
+- **Callbacks and webhooks** generate nothing.
+- **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`/`maxProperties` and others (the full list is in [Command line](cli.md#diagnostics)).
+
+Each of these is a warning since 0.3.1.
+
+Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced", and can be written as JSON with `--report`; `--strict` fails on those that weaken the contract (see [Command line](cli.md#diagnostics)). Not every gap produces a warning: the ones above, constraints on a request body's root schema and conflicting `allOf` members don't.
