@@ -66,7 +66,7 @@ let app = handlers::router(app).layer(
 );
 ```
 
-If the span needs the operation from the start, look it up in `make_span_with`: `route.and_then(|route| Operation::from_route(request.method(), route))`.
+If the span needs the operation from the start, look it up in `make_span_with`: `route.and_then(|route| Operation::from_route(request.method(), route))`. A tested version, with OpenTelemetry export behind a cargo feature, is in [Recipes](recipes.md#tracing-requests-with-the-operation-id).
 
 ## Metrics in middleware
 

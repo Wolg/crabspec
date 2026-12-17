@@ -8,6 +8,7 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to Ope
 - [Implementing the API](implementing.md): the traits, request structs, response enums, errors and state.
 - [Generated handlers](handlers.md): CRUD bodies generated from a manifest (`crabspec handlers`), in memory for now.
 - [The generated client](client.md): a typed async client (`--client`) that shares the server's request and response types.
+- [Tutorial](tutorial.md): a secured API end to end: authentication, a merge-patch `PATCH`, errors in your own shape, the client, `--check` in CI.
 
 ## Reference
 
@@ -22,4 +23,5 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to Ope
 - [Working with coding agents](agents.md)
 - [Frameworks: Axum and Laravel for Rust](frameworks.md)
 - [Observability: routes, tracing and metrics](observability.md)
+- [Recipes](recipes.md): API reference page, tracing and OpenTelemetry, client retries, Prism, Swagger 2.0, multi-file specs, Schemathesis
 - [Limitations](limitations.md)

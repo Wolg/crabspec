@@ -53,7 +53,7 @@ Codes for references, callbacks and keywords:
 
 | `code` | |
 |---|---|
-| `external-ref` | A `$ref` to another document (`other.yaml#/...`). crabspec reads one file: a schema becomes `serde_json::Value`; a parameter or header is skipped; a response or request body loses its content; a path item's operations aren't generated. Bundle the spec first (e.g. `redocly bundle`). |
+| `external-ref` | A `$ref` to another document (`other.yaml#/...`). crabspec reads one file: a schema becomes `serde_json::Value`; a parameter or header is skipped; a response or request body loses its content; a path item's operations aren't generated. Bundle the spec first: see [Recipes](recipes.md#specs-split-across-files). |
 | `dangling-ref` | A `$ref` to a place that isn't in the document; handled like `external-ref`. |
 | `callbacks-ignored` | An operation's `callbacks`: nothing is generated for them. |
 | `webhooks-ignored` | The document's `webhooks`: nothing is generated for them. |

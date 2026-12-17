@@ -60,7 +60,7 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 
 ## Quick start
 
-The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
+The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [a tutorial](docs/tutorial.md) (auth, merge-patch, custom errors, the client, `--check`), [recipes](docs/recipes.md) (API reference page, tracing, client retries, Prism, Schemathesis), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
 
 ```sh
 cargo install crabspec

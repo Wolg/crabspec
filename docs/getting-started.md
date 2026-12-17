@@ -126,3 +126,8 @@ cargo build                                          # points at every signature
 ```
 
 In CI, `crabspec generate ... --check` fails when the generated code is stale. See [Project layout and regeneration](layout.md).
+
+## Next
+
+- The [tutorial](tutorial.md) continues with authentication, a merge-patch `PATCH`, errors in your own shape and the generated client, on a tested example.
+- [Recipes](recipes.md): serve the spec and an API reference, tracing, client retries, mock servers and fuzzing.

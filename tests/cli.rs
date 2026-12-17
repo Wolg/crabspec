@@ -467,3 +467,60 @@ fn strict_passes_a_clean_spec_and_works_with_check() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "[]\n");
 }
+
+/// The tutorial's last step: after a spec change, `generate --check` (what CI runs) fails until
+/// the code is regenerated. The committed example itself stays fresh (`examples_are_up_to_date`).
+#[test]
+fn check_catches_a_spec_change_in_the_tutorial_example() {
+    let dir = scratch("tutorial-check");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/secured/openapi.yaml");
+    let spec = std::fs::read_to_string(example).unwrap();
+    std::fs::write(dir.join("openapi.yaml"), &spec).unwrap();
+    let args = [
+        "generate",
+        "openapi.yaml",
+        "-o",
+        "src/api",
+        "--module",
+        "--client",
+    ];
+    let check = [&args[..], &["--check"]].concat();
+
+    let output = crabspec(&dir, &args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = crabspec(&dir, &check);
+    assert!(
+        output.status.success(),
+        "fresh code passes --check: {}",
+        stderr(&output)
+    );
+
+    // A new optional field on the patch body: the models and the client change.
+    let changed = spec.replacen(
+        "        bio: {type: [string, \"null\"], maxLength: 140}\n",
+        "        bio: {type: [string, \"null\"], maxLength: 140}\n        website: {type: [string, \"null\"], format: uri}\n",
+        1,
+    );
+    assert_ne!(
+        changed, spec,
+        "the example's ProfilePatch schema moved; update this test"
+    );
+    std::fs::write(dir.join("openapi.yaml"), &changed).unwrap();
+    let output = crabspec(&dir, &check);
+    assert!(
+        !output.status.success(),
+        "--check must fail after a spec change"
+    );
+    assert!(
+        stderr(&output).contains("profile_patch.rs"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = crabspec(&dir, &args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        crabspec(&dir, &check).status.success(),
+        "regenerating makes --check pass again"
+    );
+}

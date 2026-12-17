@@ -1448,12 +1448,17 @@ async fn a_renderer_may_set_its_own_challenge() {
 /// Each example's checked-in generated code must match what the generator produces today.
 #[test]
 fn examples_are_up_to_date() {
-    for (name, spec_file) in [
-        ("typespec-petstore", "openapi.yaml"),
-        ("secured", "openapi.yaml"),
-        ("laravel", "openapi.yaml"),
-        ("paymenter", "openapi.json"),
+    for (name, spec_file, client) in [
+        ("typespec-petstore", "openapi.yaml", false),
+        ("secured", "openapi.yaml", true),
+        ("laravel", "openapi.yaml", false),
+        ("paymenter", "openapi.json", false),
     ] {
+        let flags = if client {
+            " --module --client"
+        } else {
+            " --module"
+        };
         let example = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
             .join(name);
@@ -1464,9 +1469,9 @@ fn examples_are_up_to_date() {
                 crate_name: "api".into(),
                 module_only: true,
                 // What the CLI records when run from the example's directory.
-                command: Some(format!("crabspec generate {spec_file} -o src/api --module")),
+                command: Some(format!("crabspec generate {spec_file} -o src/api{flags}")),
                 format_types: Default::default(),
-                client: false,
+                client,
                 client_only: false,
             },
         )
@@ -1475,7 +1480,7 @@ fn examples_are_up_to_date() {
             let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
             assert!(
                 on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate {spec_file} -o src/api --module"
+                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate {spec_file} -o src/api{flags}"
             );
         }
     }

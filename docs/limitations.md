@@ -4,6 +4,8 @@ crabspec is **v0.4 and experimental**. Expect breaking changes. A spec that brea
 
 ## Not supported yet
 
+- **Swagger 2.0**: convert it to OpenAPI 3 first ([how](recipes.md#swagger-20-specs)).
+
 - **Non-JSON request bodies**: multipart and form bodies arrive as raw `Bytes`.
 - **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body`.
 
@@ -29,7 +31,7 @@ crabspec is **v0.4 and experimental**. Expect breaking changes. A spec that brea
 
 ## Reported, not supported
 
-- **`$ref`s to other files** (`common.yaml#/...`) aren't followed, and a `$ref` to a place missing from the document is treated as any JSON. Bundle the spec into one file first.
+- **`$ref`s to other files** (`common.yaml#/...`) aren't followed, and a `$ref` to a place missing from the document is treated as any JSON. Bundle the spec into one file first ([how](recipes.md#specs-split-across-files)).
 - **Callbacks and webhooks** generate nothing.
 - **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`/`maxProperties` and others (the full list is in [Command line](cli.md#diagnostics)).
 
