@@ -497,10 +497,30 @@ impl<'a> Lowerer<'a> {
                 .collect();
             return ModelKind::StringEnum { variants };
         }
-        if values
-            .iter()
-            .all(|v| v.as_i64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0))
-        {
+        // Integers an `i64` holds exactly (a float such as `1e3` only up to 2^53).
+        let exact_i64 = |v: &Value| {
+            v.as_i64().or_else(|| {
+                v.as_f64()
+                    .filter(|f| f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_992.0)
+                    .map(|f| f as i64)
+            })
+        };
+        let integral =
+            |v: &Value| v.as_u64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0);
+        if values.iter().all(|v| integral(v)) && !values.iter().all(|v| exact_i64(v).is_some()) {
+            // An integer enum is an `i64`; rather than change a value, keep the type and
+            // report the enum as not enforced.
+            self.warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "enum-integer-range",
+                    crate::diagnostics::Impact::IgnoredConstraint,
+                    format!("{name}: enum has integers beyond the 64-bit signed range; any integer of the type is accepted"),
+                ),
+            );
+            let all_unsigned = values.iter().all(|v| v.as_u64().is_some());
+            return ModelKind::Alias(if all_unsigned { Ty::U64 } else { Ty::F64 });
+        }
+        if values.iter().all(|v| exact_i64(v).is_some()) {
             let names = ["x-enum-varnames", "x-enumNames"]
                 .iter()
                 .find_map(|k| s.get(*k).and_then(Value::as_array))
@@ -515,7 +535,7 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
-                    let n = v.as_i64().unwrap_or_else(|| v.as_f64().unwrap() as i64);
+                    let n = exact_i64(v).expect("checked above");
                     let base = match names.as_ref().and_then(|names| names.get(i)) {
                         Some(name) => variant_name(name),
                         None if n < 0 => format!("Minus{}", -n),

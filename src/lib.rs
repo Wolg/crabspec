@@ -625,6 +625,51 @@ paths:
     }
 
     #[test]
+    fn integer_enums_never_change_their_values() {
+        let api = super::lower(
+            &super::spec::load(
+                r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths: {}
+components:
+  schemas:
+    Huge:
+      type: integer
+      format: uint64
+      enum: [9223372036854775808, 18446744073709551615]
+    Single:
+      type: integer
+      format: uint64
+      enum: [18446744073709551615]
+    Small:
+      type: integer
+      enum: [1, 2.0, -3]
+"##,
+            )
+            .unwrap(),
+        );
+        for name in ["Huge", "Single"] {
+            assert!(
+                matches!(api.models[name].kind, ModelKind::Alias(Ty::U64)),
+                "{name}"
+            );
+            assert!(
+                api.warnings
+                    .iter()
+                    .any(|w| w.code == "enum-integer-range" && w.message.starts_with(name)),
+                "{name}"
+            );
+        }
+        match &api.models["Small"].kind {
+            ModelKind::IntEnum { variants } => {
+                assert_eq!(variants.iter().map(|v| v.0).collect::<Vec<_>>(), [1, 2, -3])
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn exact_bounds_merge_with_their_exclusivity() {
         // 2^53 and 2^53 + 1 are the same f64: the merge must compare them exactly.
         let two53 = 9_007_199_254_740_992_i128;

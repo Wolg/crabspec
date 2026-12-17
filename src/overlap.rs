@@ -59,21 +59,78 @@ pub fn allof_drops(doc: &Value, earlier: &Value, later: &Value) -> bool {
         return false;
     }
     let (old, new) = (validation(earlier), validation(later));
-    if old.is_empty() || old.iter().all(|(k, v)| new.get(k) == Some(v)) {
+    if old.is_empty() || old.iter().all(|(k, v)| kept(k, v, &new)) {
         return false;
     }
     // A narrowing to fixed values: each must pass the earlier schema.
-    let values: Option<Vec<&Value>> = match (new.get("enum"), new.get("const")) {
-        (_, Some(c)) => Some(vec![c]),
-        (Some(Value::Array(values)), None) => Some(values.iter().collect()),
-        _ => None,
-    };
-    if let Some(values) = values
+    if let Some(values) = fixed(&new)
         && let Some(old) = deref(doc, earlier)
     {
         return !values.iter().all(|v| accepts(doc, old, v, 0) == Some(true));
     }
     true
+}
+
+/// Whether the earlier keyword `key: old` still holds under the later schema `new`: repeated,
+/// or replaced by something at least as strict (a higher minimum, a lower `maxLength`, a
+/// narrower `enum` or `type`, a multiple of the earlier `multipleOf`).
+fn kept(key: &str, old: &Value, new: &serde_json::Map<String, Value>) -> bool {
+    let Some(now) = new.get(key) else {
+        // `type` is implied by fixed values of that type.
+        return key == "type"
+            && fixed(new).is_some_and(|values| {
+                values
+                    .iter()
+                    .all(|v| type_names(old).iter().any(|t| json_type_matches(t, v)))
+            });
+    };
+    if now == old {
+        return true;
+    }
+    let num = |v: &Value| v.as_f64();
+    match key {
+        "minimum" | "minLength" | "minItems" | "minProperties" => {
+            num(now).zip(num(old)).is_some_and(|(n, o)| n >= o)
+        }
+        "maximum" | "maxLength" | "maxItems" | "maxProperties" => {
+            num(now).zip(num(old)).is_some_and(|(n, o)| n <= o)
+        }
+        // The 3.1 numeric forms; the 3.0 booleans only when repeated.
+        "exclusiveMinimum" => num(now).zip(num(old)).is_some_and(|(n, o)| n >= o),
+        "exclusiveMaximum" => num(now).zip(num(old)).is_some_and(|(n, o)| n <= o),
+        "uniqueItems" => now == &Value::Bool(true),
+        "multipleOf" => num(now)
+            .zip(num(old))
+            .is_some_and(|(n, o)| o > 0.0 && (n / o).fract() == 0.0),
+        "enum" => match (now.as_array(), old.as_array()) {
+            (Some(n), Some(o)) => n.iter().all(|v| o.contains(v)),
+            _ => false,
+        },
+        "type" => {
+            let (n, o) = (type_names(now), type_names(old));
+            !n.is_empty()
+                && n.iter()
+                    .all(|t| o.contains(t) || (*t == "integer" && o.contains(&"number")))
+        }
+        _ => false,
+    }
+}
+
+fn type_names(v: &Value) -> Vec<&str> {
+    match v {
+        Value::String(t) => vec![t.as_str()],
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The values a schema's `const` or `enum` allows.
+fn fixed(s: &serde_json::Map<String, Value>) -> Option<Vec<&Value>> {
+    match (s.get("enum"), s.get("const")) {
+        (_, Some(c)) => Some(vec![c]),
+        (Some(Value::Array(values)), None) => Some(values.iter().collect()),
+        _ => None,
+    }
 }
 
 /// Whether `schema` accepts `value`, for the keywords that bound fixed values; `None` when it
@@ -397,6 +454,43 @@ mod tests {
             &doc,
             &json!({"type": "string"}),
             &json!({"const": "cat"})
+        ));
+        // Stricter bounds, narrower enums and types keep every earlier constraint.
+        assert!(!allof_drops(
+            &doc,
+            &json!({"type": "string", "maxLength": 100}),
+            &json!({"type": "string", "maxLength": 50})
+        ));
+        assert!(!allof_drops(
+            &doc,
+            &json!({"type": "number", "minimum": 0, "multipleOf": 0.5, "enum": [1, 2, 3]}),
+            &json!({"type": "integer", "minimum": 1, "multipleOf": 1, "enum": [2]})
+        ));
+        assert!(!allof_drops(
+            &doc,
+            &json!({"type": "array", "minItems": 1, "uniqueItems": true}),
+            &json!({"type": "array", "minItems": 2, "uniqueItems": true, "maxItems": 4})
+        ));
+        assert!(!allof_drops(
+            &doc,
+            &json!({"type": "string", "pattern": "^a"}),
+            &json!({"type": "string", "pattern": "^a", "maxLength": 3})
+        ));
+        // Looser bounds, or a different pattern, drop one.
+        assert!(allof_drops(
+            &doc,
+            &json!({"type": "string", "maxLength": 50}),
+            &json!({"type": "string", "maxLength": 100})
+        ));
+        assert!(allof_drops(
+            &doc,
+            &json!({"type": "string", "pattern": "^a"}),
+            &json!({"type": "string", "pattern": "^b"})
+        ));
+        assert!(allof_drops(
+            &doc,
+            &json!({"enum": ["a", "b"]}),
+            &json!({"enum": ["a", "c"]})
         ));
         // Constraints dropped.
         assert!(allof_drops(

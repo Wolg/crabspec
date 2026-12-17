@@ -115,7 +115,7 @@ When a schema has `readOnly` or `writeOnly` properties, the request and response
 - `oneOf`/`anyOf` with a discriminator becomes a tagged enum when every member is a `$ref`. Inline members make it fall back to an untagged enum, with a warning.
 - `oneOf`/`anyOf` without one becomes an untagged enum. A value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant. This validation-aware choice applies through three levels of nested unions; deeper than that, the first variant that parses wins.
 - `oneOf` is exclusive in JSON Schema (exactly one variant may match); crabspec doesn't check that. Where two variants can clearly match the same value (two objects without a required property that tells them apart, an integer next to a number, a free-form object next to another object), it warns with `oneof-ambiguous`.
-- `allOf` without a discriminator merges the members' properties into one struct. When two members define the same property, the last definition is used; if that drops a constraint of an earlier one (`maxLength: 5`, then a plain `string`), crabspec warns with `allof-overlap`.
+- `allOf` without a discriminator merges the members' properties into one struct. When two members define the same property, the last definition is used; if that drops or loosens a constraint of an earlier one (`maxLength: 5`, then a plain `string` or `maxLength: 10`), crabspec warns with `allof-overlap`.
 
 ## Recursion
 

@@ -245,7 +245,7 @@ pub(super) fn generate(
             continue;
         };
         if field_shape(key) != FieldShape::Plain
-            || !matches!(key.ty, Ty::I32 | Ty::I64 | Ty::String)
+            || !matches!(key.ty, Ty::I32 | Ty::I64 | Ty::U64 | Ty::String)
         {
             errors.push(format!(
                 "{}: key field `{model}.{wire}` must be a required integer or string (unsupported shape)",
@@ -669,6 +669,8 @@ fn store(
     let mut pre = Vec::new();
     match &key.ty {
         Ty::I64 => pre.push(quote!(let key = table.next_id();)),
+        // `next_id` counts up from 1, so it is never negative.
+        Ty::U64 => pre.push(quote!(let key = table.next_id().unsigned_abs();)),
         Ty::I32 => pre.push(quote! {
             let key = i32::try_from(table.next_id()).map_err(|_| {
                 rt::Error::new(axum::http::StatusCode::INSUFFICIENT_STORAGE, "no keys left")
