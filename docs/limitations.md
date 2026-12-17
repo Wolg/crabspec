@@ -31,7 +31,7 @@ crabspec is **v0.4 and experimental**. Expect breaking changes. A spec that brea
 
 ## Reported, not supported
 
-- **`$ref`s to other files** (`common.yaml#/...`) aren't followed, and a `$ref` to a place missing from the document is treated as any JSON. Bundle the spec into one file first ([how](recipes.md#specs-split-across-files)).
+- **Remote `$ref`s** (`https://...`) aren't fetched, and a `$ref` to a missing file or to a place missing from a document is treated as any JSON. `$ref`s to other local files are followed (see [Specs split across files](recipes.md#specs-split-across-files)); bundle a spec with remote `$ref`s first.
 - **Callbacks and webhooks** generate nothing.
 - **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`/`maxProperties` and others (the full list is in [Command line](cli.md#diagnostics)).
 

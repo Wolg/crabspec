@@ -1,0 +1,27 @@
+get:
+  operationId: listPets
+  parameters:
+    - $ref: ../shared/common.yaml#/components/parameters/Limit
+  responses:
+    '200':
+      description: The pets.
+      headers:
+        X-Rate-Limit:
+          $ref: ../shared/common.yaml#/components/headers/RateLimit
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: ../schemas/pet.yaml
+post:
+  operationId: createPet
+  requestBody:
+    $ref: ../shared/common.yaml#/components/requestBodies/NewPet
+  responses:
+    '201':
+      description: Created.
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/pet.yaml

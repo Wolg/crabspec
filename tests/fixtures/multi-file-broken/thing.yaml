@@ -1,0 +1,6 @@
+Thing:
+  type: object
+  minProperties: 1
+  properties:
+    part:
+      $ref: parts/missing.yaml

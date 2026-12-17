@@ -10,7 +10,7 @@ Generates the server (and, with `--client`, a client; with `--client-only`, only
 
 | Option | |
 |---|---|
-| `<SPEC>` | The OpenAPI file. For TypeSpec, the file `tsp compile` emits. |
+| `<SPEC>` | The OpenAPI file. For TypeSpec, the file `tsp compile` emits. `$ref`s to other local files are followed, relative to the file that contains them, and `generate` prints the other files it read (`scaffold` and `handlers` read them the same way); remote `$ref`s are never fetched. See [Specs split across files](recipes.md#specs-split-across-files). |
 | `-o, --out <OUT>` | Output directory. |
 | `--module` | Write a module (`mod.rs` and friends) to embed in an existing crate. Without it, crabspec writes a whole crate with its own `Cargo.toml`. |
 | `--name <NAME>` | Crate name for a whole crate. Defaults to the output directory's name. |
@@ -34,12 +34,12 @@ Each warning is a diagnostic with a stable `code`, the JSON Pointer of the place
     "code": "external-ref",
     "pointer": "/paths/~1things/post/requestBody/content/application~1json/schema/$ref",
     "impact": "lost-type",
-    "message": "#/paths/~1things/post/requestBody/content/application~1json/schema: `$ref: other.yaml#/components/schemas/Thing` points to another document, which crabspec doesn't load; the schema is typed as any JSON and not validated"
+    "message": "#/paths/~1things/post/requestBody/content/application~1json/schema: `$ref: https://example.com/other.yaml#/components/schemas/Thing` points to a remote document, which crabspec doesn't fetch; the schema is typed as any JSON and not validated"
   }
 ]
 ```
 
-`pointer` is `null` when crabspec doesn't know the place. The message is the text printed after `warning:`; don't parse it.
+`pointer` is `null` when crabspec doesn't know the place. For a problem in another file of a [spec split across files](recipes.md#specs-split-across-files), the entry has a `file` too (relative to the spec's directory, e.g. `schemas/pet.yaml`) and `pointer` is into that file; the message names it the same way (`schemas/pet.yaml#/properties/tags: ...`). Entries for the spec file itself have no `file`. The message is the text printed after `warning:`; don't parse it.
 
 | `impact` | Meaning | Fails `--strict` |
 |---|---|---|
@@ -53,8 +53,8 @@ Codes for references, callbacks and keywords:
 
 | `code` | |
 |---|---|
-| `external-ref` | A `$ref` to another document (`other.yaml#/...`). crabspec reads one file: a schema becomes `serde_json::Value`; a parameter or header is skipped; a response or request body loses its content; a path item's operations aren't generated. Bundle the spec first: see [Recipes](recipes.md#specs-split-across-files). |
-| `dangling-ref` | A `$ref` to a place that isn't in the document; handled like `external-ref`. |
+| `external-ref` | A remote `$ref` (`https://example.com/x.yaml#/...`), which crabspec never fetches: a schema becomes `serde_json::Value`; a parameter or header is skipped; a response or request body loses its content; a path item's operations aren't generated. Bundle the spec first: see [Recipes](recipes.md#specs-split-across-files). (A library caller using `crabspec::generate` with spec text, which has no file to resolve against, gets it for `$ref`s to local files too.) |
+| `dangling-ref` | A `$ref` to a place that isn't in the document, to a file that doesn't exist, or to a place missing from an existing file (the message says which); handled like `external-ref`. |
 | `callbacks-ignored` | An operation's `callbacks`: nothing is generated for them. |
 | `webhooks-ignored` | The document's `webhooks`: nothing is generated for them. |
 | `unsupported-keyword` | A schema keyword that changes what is valid but that crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `dependencies`, `prefixItems`, `additionalItems`, `unevaluatedItems`, `unevaluatedProperties` (next to `additionalProperties`; alone it is read as `additionalProperties`), `contains`, `minContains`, `maxContains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` (`ignored-constraint`), and `$dynamicRef`, `$recursiveRef` (`lost-type`). Annotations (`description`, `title`, `example`, `deprecated`, `x-*`, ...) aren't reported. |

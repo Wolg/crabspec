@@ -1,0 +1,824 @@
+//! Specs split across files: following `$ref`s to other local files and bundling everything
+//! into one document, so the rest of crabspec reads a single document as before.
+//!
+//! A referenced node is identified by its file's canonical path and its JSON pointer there.
+//! Schemas, parameters, responses, request bodies and headers from other files become
+//! components of the root document (`#/components/<section>/<Name>`), and the `$ref`s to them
+//! are rewritten to point there: the same node referenced twice is one component. Path items
+//! are inlined where they are referenced, as a path item can't be shared in OpenAPI 3.0.
+//!
+//! Names: a component is named after the last segment of its pointer, or after the file's stem
+//! for a `$ref` to a whole file. A name already taken in that section, by the root document or
+//! by a node imported earlier, gets the first free numeric suffix (`Pet2`, `Pet3`...). Nodes
+//! are imported in the order the root document's `$ref`s reach them, so names depend only on
+//! the files' contents.
+//!
+//! Remote `$ref`s (`https://...`) are never fetched: they are left as written and reported as
+//! `external-ref`. A `$ref` to a missing file, or to a place missing from an existing file, is
+//! left as written and reported as `dangling-ref`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde_json::{Map, Value};
+
+use crate::diagnostics::Diagnostic;
+use crate::spec::{self, escape, is_remote};
+
+/// A parsed OpenAPI document, with what was bundled into it from other files.
+///
+/// [`Spec::load`] reads a spec from a file and follows its `$ref`s to other local files;
+/// [`Spec::parse`] reads a single document from text, leaving such `$ref`s as written.
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub(crate) doc: Value,
+    /// The other files read, relative to the root spec's directory, in the order first read.
+    files: Vec<String>,
+    /// `$ref`s (and discriminator mappings) that couldn't be followed: by the pointer of the
+    /// `$ref` in the bundled document, why.
+    pub(crate) failures: BTreeMap<String, String>,
+    /// Where nodes from other files sit in the bundled document: `(pointer in the bundled
+    /// document, file, pointer in that file)`.
+    origins: Vec<(String, String, String)>,
+}
+
+impl Spec {
+    /// Parses one OpenAPI 3.0 or 3.1 document (YAML or JSON). `$ref`s to other files are
+    /// not followed (there is no file to resolve them against): they are reported as
+    /// `external-ref`.
+    pub fn parse(text: &str) -> Result<Spec> {
+        Ok(Spec {
+            doc: spec::load(text)?,
+            files: Vec::new(),
+            failures: BTreeMap::new(),
+            origins: Vec::new(),
+        })
+    }
+
+    /// Reads an OpenAPI 3.0 or 3.1 document from a file (YAML or JSON) and follows its
+    /// `$ref`s to other local files, relative to the file that contains them. Remote `$ref`s
+    /// are never fetched.
+    pub fn load(path: &Path) -> Result<Spec> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut doc = spec::parse(&text).with_context(|| format!("in {}", path.display()))?;
+        let canonical =
+            std::fs::canonicalize(path).with_context(|| format!("reading {}", path.display()))?;
+        let root_dir = canonical
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let mut bundler = Bundler {
+            root: doc.clone(),
+            root_dir,
+            files: vec![File {
+                canonical: canonical.clone(),
+                display: display_name(&canonical),
+                value: Value::Null,
+            }],
+            by_path: HashMap::from([(canonical, 0)]),
+            taken: HashMap::new(),
+            imported: HashMap::new(),
+            queue: Vec::new(),
+            inlining: Vec::new(),
+            components: BTreeMap::new(),
+            order: Vec::new(),
+            failures: BTreeMap::new(),
+            origins: Vec::new(),
+        };
+        bundler.reserve_root_names();
+        let root = Loc {
+            file: 0,
+            bundled: String::new(),
+        };
+        bundler.walk(&mut doc, Kind::Root, &root)?;
+        bundler.drain()?;
+        bundler.insert_components(&mut doc);
+        spec::prepare(&mut doc)?;
+        Ok(Spec {
+            doc,
+            files: bundler.files[1..]
+                .iter()
+                .map(|f| f.display.clone())
+                .collect(),
+            failures: bundler.failures,
+            origins: bundler.origins,
+        })
+    }
+
+    /// The other files read for this spec, relative to its directory, in the order they were
+    /// first referenced.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    /// Points diagnostics about nodes that came from other files at those files: sets
+    /// [`Diagnostic::file`], makes the pointer one into that file and rewrites the message's
+    /// `#/...` location to `file#/...`.
+    pub(crate) fn relocate(&self, diagnostics: &mut [Diagnostic]) {
+        for d in diagnostics {
+            let Some(pointer) = &d.pointer else { continue };
+            let Some((prefix, file, source)) = self
+                .origins
+                .iter()
+                .filter(|(prefix, _, _)| under(pointer, prefix))
+                .max_by_key(|(prefix, _, _)| prefix.len())
+            else {
+                continue;
+            };
+            let rest = &pointer[prefix.len()..];
+            d.pointer = Some(format!("{source}{rest}"));
+            d.file = Some(file.clone());
+            d.message = relocate_message(&d.message, prefix, file, source);
+        }
+    }
+}
+
+/// Whether `pointer` is `prefix` or below it.
+fn under(pointer: &str, prefix: &str) -> bool {
+    pointer
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Rewrites each `#<prefix>...` in `message` to `<file>#<source>...`.
+fn relocate_message(message: &str, prefix: &str, file: &str, source: &str) -> String {
+    let needle = format!("#{prefix}");
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(i) = rest.find(&needle) {
+        let after = &rest[i + needle.len()..];
+        out.push_str(&rest[..i]);
+        // Only a whole segment: `#/components/schemas/Pet` must not match `.../Pet2`.
+        if after.is_empty() || after.starts_with(['/', ':', ' ', '`', ',', ';', ')']) {
+            out.push_str(&format!("{file}#{source}"));
+        } else {
+            out.push_str(&needle);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What a node is, which says where its `$ref`s point and how its children are read.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Kind {
+    Root,
+    Components,
+    PathItem,
+    Operation,
+    Parameter,
+    Header,
+    RequestBody,
+    Response,
+    MediaType,
+    Encoding,
+    Schema,
+}
+
+impl Kind {
+    /// The `components` section nodes of this kind from other files are imported into.
+    fn section(self) -> Option<&'static str> {
+        Some(match self {
+            Kind::Schema => "schemas",
+            Kind::Parameter => "parameters",
+            Kind::Header => "headers",
+            Kind::RequestBody => "requestBodies",
+            Kind::Response => "responses",
+            _ => return None,
+        })
+    }
+}
+
+/// How a field's value holds children of a kind.
+enum Children {
+    One(Kind),
+    /// A list, or for `items` a single schema or a list.
+    List(Kind),
+    /// A map of named entries; `extensions`: `x-` keys there are extensions, skipped.
+    Map {
+        kind: Kind,
+        extensions: bool,
+    },
+}
+
+const METHODS: &[&str] = &[
+    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+];
+
+/// The children of a `kind` node under `key`, if they can hold `$ref`s crabspec follows.
+/// Examples, links, callbacks, webhooks and extensions are values or not generated.
+fn children(kind: Kind, key: &str) -> Option<Children> {
+    use Children::*;
+    Some(match (kind, key) {
+        (Kind::Root, "paths") => Map {
+            kind: Kind::PathItem,
+            extensions: true,
+        },
+        (Kind::Root, "components") => One(Kind::Components),
+        (Kind::Components, section) => Map {
+            kind: match section {
+                "schemas" => Kind::Schema,
+                "parameters" => Kind::Parameter,
+                "headers" => Kind::Header,
+                "requestBodies" => Kind::RequestBody,
+                "responses" => Kind::Response,
+                "pathItems" => Kind::PathItem,
+                _ => return None,
+            },
+            extensions: false,
+        },
+        (Kind::PathItem, "parameters") | (Kind::Operation, "parameters") => List(Kind::Parameter),
+        (Kind::PathItem, method) if METHODS.contains(&method) => One(Kind::Operation),
+        (Kind::Operation, "requestBody") => One(Kind::RequestBody),
+        (Kind::Operation, "responses") => Map {
+            kind: Kind::Response,
+            extensions: true,
+        },
+        (Kind::Parameter | Kind::Header | Kind::MediaType, "schema") => One(Kind::Schema),
+        (Kind::Parameter | Kind::Header | Kind::RequestBody | Kind::Response, "content") => Map {
+            kind: Kind::MediaType,
+            extensions: false,
+        },
+        (Kind::Response | Kind::Encoding, "headers") => Map {
+            kind: Kind::Header,
+            extensions: false,
+        },
+        (Kind::MediaType, "encoding") => Map {
+            kind: Kind::Encoding,
+            extensions: false,
+        },
+        (
+            Kind::Schema,
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas",
+        ) => Map {
+            kind: Kind::Schema,
+            extensions: false,
+        },
+        (
+            Kind::Schema,
+            "items"
+            | "additionalProperties"
+            | "additionalItems"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "contains"
+            | "propertyNames"
+            | "unevaluatedItems"
+            | "unevaluatedProperties"
+            | "contentSchema",
+        ) => List(Kind::Schema),
+        (Kind::Schema, "allOf" | "anyOf" | "oneOf" | "prefixItems") => List(Kind::Schema),
+        _ => return None,
+    })
+}
+
+struct File {
+    canonical: PathBuf,
+    /// Relative to the root spec's directory, `/`-separated: what diagnostics show.
+    display: String,
+    value: Value,
+}
+
+/// A node being walked: the file it comes from and where it sits in the bundled document.
+struct Loc {
+    file: usize,
+    bundled: String,
+}
+
+/// A node of another file, imported as a component.
+struct Pending {
+    kind: Kind,
+    name: String,
+    file: usize,
+    pointer: String,
+}
+
+struct Bundler {
+    /// The root document as written, to check `$ref`s into it from other files.
+    root: Value,
+    root_dir: PathBuf,
+    /// Every file read; the root spec is `files[0]` (its value is in `root`).
+    files: Vec<File>,
+    by_path: HashMap<PathBuf, usize>,
+    /// Component names in use, by section.
+    taken: HashMap<&'static str, BTreeSet<String>>,
+    /// `(section, file, pointer)` -> component name.
+    imported: HashMap<(&'static str, usize, String), String>,
+    queue: Vec<Pending>,
+    /// Path items being inlined, to stop on a cycle.
+    inlining: Vec<(usize, String)>,
+    /// Imported components, by section then name.
+    components: BTreeMap<&'static str, Map<String, Value>>,
+    /// Sections in the order they first got a component.
+    order: Vec<&'static str>,
+    failures: BTreeMap<String, String>,
+    origins: Vec<(String, String, String)>,
+}
+
+/// Where a `$ref` leads.
+enum Target {
+    /// Leave it as written: a remote `$ref`, or one within the root document.
+    Keep,
+    /// Into the root document, at this pointer.
+    Root(String),
+    /// A node of another file.
+    Node { file: usize, pointer: String },
+    /// Nowhere, with why.
+    Missing(String),
+}
+
+/// What a path item's `$ref` becomes.
+enum Inlined {
+    Keep,
+    Rewrite(String),
+    /// The target's fields, walked.
+    Item(Map<String, Value>),
+}
+
+impl Bundler {
+    fn reserve_root_names(&mut self) {
+        let Some(Value::Object(components)) = self.root.get("components") else {
+            return;
+        };
+        for kind in [
+            Kind::Schema,
+            Kind::Parameter,
+            Kind::Header,
+            Kind::RequestBody,
+            Kind::Response,
+        ] {
+            let section = kind.section().expect("importable kinds have a section");
+            if let Some(Value::Object(entries)) = components.get(section) {
+                self.taken
+                    .entry(section)
+                    .or_default()
+                    .extend(entries.keys().cloned());
+            }
+        }
+    }
+
+    /// Follows the `$ref`s in `node` (of `kind`, at `at`) and in everything below it,
+    /// rewriting them in place.
+    fn walk(&mut self, node: &mut Value, kind: Kind, at: &Loc) -> Result<()> {
+        let Value::Object(map) = node else {
+            return Ok(());
+        };
+        for (key, child) in map.iter_mut() {
+            if key == "$ref" {
+                continue;
+            }
+            let child_ptr = format!("{}/{}", at.bundled, escape(key));
+            if kind == Kind::Schema && key == "discriminator" {
+                self.mapping(child, &child_ptr, at.file)?;
+                continue;
+            }
+            match children(kind, key) {
+                Some(Children::One(kind)) => self.walk(child, kind, &at.child(child_ptr))?,
+                Some(Children::List(kind)) => match child {
+                    Value::Array(items) => {
+                        for (i, item) in items.iter_mut().enumerate() {
+                            self.walk(item, kind, &at.child(format!("{child_ptr}/{i}")))?;
+                        }
+                    }
+                    _ => self.walk(child, kind, &at.child(child_ptr))?,
+                },
+                Some(Children::Map { kind, extensions }) => {
+                    if let Value::Object(entries) = child {
+                        for (name, entry) in entries.iter_mut() {
+                            if extensions && name.starts_with("x-") {
+                                continue;
+                            }
+                            let p = format!("{child_ptr}/{}", escape(name));
+                            self.walk(entry, kind, &at.child(p))?;
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+        let Some(Value::String(reference)) = map.get("$ref") else {
+            return Ok(());
+        };
+        let reference = reference.clone();
+        let ref_ptr = format!("{}/$ref", at.bundled);
+        if kind == Kind::PathItem {
+            match self.inline_path_item(&reference, at, &ref_ptr)? {
+                Inlined::Keep => {}
+                Inlined::Rewrite(rewritten) => {
+                    map.insert("$ref".into(), Value::String(rewritten));
+                }
+                Inlined::Item(item) => {
+                    map.shift_remove("$ref");
+                    // Fields next to the `$ref` were walked above and win over the target's.
+                    for (key, value) in item {
+                        map.entry(key).or_insert(value);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let Some(section) = kind.section() else {
+            return Ok(());
+        };
+        if let Some(rewritten) = self.follow(&reference, kind, section, at.file, &ref_ptr)? {
+            map.insert("$ref".into(), Value::String(rewritten));
+        }
+        Ok(())
+    }
+
+    /// `discriminator.mapping` values are `$ref`s too (or bare schema names, left alone).
+    fn mapping(&mut self, discriminator: &mut Value, ptr: &str, file: usize) -> Result<()> {
+        let Some(Value::Object(mapping)) = discriminator.get_mut("mapping") else {
+            return Ok(());
+        };
+        for (wire, target) in mapping.iter_mut() {
+            let Value::String(reference) = target else {
+                continue;
+            };
+            let is_ref = reference.contains(['#', '/'])
+                || [".yaml", ".yml", ".json"]
+                    .iter()
+                    .any(|ext| reference.ends_with(ext));
+            if !is_ref {
+                continue;
+            }
+            let at = format!("{ptr}/mapping/{}", escape(wire));
+            let reference = reference.clone();
+            if let Some(rewritten) = self.follow(&reference, Kind::Schema, "schemas", file, &at)? {
+                *target = Value::String(rewritten);
+            }
+        }
+        Ok(())
+    }
+
+    /// The internal `$ref` replacing `reference` (found in `file`, at `ref_ptr` in the
+    /// bundled document), importing its target; `None` to leave it as written.
+    fn follow(
+        &mut self,
+        reference: &str,
+        kind: Kind,
+        section: &'static str,
+        file: usize,
+        ref_ptr: &str,
+    ) -> Result<Option<String>> {
+        match self.target(reference, file)? {
+            Target::Keep => Ok(None),
+            Target::Root(pointer) => Ok(Some(format!("#{pointer}"))),
+            Target::Missing(reason) => {
+                self.failures.insert(ref_ptr.to_string(), reason);
+                Ok(None)
+            }
+            Target::Node { file, pointer } => {
+                let key = (section, file, pointer);
+                let name = match self.imported.get(&key) {
+                    Some(name) => name.clone(),
+                    None => {
+                        let name = self.allocate(section, &key.2, file);
+                        self.queue.push(Pending {
+                            kind,
+                            name: name.clone(),
+                            file,
+                            pointer: key.2.clone(),
+                        });
+                        self.imported.insert(key, name.clone());
+                        name
+                    }
+                };
+                Ok(Some(format!("#/components/{section}/{}", escape(&name))))
+            }
+        }
+    }
+
+    /// The path item a `$ref` to another file leads to, walked.
+    fn inline_path_item(&mut self, reference: &str, at: &Loc, ref_ptr: &str) -> Result<Inlined> {
+        let (file, pointer) = match self.target(reference, at.file)? {
+            Target::Keep => return Ok(Inlined::Keep),
+            Target::Root(pointer) => return Ok(Inlined::Rewrite(format!("#{pointer}"))),
+            Target::Missing(reason) => {
+                self.failures.insert(ref_ptr.to_string(), reason);
+                return Ok(Inlined::Keep);
+            }
+            Target::Node { file, pointer } => (file, pointer),
+        };
+        if self.inlining.contains(&(file, pointer.clone())) {
+            self.failures.insert(
+                ref_ptr.to_string(),
+                "the path item refers to itself".to_string(),
+            );
+            return Ok(Inlined::Keep);
+        }
+        let mut item = self.files[file]
+            .value
+            .pointer(&pointer)
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.inlining.push((file, pointer.clone()));
+        self.walk(
+            &mut item,
+            Kind::PathItem,
+            &Loc {
+                file,
+                bundled: at.bundled.clone(),
+            },
+        )?;
+        self.inlining.pop();
+        self.origins.push((
+            at.bundled.clone(),
+            self.files[file].display.clone(),
+            pointer,
+        ));
+        Ok(match item {
+            Value::Object(map) => Inlined::Item(map),
+            _ => Inlined::Keep,
+        })
+    }
+
+    /// Resolves `reference`, found in `file`.
+    fn target(&mut self, reference: &str, file: usize) -> Result<Target> {
+        if is_remote(reference) {
+            return Ok(Target::Keep);
+        }
+        let (path, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        if path.is_empty() && file == 0 {
+            return Ok(Target::Keep);
+        }
+        let pointer = percent_decode(fragment);
+        if !(pointer.is_empty() || pointer.starts_with('/')) {
+            return Ok(Target::Missing(format!(
+                "`#{fragment}` is not a JSON pointer (anchors are not supported)"
+            )));
+        }
+        let target = if path.is_empty() {
+            file
+        } else {
+            let dir = self.files[file]
+                .canonical
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            let path = dir.join(percent_decode(path));
+            match std::fs::canonicalize(&path) {
+                Ok(canonical) => self.read(canonical)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(Target::Missing(format!(
+                        "`{}` does not exist",
+                        self.display(&lexical(&path))
+                    )));
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| format!("reading {}", path.display()));
+                }
+            }
+        };
+        let doc = if target == 0 {
+            &self.root
+        } else {
+            &self.files[target].value
+        };
+        if doc.pointer(&pointer).is_none() {
+            return Ok(Target::Missing(format!(
+                "`{}` has nothing at `#{pointer}`",
+                self.files[target].display
+            )));
+        }
+        Ok(if target == 0 {
+            Target::Root(pointer)
+        } else {
+            Target::Node {
+                file: target,
+                pointer,
+            }
+        })
+    }
+
+    /// The index of the file at `canonical`, reading it the first time.
+    fn read(&mut self, canonical: PathBuf) -> Result<usize> {
+        if let Some(&i) = self.by_path.get(&canonical) {
+            return Ok(i);
+        }
+        let display = self.display(&canonical);
+        let text =
+            std::fs::read_to_string(&canonical).with_context(|| format!("reading {display}"))?;
+        let value = spec::parse(&text).with_context(|| format!("in {display}"))?;
+        self.files.push(File {
+            canonical: canonical.clone(),
+            display,
+            value,
+        });
+        self.by_path.insert(canonical, self.files.len() - 1);
+        Ok(self.files.len() - 1)
+    }
+
+    /// `path` relative to the root spec's directory, `/`-separated.
+    fn display(&self, path: &Path) -> String {
+        let base: Vec<Component> = self.root_dir.components().collect();
+        let target: Vec<Component> = path.components().collect();
+        let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+        if common == 0 {
+            // Nothing in common (another drive): the file name alone.
+            return display_name(path);
+        }
+        let mut parts: Vec<String> = vec!["..".into(); base.len() - common];
+        parts.extend(
+            target[common..]
+                .iter()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+        );
+        parts.join("/")
+    }
+
+    /// A free component name in `section` for the node at `pointer` in `file`.
+    fn allocate(&mut self, section: &'static str, pointer: &str, file: usize) -> String {
+        let stem = self.files[file]
+            .canonical
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let last = if pointer.is_empty() {
+            String::new()
+        } else {
+            spec::last_segment(pointer)
+        };
+        let base = if last.starts_with(|c: char| c.is_alphabetic()) {
+            last
+        } else {
+            // A whole file, or a segment such as `0` that makes a poor type name.
+            format!("{stem}{last}")
+        };
+        let taken = self.taken.entry(section).or_default();
+        let mut name = base.clone();
+        let mut n = 2;
+        while taken.contains(&name) {
+            name = format!("{base}{n}");
+            n += 1;
+        }
+        taken.insert(name.clone());
+        name
+    }
+
+    /// Imports the queued components (which can queue more) until none are left.
+    fn drain(&mut self) -> Result<()> {
+        let mut next = 0;
+        while next < self.queue.len() {
+            let Pending {
+                kind,
+                name,
+                file,
+                pointer,
+            } = std::mem::replace(
+                &mut self.queue[next],
+                Pending {
+                    kind: Kind::Root,
+                    name: String::new(),
+                    file: 0,
+                    pointer: String::new(),
+                },
+            );
+            next += 1;
+            let section = kind.section().expect("only importable kinds are queued");
+            let bundled = format!("/components/{section}/{}", escape(&name));
+            let mut value = self.files[file]
+                .value
+                .pointer(&pointer)
+                .cloned()
+                .unwrap_or(Value::Null);
+            self.walk(
+                &mut value,
+                kind,
+                &Loc {
+                    file,
+                    bundled: bundled.clone(),
+                },
+            )?;
+            self.origins
+                .push((bundled, self.files[file].display.clone(), pointer));
+            if !self.order.contains(&section) {
+                self.order.push(section);
+            }
+            self.components
+                .entry(section)
+                .or_default()
+                .insert(name, value);
+        }
+        Ok(())
+    }
+
+    /// Adds the imported components to the root document, after its own.
+    fn insert_components(&mut self, doc: &mut Value) {
+        if self.order.is_empty() {
+            return;
+        }
+        let Value::Object(root) = doc else { return };
+        let components = root
+            .entry("components")
+            .or_insert_with(|| Value::Object(Map::new()));
+        let Value::Object(components) = components else {
+            return;
+        };
+        for section in &self.order {
+            let entries = self.components.remove(section).unwrap_or_default();
+            let target = components
+                .entry(*section)
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(target) = target {
+                target.extend(entries);
+            }
+        }
+    }
+}
+
+impl Loc {
+    fn child(&self, bundled: String) -> Loc {
+        Loc {
+            file: self.file,
+            bundled,
+        }
+    }
+}
+
+/// The file name of `path`.
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `path` with `.` and `..` resolved without touching the file system (for a file that
+/// doesn't exist, which can't be canonicalized).
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Decodes `%XX` escapes (a `$ref` is a URI reference); anything else is kept as written.
+fn percent_decode(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decoding() {
+        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+        assert_eq!(percent_decode("%C3%A9"), "é");
+    }
+
+    #[test]
+    fn messages_are_relocated_by_whole_segments() {
+        assert_eq!(
+            relocate_message(
+                "#/components/schemas/Pet/properties/x: a; #/components/schemas/Pet2: b",
+                "/components/schemas/Pet",
+                "pet.yaml",
+                ""
+            ),
+            "pet.yaml#/properties/x: a; #/components/schemas/Pet2: b"
+        );
+    }
+
+    #[test]
+    fn remote_refs() {
+        assert!(is_remote("https://example.com/a.yaml#/x"));
+        assert!(is_remote("urn:x"));
+        assert!(!is_remote("a.yaml#/x"));
+        assert!(!is_remote("C:/specs/a.yaml"));
+        assert!(!is_remote("#/components/schemas/a:b"));
+    }
+}

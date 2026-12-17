@@ -1,0 +1,51 @@
+components:
+  parameters:
+    PetId:
+      name: petId
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100}
+  headers:
+    RateLimit:
+      description: Requests left.
+      schema: {type: integer}
+  requestBodies:
+    NewPet:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: ../schemas/pet.yaml
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string}
+    Tag:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        color: {type: string}
+    Money/Amount:
+      type: object
+      required: [cents]
+      properties:
+        cents: {type: integer, format: int64}
+    Price Tag:
+      type: object
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money~1Amount'

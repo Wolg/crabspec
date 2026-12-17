@@ -4,6 +4,8 @@
 //! [`Impact`] saying how the contract is weakened. `--strict` fails on the impacts for which
 //! [`Impact::is_contract_loss`] holds; `--report` writes them as JSON.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use crate::spec::escape;
@@ -48,8 +50,12 @@ impl Impact {
 pub struct Diagnostic {
     /// Stable identifier, e.g. `external-ref`.
     pub code: &'static str,
-    /// JSON Pointer into the spec (without the leading `#`), when known.
+    /// JSON Pointer into the spec (without the leading `#`), when known: into [`Self::file`]
+    /// when that is set, otherwise into the spec file itself.
     pub pointer: Option<String>,
+    /// For a spec split across files: the file `pointer` is into, relative to the root spec's
+    /// directory (with `/` separators), when it is not the root spec.
+    pub file: Option<String>,
     pub impact: Impact,
     /// The human-readable text printed as `warning: ...` and listed in `AGENTS.md`.
     pub message: String,
@@ -60,6 +66,7 @@ impl Diagnostic {
         Diagnostic {
             code,
             pointer: None,
+            file: None,
             impact,
             message: message.into(),
         }
@@ -71,14 +78,19 @@ impl Diagnostic {
         self
     }
 
-    /// The `--report` form: `{code, pointer, impact, message}`.
+    /// The `--report` form: `{code, pointer, impact, message}`, plus `file` when the pointer
+    /// is into another file than the root spec.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "code": self.code,
             "pointer": self.pointer,
             "impact": self.impact.as_str(),
             "message": self.message,
-        })
+        });
+        if let Some(file) = &self.file {
+            value["file"] = json!(file);
+        }
+        value
     }
 }
 
@@ -118,11 +130,16 @@ const UNSUPPORTED_KEYWORDS: &[(&str, Impact)] = &[
 /// Diagnostics found by walking the (normalized) document itself rather than while
 /// lowering it: `$ref`s that can't be followed, callbacks and webhooks, and schema
 /// keywords crabspec doesn't implement. In document order.
-pub fn scan(doc: &Value) -> Vec<Diagnostic> {
+///
+/// `failures`: the local `$ref`s (and discriminator mappings) to other files that couldn't
+/// be followed when the spec was bundled, by the pointer of the `$ref` (or mapping value), with
+/// why.
+pub fn scan(doc: &Value, failures: &BTreeMap<String, String>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Value::Object(root) = doc else {
         return out;
     };
+    let doc = &Doc { doc, failures };
     for (key, value) in root {
         let ptr = format!("/{}", escape(key));
         match key.as_str() {
@@ -166,7 +183,7 @@ fn child_keys(ptr: &str, key: &str) -> Keys {
 }
 
 /// The non-schema parts of the document: path items, operations, parameters, responses...
-fn walk(doc: &Value, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnostic>) {
+fn walk(doc: &Doc, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnostic>) {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
@@ -225,7 +242,7 @@ fn walk(doc: &Value, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnos
     }
 }
 
-fn walk_schema(doc: &Value, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
+fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
     let Value::Object(map) = schema else { return };
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
@@ -257,6 +274,25 @@ fn walk_schema(doc: &Value, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>
                     }
                 }
             }
+            "discriminator" => {
+                if let Some(Value::Object(mapping)) = child.get("mapping") {
+                    for (wire, target) in mapping {
+                        let p = format!("{child_ptr}/mapping/{}", escape(wire));
+                        if let (Some(reason), Some(target)) =
+                            (doc.failures.get(&p), target.as_str())
+                        {
+                            out.push(
+                                Diagnostic::new(
+                                    "dangling-ref",
+                                    Impact::LostType,
+                                    format!("#{ptr}: discriminator mapping `{wire}: {target}` points to nothing: {reason}; the value is not mapped"),
+                                )
+                                .at(p),
+                            );
+                        }
+                    }
+                }
+            }
             "items" | "additionalProperties" => match child {
                 // 3.0-era tuple form: `items: [..]`.
                 Value::Array(members) => {
@@ -278,15 +314,29 @@ fn walk_schema(doc: &Value, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>
     }
 }
 
+/// The document `scan` walks, with the `$ref`s bundling couldn't follow.
+struct Doc<'a> {
+    doc: &'a Value,
+    failures: &'a BTreeMap<String, String>,
+}
+
 /// Reports a `$ref` (found at `ptr`, pointing to `reference`) that can't be followed.
-fn check_ref(doc: &Value, reference: &str, ptr: &str, in_schema: bool, out: &mut Vec<Diagnostic>) {
-    let (code, what) = match reference.strip_prefix('#') {
-        Some(target) if doc.pointer(target).is_some() => return,
-        Some(_) => ("dangling-ref", "points to nothing in this document"),
-        None => (
-            "external-ref",
-            "points to another document, which crabspec doesn't load",
-        ),
+fn check_ref(doc: &Doc, reference: &str, ptr: &str, in_schema: bool, out: &mut Vec<Diagnostic>) {
+    let (code, what) = if let Some(reason) = doc.failures.get(ptr) {
+        ("dangling-ref", format!("points to nothing: {reason}"))
+    } else {
+        match reference.strip_prefix('#') {
+            Some(target) if doc.doc.pointer(target).is_some() => return,
+            Some(_) => ("dangling-ref", "points to nothing in this document".into()),
+            None if crate::spec::is_remote(reference) => (
+                "external-ref",
+                "points to a remote document, which crabspec doesn't fetch".into(),
+            ),
+            None => (
+                "external-ref",
+                "points to another document, which crabspec doesn't load".into(),
+            ),
+        }
     };
     let at = ptr.strip_suffix("/$ref").unwrap_or(ptr);
     let segments: Vec<&str> = at.split('/').collect();
@@ -326,7 +376,7 @@ mod tests {
 
     fn codes(yaml: &str) -> Vec<(String, String, Impact)> {
         let doc = crate::spec::load(yaml).unwrap();
-        scan(&doc)
+        scan(&doc, &BTreeMap::new())
             .into_iter()
             .map(|d| (d.code.to_string(), d.pointer.unwrap_or_default(), d.impact))
             .collect()

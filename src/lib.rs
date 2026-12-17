@@ -1,6 +1,7 @@
 //! crabspec: OpenAPI (and TypeSpec, via its OpenAPI output) in, idiomatic Axum out.
 
 mod agents;
+mod bundle;
 mod defaults;
 mod diagnostics;
 mod ecma;
@@ -25,6 +26,7 @@ mod typed;
 
 use anyhow::{Context, Result};
 
+pub use bundle::Spec;
 pub use diagnostics::{Diagnostic, Impact, report_json};
 pub use handler_gen::{GeneratorOutput, Manifest};
 pub use ir::{DateCrate, FormatTypes};
@@ -106,12 +108,30 @@ pub struct Output {
 }
 
 /// Lowers a parsed spec into the IR.
+#[cfg(test)]
 pub(crate) fn lower(doc: &Value) -> ir::Api {
     lower_with(doc, FormatTypes::default())
 }
 
 /// Lowers a parsed spec, with some string formats held as Rust types.
+#[cfg(test)]
 pub(crate) fn lower_with(doc: &Value, format_types: FormatTypes) -> ir::Api {
+    lower_parts(doc, format_types, &Default::default())
+}
+
+/// Lowers a spec, perhaps bundled from several files: diagnostics about nodes from other
+/// files point into those files.
+fn lower_spec(spec: &Spec, format_types: FormatTypes) -> ir::Api {
+    let mut api = lower_parts(&spec.doc, format_types, &spec.failures);
+    spec.relocate(&mut api.warnings);
+    api
+}
+
+fn lower_parts(
+    doc: &Value,
+    format_types: FormatTypes,
+    failures: &std::collections::BTreeMap<String, String>,
+) -> ir::Api {
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.format_types = format_types;
     lowerer.lower_components();
@@ -133,7 +153,7 @@ pub(crate) fn lower_with(doc: &Value, format_types: FormatTypes) -> ir::Api {
     drop_unsupported_constraints(&mut api);
     typed::keep_constrained_as_strings(&mut api);
     defaults::apply(&mut api);
-    api.warnings.extend(diagnostics::scan(doc));
+    api.warnings.extend(diagnostics::scan(doc, failures));
     api
 }
 
@@ -217,10 +237,15 @@ fn uses_patterns(api: &ir::Api) -> bool {
     emit_models::all_constraints(api).into_iter().any(any)
 }
 
-/// Generates Rust source from spec text (YAML or JSON).
+/// Generates Rust source from spec text (YAML or JSON): a single document, see
+/// [`Spec::parse`]. [`generate_spec`] with [`Spec::load`] follows `$ref`s to other files.
 pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
-    let doc = spec::load(spec_text)?;
-    let api = lower_with(&doc, options.format_types);
+    generate_spec(&Spec::parse(spec_text)?, options)
+}
+
+/// Generates Rust source from a spec.
+pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
+    let api = lower_spec(spec, options.format_types);
     let client = options.client || options.client_only;
     let runtime = if options.client_only {
         format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}")
@@ -349,16 +374,24 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
 /// Handler bodies from a handlers manifest (see `crabspec handlers`): one output per
 /// generator. Every generator succeeds or nothing is returned.
 pub fn handlers(spec_text: &str, manifest: &Manifest) -> Result<Vec<GeneratorOutput>> {
-    let doc = spec::load(spec_text)?;
-    let api = lower(&doc);
+    handlers_spec(&Spec::parse(spec_text)?, manifest)
+}
+
+/// [`handlers`] for a spec, perhaps read from several files.
+pub fn handlers_spec(spec: &Spec, manifest: &Manifest) -> Result<Vec<GeneratorOutput>> {
+    let api = lower_spec(spec, FormatTypes::default());
     handler_gen::generate(&api, manifest)
 }
 
 /// After `scaffold` with a handlers manifest: `(module to declare in the crate root, what
 /// `App` needs)` for each generator that has operations.
 pub fn scaffold_setup(spec_text: &str, manifest: &Manifest) -> Result<Vec<(String, String)>> {
-    let doc = spec::load(spec_text)?;
-    manifest.setup(&lower(&doc))
+    scaffold_setup_spec(&Spec::parse(spec_text)?, manifest)
+}
+
+/// [`scaffold_setup`] for a spec, perhaps read from several files.
+pub fn scaffold_setup_spec(spec: &Spec, manifest: &Manifest) -> Result<Vec<(String, String)>> {
+    manifest.setup(&lower_spec(spec, FormatTypes::default()))
 }
 
 /// The handler files you own (see `crabspec scaffold`): stubs for every operation, written
@@ -368,8 +401,16 @@ pub fn scaffold(
     options: &ScaffoldOptions,
     command: &str,
 ) -> Result<Vec<ScaffoldFile>> {
-    let doc = spec::load(spec_text)?;
-    let api = lower(&doc);
+    scaffold_spec(&Spec::parse(spec_text)?, options, command)
+}
+
+/// [`scaffold`] for a spec, perhaps read from several files.
+pub fn scaffold_spec(
+    spec: &Spec,
+    options: &ScaffoldOptions,
+    command: &str,
+) -> Result<Vec<ScaffoldFile>> {
+    let api = lower_spec(spec, FormatTypes::default());
     let mut out = Vec::new();
     for scaffold::ScaffoldTokens {
         path,

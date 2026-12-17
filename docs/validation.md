@@ -33,7 +33,7 @@ These checks apply to parameters, to model properties and to the root of a reque
 - Patterns that need lookaround or backreferences.
 
 - Schema keywords crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` and the others listed in [Command line](cli.md#diagnostics).
-- Schemas behind a `$ref` to another file, or to a place missing from the document: any JSON is accepted.
+- Schemas behind a remote `$ref` (`https://...`), or a `$ref` to a missing file or a place missing from a document: any JSON is accepted. `$ref`s to other local files are followed and validated like the rest.
 
 crabspec prints a warning when generating for these (unsupported patterns and keywords, unfollowed `$ref`s, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`; `--report` writes them as JSON and `--strict` fails on them (see [Command line](cli.md#diagnostics)). Annotations (`description`, `example`, `x-*`, ...) and formats aren't reported, and neither is the first item above. See [Limitations](limitations.md).
 

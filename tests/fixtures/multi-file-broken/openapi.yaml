@@ -1,0 +1,30 @@
+# `$ref`s crabspec can't follow, in the root spec and in a file it references.
+openapi: 3.1.0
+info:
+  title: Broken refs
+  version: '1'
+paths:
+  /things:
+    get:
+      operationId: listThings
+      parameters:
+        - $ref: missing.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: thing.yaml#/Thing
+        '404':
+          description: gone
+          content:
+            application/json:
+              schema:
+                $ref: thing.yaml#/Nope
+        '500':
+          description: remote
+          content:
+            application/json:
+              schema:
+                $ref: https://example.com/schemas/error.yaml#/Error

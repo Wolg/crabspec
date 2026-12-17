@@ -23,9 +23,10 @@ fn generate_and_check(fixture: &str) {
 
 /// Generates a spec with `--format-types format_types` ("" for none) and checks the crate.
 fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) {
-    let spec = std::fs::read_to_string(spec_path).unwrap();
+    // Loaded like the CLI does: `$ref`s to other files are followed.
+    let spec = crabspec::Spec::load(spec_path).unwrap();
     let crate_name = fixture.replace('-', "_");
-    let output = crabspec::generate(
+    let output = crabspec::generate_spec(
         &spec,
         &crabspec::Options {
             crate_name,
@@ -49,7 +50,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
         std::fs::write(path, contents).unwrap();
     }
     // The scaffold must compile against the generated code too, for every spec shape.
-    let handlers = crabspec::scaffold(
+    let handlers = crabspec::scaffold_spec(
         &spec,
         &crabspec::ScaffoldOptions {
             api_path: "crate".into(),
@@ -127,6 +128,16 @@ fn typespec_openapi_30_compiles() {
 #[test]
 fn typespec_openapi_31_compiles() {
     generate_and_check("typespec-v31");
+}
+
+#[test]
+fn multi_file_spec_compiles() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    generate_and_check_file(
+        "multi-file",
+        &root.join("tests/fixtures/multi-file/openapi.yaml"),
+        "",
+    );
 }
 
 #[test]

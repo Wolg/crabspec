@@ -141,9 +141,8 @@ fn handlers(spec: Option<PathBuf>, manifest_path: &Path, check: bool) -> Result<
             manifest_path.display()
         ),
     };
-    let text =
-        std::fs::read_to_string(&spec).with_context(|| format!("reading {}", spec.display()))?;
-    let outputs = crabspec::handlers(&text, &manifest)?;
+    let spec = crabspec::Spec::load(&spec)?;
+    let outputs = crabspec::handlers_spec(&spec, &manifest)?;
     let mut planned = Vec::new();
     for output in &outputs {
         no_symlinks(base, &output.out)?;
@@ -195,8 +194,7 @@ fn main() -> Result<()> {
             api,
             handlers,
         } => {
-            let text = std::fs::read_to_string(&spec)
-                .with_context(|| format!("reading {}", spec.display()))?;
+            let loaded = crabspec::Spec::load(&spec)?;
             let mut command = format!(
                 "crabspec scaffold {} -o {}",
                 command_path(&spec),
@@ -224,8 +222,8 @@ fn main() -> Result<()> {
                 }
                 None => None,
             };
-            let files = crabspec::scaffold(
-                &text,
+            let files = crabspec::scaffold_spec(
+                &loaded,
                 &crabspec::ScaffoldOptions {
                     api_path: api,
                     handlers: manifest.clone(),
@@ -235,7 +233,7 @@ fn main() -> Result<()> {
             let mod_existed = read_existing(&out.join("mod.rs"))?.is_some();
             scaffold_files(&out, &files)?;
             if let Some(manifest) = &manifest {
-                let notes = crabspec::scaffold_setup(&text, manifest)?;
+                let notes = crabspec::scaffold_setup_spec(&loaded, manifest)?;
                 if !notes.is_empty() {
                     eprintln!(
                         "methods assigned in the manifest delegate to generated code; it needs:"
@@ -265,8 +263,14 @@ fn main() -> Result<()> {
             report,
         } => {
             let format_types = format_types.unwrap_or_default();
-            let text = std::fs::read_to_string(&spec)
-                .with_context(|| format!("reading {}", spec.display()))?;
+            let loaded = crabspec::Spec::load(&spec)?;
+            if !loaded.files().is_empty() {
+                eprintln!(
+                    "read {} and the files it references: {}",
+                    spec.display(),
+                    loaded.files().join(", ")
+                );
+            }
             let crate_name = name.clone().unwrap_or_else(|| {
                 out.file_name()
                     .map(|n| {
@@ -305,8 +309,8 @@ fn main() -> Result<()> {
             if client_only {
                 command.push_str(" --client-only");
             }
-            let output = crabspec::generate(
-                &text,
+            let output = crabspec::generate_spec(
+                &loaded,
                 &crabspec::Options {
                     crate_name,
                     module_only: module,

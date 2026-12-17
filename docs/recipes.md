@@ -152,7 +152,15 @@ Review the result once: `basePath` becomes a `servers` URL (crabspec routes the 
 
 ## Specs split across files
 
-crabspec reads one document: a `$ref` to another file is reported as [`external-ref`](cli.md#diagnostics) and becomes untyped JSON. Bundle the files into one first, with [Redocly CLI](https://redocly.com/docs/cli/):
+crabspec follows `$ref`s to other local files (YAML or JSON), relative to the file that contains them, so nothing needs bundling:
+
+```sh
+crabspec generate openapi.yaml -o src/api --module --check
+```
+
+`generate` prints the other files it read. The result is the same as for the spec bundled into one file: schemas, parameters, responses, request bodies and headers from other files become components named after the last segment of their pointer (`common.yaml#/components/schemas/Pet` is `Pet`), or after the file for a whole-file `$ref` (`$ref: pet.yaml` is `pet`, type `Pet`); a name already taken gets a number (`Pet2`). Path items are inlined where they are referenced. A missing file or pointer is a [`dangling-ref`](cli.md#diagnostics), with the file named.
+
+crabspec never fetches anything over the network: a remote `$ref` (`https://...`) is reported as [`external-ref`](cli.md#diagnostics) and becomes untyped JSON. For those, bundle the spec first, with [Redocly CLI](https://redocly.com/docs/cli/):
 
 ```sh
 npx @redocly/cli@2.95.1 bundle openapi.yaml -o openapi.bundled.yaml

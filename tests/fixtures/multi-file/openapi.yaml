@@ -1,0 +1,51 @@
+# A spec split across files: see bundled.yaml for the same API in one file.
+openapi: 3.1.0
+info:
+  title: Multi-file pets
+  version: '1'
+paths:
+  /pets:
+    $ref: paths/pets.yaml
+  /pets/{petId}:
+    get:
+      operationId: getPet
+      parameters:
+        - $ref: shared/common.yaml#/components/parameters/PetId
+      responses:
+        '200':
+          description: The pet.
+          content:
+            application/json:
+              schema:
+                $ref: schemas/pet.yaml
+        default:
+          $ref: shared/common.yaml#/components/responses/Error
+  /legacy-pets:
+    get:
+      operationId: listLegacyPets
+      responses:
+        '200':
+          description: Pets in the old shape.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: legacy/pet.yaml
+  /prices:
+    get:
+      operationId: getPrice
+      responses:
+        '200':
+          description: A price.
+          content:
+            application/json:
+              schema:
+                $ref: shared/common.yaml#/components/schemas/Price%20Tag
+components:
+  schemas:
+    Tag:
+      type: object
+      required: [label]
+      properties:
+        label: {type: string}

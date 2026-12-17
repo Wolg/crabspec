@@ -334,6 +334,65 @@ fn client_flag_adds_client_files_and_dropping_it_removes_them() {
     assert!(!api.join("client").join("mod.rs").exists());
 }
 
+/// The multi-file fixture through the CLI: `generate` (and `--check`), `scaffold` and
+/// `handlers` all follow `$ref`s to other files, and `generate` lists the files it read.
+#[test]
+fn multi_file_specs_go_through_every_command() {
+    let dir = scratch("multi-file");
+    let spec = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/multi-file/openapi.yaml"
+    );
+    let output = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--strict"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("paths/pets.yaml, shared/common.yaml, schemas/pet.yaml"),
+        "{err}"
+    );
+    let check = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--check"],
+    );
+    assert!(check.status.success(), "{}", stderr(&check));
+    let models = std::fs::read_to_string(dir.join("api/models/pet.rs")).unwrap();
+    assert!(models.contains("pub owner: Option<Owner>"), "{models}");
+
+    let output = crabspec(&dir, &["scaffold", spec, "-o", "handlers"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let handlers = std::fs::read_dir(dir.join("handlers"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap_or_default())
+        .collect::<String>();
+    assert!(handlers.contains("CreatePetRequest"), "{handlers}");
+}
+
+/// A missing file is a `dangling-ref`: a warning, and `--strict` fails.
+#[test]
+fn missing_files_are_dangling_refs() {
+    let dir = scratch("missing-file");
+    std::fs::write(
+        dir.join("spec.yaml"),
+        LOSSY.replace(
+            "https://example.com/other.yaml#/components/schemas/Thing",
+            "schemas/thing.yaml",
+        ),
+    )
+    .unwrap();
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "api"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("points to nothing: `schemas/thing.yaml` does not exist"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "strict", "--strict"]);
+    assert!(!output.status.success());
+}
+
 /// A spec that hits the diagnostics added in 0.3.1: an external `$ref`, a dangling one,
 /// callbacks, webhooks and an unsupported keyword.
 const LOSSY: &str = "openapi: 3.1.0
@@ -345,7 +404,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {$ref: 'other.yaml#/components/schemas/Thing'}
+            schema: {$ref: 'https://example.com/other.yaml#/components/schemas/Thing'}
       callbacks:
         done: {'{$request.body#/url}': {post: {responses: {'200': {description: ok}}}}}
       responses:
@@ -384,7 +443,7 @@ fn strict_fails_without_writing_and_report_lists_diagnostics() {
     assert!(output.status.success(), "{}", stderr(&output));
     let err = stderr(&output);
     for needle in [
-        "points to another document",
+        "points to a remote document",
         "points to nothing in this document",
         "`callbacks` are not generated",
         "`webhooks` are not generated",
