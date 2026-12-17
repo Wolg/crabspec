@@ -14,6 +14,7 @@ pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
         Ty::Bool => quote!(bool),
         Ty::I32 => quote!(i32),
         Ty::I64 => quote!(i64),
+        Ty::U64 => quote!(u64),
         Ty::F32 => quote!(f32),
         Ty::F64 => quote!(f64),
         Ty::Json => quote!(serde_json::Value),
@@ -28,6 +29,10 @@ pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
         Ty::Map(inner) => {
             let inner = ty_tokens(inner, prefix);
             quote!(std::collections::HashMap<String, #inner>)
+        }
+        Ty::Nullable(inner) => {
+            let inner = ty_tokens(inner, prefix);
+            quote!(Option<#inner>)
         }
         Ty::Format(format) => format_tokens(*format),
     }
@@ -54,6 +59,7 @@ pub fn wire_tokens(ty: &Ty, models: &Models) -> Option<TokenStream> {
         Ty::Map(inner) => {
             wire_tokens(inner, models).map(|w| quote!(std::collections::HashMap<String, #w>))
         }
+        Ty::Nullable(inner) => wire_tokens(inner, models).map(|w| quote!(Option<#w>)),
         _ => None,
     }
 }
@@ -185,6 +191,7 @@ pub fn all_constraints(api: &Api) -> Vec<&Constraints> {
     }
     for op in &api.operations {
         out.extend(op.params.iter().map(|p| &p.constraints));
+        out.extend(op.body.iter().map(|b| &b.constraints));
     }
     out
 }
@@ -1019,11 +1026,20 @@ pub fn constraint_checks(
                 None => quote!(),
             }
         }
-        Ty::I32 | Ty::I64 => {
-            let value = if matches!(resolve(ty, models), Ty::I64) {
-                quote!(*v)
+        // Null items pass; the others are checked as the inner type.
+        Ty::Nullable(inner) => {
+            let checks = constraint_checks(inner, c, models, errors, patterns);
+            if checks.is_empty() {
+                quote!()
             } else {
+                quote!(if let Some(v) = v { #checks })
+            }
+        }
+        Ty::I32 | Ty::I64 | Ty::U64 => {
+            let value = if matches!(resolve(ty, models), Ty::I32) {
                 quote!(i64::from(*v))
+            } else {
+                quote!(*v)
             };
             let bounds = (c.minimum.is_some() || c.maximum.is_some()).then(|| {
                 let (min, emin) = int_bound(c.minimum, c.exact_minimum, c.exclusive_minimum, true);
@@ -1076,8 +1092,13 @@ pub fn constraint_checks(
 /// `0.0`); anything else through its JSON form, so `1` equals `1.0` and key order doesn't
 /// matter. Linear in the array's size either way.
 fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream {
-    let hashable = match resolve(item, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::Format(_) => true,
+    // Nullable items (`Option<T>`) compare like their inner type, with `None` as one more value.
+    let (inner, nullable) = match resolve(item, models) {
+        Ty::Nullable(inner) => (inner.as_ref(), true),
+        _ => (item, false),
+    };
+    let hashable = match resolve(inner, models) {
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(
@@ -1098,8 +1119,22 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
             _ => false,
         }
     }
-    let hashable = hashable || typed_vecs(item, models);
-    match resolve(item, models) {
+    let hashable = hashable || typed_vecs(inner, models);
+    // `widen` turns the float bound to `x` into an `f64`.
+    let float = |widen: fn(TokenStream) -> TokenStream| {
+        if nullable {
+            let x = widen(quote!(f));
+            if x.to_string() == "f" {
+                quote!(x.map(rt::float_key))
+            } else {
+                quote!(x.map(|f| rt::float_key(#x)))
+            }
+        } else {
+            let x = widen(quote!(*x));
+            quote!(rt::float_key(#x))
+        }
+    };
+    match resolve(inner, models) {
         _ if hashable => quote!(rt::check_unique(&p, v.iter(), #errors);),
         // Other values holding typed formats (maps of them) are compared as the JSON they are
         // written as.
@@ -1108,9 +1143,13 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
             quote!(rt::check_unique(&p, v.iter().map(|x| rt::canonical(&rt::Ser::<#wire>::new(x))), #errors);)
         }
         Ty::F32 => {
-            quote!(rt::check_unique(&p, v.iter().map(|x| rt::float_key(f64::from(*x))), #errors);)
+            let key = float(|x| quote!(f64::from(#x)));
+            quote!(rt::check_unique(&p, v.iter().map(|x| #key), #errors);)
         }
-        Ty::F64 => quote!(rt::check_unique(&p, v.iter().map(|x| rt::float_key(*x)), #errors);),
+        Ty::F64 => {
+            let key = float(|x| x);
+            quote!(rt::check_unique(&p, v.iter().map(|x| #key), #errors);)
+        }
         _ => quote!(rt::check_unique(&p, v.iter().map(rt::canonical), #errors);),
     }
 }
@@ -1130,7 +1169,7 @@ fn lossy(ty: &Ty, models: &Models) -> bool {
                     | ModelKind::Newtype(_)
             )
         ),
-        Ty::Vec(inner) | Ty::Map(inner) => lossy(inner, models),
+        Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => lossy(inner, models),
         _ => false,
     }
 }
@@ -1138,7 +1177,7 @@ fn lossy(ty: &Ty, models: &Models) -> bool {
 /// Where a value of this type holds arrays with `uniqueItems` whose items are `lossy`, as an
 /// `rt::UniquePlan` expression; `None` when there are none. Those arrays are checked on the
 /// JSON as sent, before it is parsed into Rust types.
-fn unique_plan(ty: &Ty, c: &Constraints, models: &Models) -> Option<TokenStream> {
+pub fn unique_plan(ty: &Ty, c: &Constraints, models: &Models) -> Option<TokenStream> {
     let items = c.items.as_deref().cloned().unwrap_or_default();
     match resolve(ty, models) {
         Ty::Vec(inner) => {
@@ -1154,6 +1193,8 @@ fn unique_plan(ty: &Ty, c: &Constraints, models: &Models) -> Option<TokenStream>
             let nested = unique_plan(inner, &items, models)?;
             Some(quote!(&rt::UniquePlan::Map { values: #nested }))
         }
+        // `null` passes the plan's checks.
+        Ty::Nullable(inner) => unique_plan(inner, c, models),
         _ => None,
     }
 }
@@ -1238,7 +1279,7 @@ fn wire_fns(f: &Field, models: &Models) -> Option<TokenStream> {
 fn contains_float(ty: &Ty, models: &Models) -> bool {
     match resolve(ty, models) {
         Ty::F32 | Ty::F64 => true,
-        Ty::Vec(inner) | Ty::Map(inner) => contains_float(inner, models),
+        Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => contains_float(inner, models),
         _ => false,
     }
 }
@@ -1252,7 +1293,7 @@ fn may_need_validation(ty: &Ty, models: &Models) -> bool {
                 ModelKind::StringEnum { .. } | ModelKind::Const { .. } | ModelKind::IntEnum { .. }
             )
         ),
-        Ty::Vec(inner) | Ty::Map(inner) => may_need_validation(inner, models),
+        Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => may_need_validation(inner, models),
         _ => false,
     }
 }
@@ -1310,7 +1351,7 @@ fn default_accessor(f: &Field, models: &Models) -> Option<(TokenStream, TokenStr
     // Copy types are copied; the rest (boxed ones included) cloned.
     let copy = !f.boxed
         && match resolve(&f.ty, models) {
-            Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 => true,
+            Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::F32 | Ty::F64 => true,
             Ty::Format(format) => format.is_copy(),
             Ty::Named(n) => matches!(
                 models.get(n).map(|m| &m.kind),
@@ -1389,6 +1430,10 @@ fn default_expr(ty: &Ty, value: &serde_json::Value, models: &Models) -> TokenStr
         }
         (Ty::I64, v) if v.as_i64().is_some() => {
             let lit = Literal::i64_suffixed(v.as_i64().unwrap_or_default());
+            quote!(#lit)
+        }
+        (Ty::U64, v) if v.as_u64().is_some() => {
+            let lit = Literal::u64_suffixed(v.as_u64().unwrap_or_default());
             quote!(#lit)
         }
         (Ty::F32, v) if v.as_f64().is_some() => {

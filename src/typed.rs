@@ -23,6 +23,7 @@ pub fn keep_constrained_as_strings(api: &mut Api) {
                     || c.formats.iter().any(|f| *f != format.format());
                 text_checks.then_some(Ty::String)
             }
+            Ty::Nullable(inner) => Some(Ty::Nullable(Box::new(fix(inner, c, models, depth + 1)?))),
             Ty::Vec(inner) | Ty::Map(inner) => {
                 let items = c.items.as_deref().cloned().unwrap_or_default();
                 let inner = fix(inner, &items, models, depth + 1)?;
@@ -75,6 +76,15 @@ pub fn keep_constrained_as_strings(api: &mut Api) {
                 p.ty = ty;
             }
         }
+        if let Some(RequestBody {
+            kind: BodyKind::Json(ty),
+            constraints,
+            ..
+        }) = &mut op.body
+            && let Some(fixed) = fix(ty, constraints, &models, 0)
+        {
+            *ty = fixed;
+        }
     }
 }
 
@@ -85,7 +95,7 @@ pub fn used(api: &Api) -> BTreeSet<TypedFormat> {
             Ty::Format(format) => {
                 out.insert(*format);
             }
-            Ty::Vec(inner) | Ty::Map(inner) => walk(inner, out),
+            Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => walk(inner, out),
             _ => {}
         }
     }

@@ -1048,6 +1048,21 @@ pub fn check_params(errors: Vec<ValidationError>) -> Result<(), Problem> {
 /// 422 for JSON of the wrong shape or values that break the spec's constraints.
 #[doc(hidden)]
 pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &Bytes, required: bool) -> Result<Option<T>, Problem> {
+    json_body_with(headers, bytes, required, None, |_, _| {})
+}
+
+/// [`json_body`] for a body whose root schema has constraints of its own (`maxItems` on an
+/// array body, `pattern` on a string one): `check` adds their errors before the value's own,
+/// in the same `422`. `plan` checks `uniqueItems` on the JSON as sent, for items that lose
+/// part of it when parsed (see [`UniquePlan`]).
+#[doc(hidden)]
+pub fn json_body_with<T: DeserializeOwned + Validate>(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    required: bool,
+    plan: Option<&'static UniquePlan>,
+    check: impl FnOnce(&T, &mut Vec<ValidationError>),
+) -> Result<Option<T>, Problem> {
     if bytes.is_empty() {
         return if required {
             Err(Problem::new(ProblemKind::MissingBody, StatusCode::BAD_REQUEST, "request body is required"))
@@ -1064,9 +1079,26 @@ pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &By
     if !(media == "application/json" || media.ends_with("+json")) {
         return Err(Problem::new(ProblemKind::UnsupportedMediaType, StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("expected a JSON request body, got `{media}`")));
     }
+    if let Some(plan) = plan {
+        let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
+        if let Err((path, message)) = plan.check(&raw) {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            let mut problem = Problem::new(ProblemKind::BodyMismatch, StatusCode::UNPROCESSABLE_ENTITY, "request body does not match the schema");
+            problem.errors.push(shape_error(format!("body{}", dotted(&path)), Location::Body, segments, message));
+            return Err(problem);
+        }
+    }
     let value: T = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
     let mut errors = Vec::new();
+    check(&value, &mut errors);
+    let checked = errors.len();
     value.validate_at(&Path::Body, &mut errors);
+    if checked > 0 {
+        // Both see a root float (or floats in a root array) that isn't finite: report it once.
+        let mut seen = std::collections::HashSet::new();
+        errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+    }
     if !errors.is_empty() {
         let mut problem = Problem::new(ProblemKind::InvalidBody, StatusCode::UNPROCESSABLE_ENTITY, "request body failed validation");
         problem.errors = errors;

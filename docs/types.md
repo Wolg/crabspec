@@ -9,7 +9,8 @@ Every schema in `components/schemas` becomes a type in `api/models/`, one file e
 | `string` | `String` |
 | `boolean` | `bool` |
 | `integer` with `format: int32`, `int16`, `int8`, `uint8`, `uint16` | `i32`, with the format's range enforced |
-| other `integer` (`int64`, `uint32`, `uint64`, none) | `i64` |
+| `integer` with `format: uint64` | `u64` (0 to 18446744073709551615) |
+| other `integer` (`int64`, `uint32`, none) | `i64` |
 | `number` with `format: float` | `f32` |
 | other `number` | `f64` |
 | no type, or an untyped schema | `serde_json::Value` |
@@ -58,6 +59,8 @@ Required and nullable are separate in the spec, and crabspec keeps all four comb
 | optional, nullable | `rt::Presence<T>` | `Absent` | `Null` |
 
 The optional nullable case keeps "absent" and `null` apart (a value is `Presence::Value(v)`), which is what JSON merge-patch bodies need. `value()`, `into_value()`, `patch(&mut Option<T>)` and `merge(&mut Presence<T>)` cover the usual cases.
+
+Nullable array items and map values (`items: {type: [string, "null"]}`, `nullable: true`, or `anyOf` with `{type: "null"}`) are `Option<T>`: `Vec<Option<String>>`, `HashMap<String, Option<i64>>`. The item's constraints apply to the items that aren't `null`, and for `uniqueItems` `null` is one more value (`[null, null]` repeats). Query, header, path and cookie arrays can't carry `null`: there the items stay `T`, with a warning.
 
 ### Defaults
 
@@ -111,7 +114,8 @@ When a schema has `readOnly` or `writeOnly` properties, the request and response
 - A schema with a `discriminator`, extended by others through `allOf`, becomes an enum of the subtypes: `enum Pet { Cat(Cat), Dog(Dog) }`. This follows TypeSpec's convention for inheritance. Each subtype also serializes correctly on its own, tag included.
 - `oneOf`/`anyOf` with a discriminator becomes a tagged enum when every member is a `$ref`. Inline members make it fall back to an untagged enum, with a warning.
 - `oneOf`/`anyOf` without one becomes an untagged enum. A value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant. This validation-aware choice applies through three levels of nested unions; deeper than that, the first variant that parses wins.
-- `allOf` without a discriminator merges the members' properties into one struct.
+- `oneOf` is exclusive in JSON Schema (exactly one variant may match); crabspec doesn't check that. Where two variants can clearly match the same value (two objects without a required property that tells them apart, an integer next to a number, a free-form object next to another object), it warns with `oneof-ambiguous`.
+- `allOf` without a discriminator merges the members' properties into one struct. When two members define the same property, the last definition is used; if that drops a constraint of an earlier one (`maxLength: 5`, then a plain `string`), crabspec warns with `allof-overlap`.
 
 ## Recursion
 

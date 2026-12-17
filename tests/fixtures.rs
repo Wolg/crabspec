@@ -1510,3 +1510,152 @@ fn extra_specs_compile() {
         generate_and_check_file(&name, &spec, "");
     }
 }
+
+/// Constraints on a request body's root, nullable array items and `uint64`, on the wire.
+#[test]
+fn root_bodies_behave() {
+    run_in_generated_crate(
+        "root-bodies",
+        "wire",
+        r###"
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use root_bodies::models::*;
+use root_bodies::rt::{self, Ctx};
+use root_bodies::server::*;
+use tower::ServiceExt;
+
+struct App;
+
+impl DefaultApi for App {
+    type Error = rt::Error;
+    async fn put_tags(&self, _: Ctx, _: PutTagsRequest) -> Result<PutTagsResponse, Self::Error> { Ok(PutTagsResponse::no_content()) }
+    async fn put_alias_tags(&self, _: Ctx, _: PutAliasTagsRequest) -> Result<PutAliasTagsResponse, Self::Error> { Ok(PutAliasTagsResponse::no_content()) }
+    async fn put_code(&self, _: Ctx, _: PutCodeRequest) -> Result<PutCodeResponse, Self::Error> { Ok(PutCodeResponse::no_content()) }
+    async fn put_count(&self, _: Ctx, _: PutCountRequest) -> Result<PutCountResponse, Self::Error> { Ok(PutCountResponse::no_content()) }
+    async fn put_scores(&self, _: Ctx, _: PutScoresRequest) -> Result<PutScoresResponse, Self::Error> { Ok(PutScoresResponse::no_content()) }
+    async fn put_points(&self, _: Ctx, _: PutPointsRequest) -> Result<PutPointsResponse, Self::Error> { Ok(PutPointsResponse::no_content()) }
+    async fn put_slots(&self, _: Ctx, request: PutSlotsRequest) -> Result<PutSlotsResponse, Self::Error> { Ok(PutSlotsResponse::ok(request.body)) }
+    async fn put_big(&self, _: Ctx, request: PutBigRequest) -> Result<PutBigResponse, Self::Error> { Ok(PutBigResponse::ok(request.body)) }
+}
+
+/// `(status, body)` for a JSON `POST`.
+async fn post(uri: &str, json: &str) -> (StatusCode, serde_json::Value) {
+    let request = Request::post(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(json.to_string()))
+        .unwrap();
+    let response = router(Arc::new(App)).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+}
+
+/// The `(path, message)` pairs of a rejection.
+async fn errors(uri: &str, json: &str) -> (StatusCode, Vec<(String, String)>) {
+    let (status, body) = post(uri, json).await;
+    let errors = body["errors"].as_array().cloned().unwrap_or_default();
+    let pairs = errors
+        .iter()
+        .map(|e| (e["path"].as_str().unwrap().to_string(), e["message"].as_str().unwrap().to_string()))
+        .collect();
+    (status, pairs)
+}
+
+#[tokio::test]
+async fn root_array_constraints_are_enforced() {
+    assert_eq!(post("/tags", r#"["a", "b"]"#).await.0, StatusCode::NO_CONTENT);
+    let (status, errs) = errors("/tags", "[]").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0].0, "body");
+    let (_, errs) = errors("/tags", r#"["a", "b", "c", "d"]"#).await;
+    assert_eq!(errs[0].0, "body");
+    let (_, errs) = errors("/tags", r#"["a", "a"]"#).await;
+    assert_eq!(errs, vec![("body".to_string(), "must not contain duplicates: items 0 and 1 are equal".to_string())]);
+    let (status, errs) = errors("/tags", r#"["a", "toolong"]"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0].0, "body[1]");
+}
+
+#[tokio::test]
+async fn constraints_of_a_referenced_root_alias_are_enforced() {
+    assert_eq!(post("/alias-tags", r#"["a", "b"]"#).await.0, StatusCode::NO_CONTENT);
+    let (status, errs) = errors("/alias-tags", r#"["a", "b", "c"]"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0].0, "body");
+}
+
+#[tokio::test]
+async fn root_scalar_constraints_are_enforced() {
+    assert_eq!(post("/code", r#""ABC""#).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(errors("/code", r#""abc""#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post("/count", "4").await.0, StatusCode::NO_CONTENT);
+    for bad in ["0", "12", "3"] {
+        let (status, errs) = errors("/count", bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(errs[0].0, "body");
+    }
+}
+
+#[tokio::test]
+async fn root_map_values_are_checked() {
+    assert_eq!(post("/scores", r#"{"a": 1}"#).await.0, StatusCode::NO_CONTENT);
+    let (status, errs) = errors("/scores", r#"{"a": 1, "b": -1}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0].0, "body.b");
+}
+
+#[tokio::test]
+async fn root_unique_objects_compare_as_sent() {
+    assert_eq!(post("/points", r#"[{"x": 1}, {"x": 1, "y": 2}]"#).await.0, StatusCode::NO_CONTENT);
+    let (status, errs) = errors("/points", r#"[{"x": 1}, {"x": 2}, {"x": 1}]"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0], ("body".to_string(), "must not contain duplicates: items 0 and 2 are equal".to_string()));
+}
+
+#[tokio::test]
+async fn nullable_items_accept_null() {
+    let sent = r#"{"names": ["ab", null], "ratios": [1.5, null], "points": [{"x": 1}, null], "labels": {"a": null, "b": "xyz"}}"#;
+    let (status, body) = post("/slots", sent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::from_str::<serde_json::Value>(sent).unwrap());
+    let slots: Slots = serde_json::from_str(sent).unwrap();
+    assert_eq!(slots.names, Some(vec![Some("ab".to_string()), None]));
+}
+
+#[tokio::test]
+async fn nullable_items_keep_their_constraints() {
+    // Item constraints apply to the other items.
+    let (status, errs) = errors("/slots", r#"{"names": ["a", null]}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errs[0].0, "body.names[0]");
+    let (_, errs) = errors("/slots", r#"{"labels": {"a": "toolong"}}"#).await;
+    assert_eq!(errs[0].0, "body.labels.a");
+    // `null` is one value for `uniqueItems`.
+    for dup in [r#"{"names": [null, "ab", null]}"#, r#"{"ratios": [null, null]}"#, r#"{"points": [null, null]}"#] {
+        assert_eq!(errors("/slots", dup).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{dup}");
+    }
+    assert_eq!(post("/slots", r#"{"names": [null, "ab"], "ratios": [null, 1.0]}"#).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn uint64_takes_the_whole_unsigned_range() {
+    let sent = r#"{"id": 18446744073709551615, "ids": [18446744073709551615, 1]}"#;
+    let (status, body) = post("/big", sent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], serde_json::json!(18446744073709551615u64));
+    assert_eq!(errors("/big", r#"{"id": -1}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(errors("/big", r#"{"id": 18446744073709551616}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, errs) = errors("/big", r#"{"limit": 18446744073709551001}"#).await;
+    assert_eq!(errs[0].0, "body.limit");
+    assert_eq!(errors("/big", r#"{"even": 18446744073709551615}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post("/big", r#"{"even": 18446744073709551614}"#).await.0, StatusCode::OK);
+    assert_eq!(errors("/big", r#"{"ids": [18446744073709551615, 18446744073709551615]}"#).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let big: Big = serde_json::from_str("{}").unwrap();
+    assert_eq!(big.limit_or_default(), 18446744073709550000u64);
+}
+"###,
+    );
+}

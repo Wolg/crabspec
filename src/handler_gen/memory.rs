@@ -63,7 +63,9 @@ fn kind(config: &Map<String, Value>) -> Result<Kind, String> {
 /// enums and constants (through aliases).
 fn supported_ty(ty: &Ty, models: &Models) -> bool {
     match crate::emit_models::resolve(ty, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 | Ty::Format(_) => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::F32 | Ty::F64 | Ty::Format(_) => {
+            true
+        }
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(

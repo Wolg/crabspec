@@ -94,6 +94,7 @@ fn unique_key(value: &Value, ty: &Ty, models: &Models, depth: usize) -> String {
     }
     match (resolve(ty, models), value) {
         (Ty::Format(format), Value::String(s)) => held_format(*format, s),
+        (Ty::Nullable(inner), _) => unique_key(value, inner, models, depth + 1),
         (Ty::Vec(inner), Value::Array(items)) => {
             let keys: Vec<String> = items
                 .iter()
@@ -170,6 +171,7 @@ fn as_held(value: &Value, ty: &Ty, models: &Models, depth: usize) -> Value {
             .as_f64()
             .and_then(serde_json::Number::from_f64)
             .map_or_else(|| value.clone(), Value::Number),
+        (Ty::Nullable(inner), _) => as_held(value, inner, models, depth + 1),
         (Ty::Vec(inner), Value::Array(items)) => Value::Array(
             items
                 .iter()
@@ -223,7 +225,7 @@ pub fn check(
         return Err("it is nested too deeply".into());
     }
     if value.is_null() {
-        return if nullable || matches!(resolve(ty, models), Ty::Json) {
+        return if nullable || matches!(resolve(ty, models), Ty::Json | Ty::Nullable(_)) {
             Ok(())
         } else {
             Err("null isn't allowed".into())
@@ -231,6 +233,7 @@ pub fn check(
     }
     match resolve(ty, models) {
         Ty::Json => Ok(()),
+        Ty::Nullable(inner) => check(value, inner, false, c, models, depth + 1),
         Ty::Bool => value
             .is_boolean()
             .then_some(())
@@ -248,11 +251,20 @@ pub fn check(
             }
             check_string(s, c)
         }
-        Ty::I32 | Ty::I64 => {
+        Ty::I32 | Ty::I64 | Ty::U64 => {
             // Strict, as the generated code is: `3.0` doesn't deserialize into an integer.
-            let n = value.as_i64().ok_or("not an integer (or out of range)")?;
-            if matches!(resolve(ty, models), Ty::I32) && i32::try_from(n).is_err() {
-                return Err("out of range for a 32-bit integer".into());
+            let n = value
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| value.as_u64().map(i128::from))
+                .ok_or("not an integer (or out of range)")?;
+            let fits = match resolve(ty, models) {
+                Ty::I32 => i32::try_from(n).is_ok(),
+                Ty::I64 => i64::try_from(n).is_ok(),
+                _ => u64::try_from(n).is_ok(),
+            };
+            if !fits {
+                return Err("out of range for its integer type".into());
             }
             check_integer(n, c)
         }
@@ -321,7 +333,7 @@ pub fn check(
                     if !variants.iter().any(|(v, _)| *v == n) {
                         return Err(format!("not one of {name}'s values"));
                     }
-                    check_integer(n, c)
+                    check_integer(i128::from(n), c)
                 }
                 ModelKind::Struct {
                     fields,
@@ -397,8 +409,8 @@ fn check_string(s: &str, c: &Constraints) -> Result<(), String> {
     Ok(())
 }
 
-fn check_integer(n: i64, c: &Constraints) -> Result<(), String> {
-    let v = i128::from(n);
+fn check_integer(n: i128, c: &Constraints) -> Result<(), String> {
+    let v = n;
     let below = |bound: i128, exclusive: bool| v < bound || (exclusive && v == bound);
     let above = |bound: i128, exclusive: bool| v > bound || (exclusive && v == bound);
     let fails_min = match (c.exact_minimum, c.minimum) {
@@ -417,7 +429,7 @@ fn check_integer(n: i64, c: &Constraints) -> Result<(), String> {
     for d in &c.multiple_of {
         let ok = match d.exact {
             Some(m) => m != 0 && v % m == 0,
-            None => decimal_multiple((u128::from(n.unsigned_abs()), 0), decimal(d.value)),
+            None => decimal_multiple((n.unsigned_abs(), 0), decimal(d.value)),
         };
         if !ok {
             return Err(format!("not a multiple of {}", d.value));

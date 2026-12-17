@@ -219,7 +219,7 @@ macro_rules! leaf {
         }
     )*};
 }
-leaf!(String, bool, i32, i64, serde_json::Value);
+leaf!(String, bool, i32, i64, u64, serde_json::Value);
 
 // JSON like `1e39` decodes to infinity in an `f32`: a float is valid only when finite. (This
 // covers floats at a body's root and inside root arrays and maps; model fields check their
@@ -352,14 +352,14 @@ pub fn check_number(
 #[doc(hidden)]
 pub fn check_integer(
     path: &Path<'_>,
-    value: i64,
+    value: impl Into<i128>,
     min: Option<i128>,
     max: Option<i128>,
     exclusive_min: bool,
     exclusive_max: bool,
     errors: &mut Vec<ValidationError>,
 ) {
-    let value = i128::from(value);
+    let value: i128 = value.into();
     if let Some(min) = min.filter(|&min| value < min || (exclusive_min && value == min)) {
         let word = if exclusive_min { "greater than" } else { "at least" };
         push_as(errors, path, ErrorCode::Minimum, format!("must be {word} {min}"));
@@ -642,8 +642,8 @@ impl FormatType for Vec<u8> {
 
 /// `multipleOf` with an integral divisor, on an integer: exact.
 #[doc(hidden)]
-pub fn check_multiple_of_integer(path: &Path<'_>, value: i64, divisor: i128, errors: &mut Vec<ValidationError>) {
-    if divisor != 0 && i128::from(value) % divisor != 0 {
+pub fn check_multiple_of_integer(path: &Path<'_>, value: impl Into<i128>, divisor: i128, errors: &mut Vec<ValidationError>) {
+    if divisor != 0 && value.into() % divisor != 0 {
         push_as(errors, path, ErrorCode::MultipleOf, format!("must be a multiple of {divisor}"));
     }
 }
@@ -667,8 +667,8 @@ pub fn check_multiple_of_f32(path: &Path<'_>, value: f32, divisor: f64, errors: 
 
 /// `multipleOf` with a fractional divisor on an integer (`multipleOf: 0.5`), exactly.
 #[doc(hidden)]
-pub fn check_integer_multiple_of(path: &Path<'_>, value: i64, divisor: f64, errors: &mut Vec<ValidationError>) {
-    if !decimal_multiple((u128::from(value.unsigned_abs()), 0), decimal(&format!("{divisor:e}"))) {
+pub fn check_integer_multiple_of(path: &Path<'_>, value: impl Into<i128>, divisor: f64, errors: &mut Vec<ValidationError>) {
+    if !decimal_multiple((value.into().unsigned_abs(), 0), decimal(&format!("{divisor:e}"))) {
         push_as(errors, path, ErrorCode::MultipleOf, format!("must be a multiple of {}", shortest(divisor)));
     }
 }
@@ -2507,6 +2507,21 @@ pub fn check_params(errors: Vec<ValidationError>) -> Result<(), Problem> {
 /// 422 for JSON of the wrong shape or values that break the spec's constraints.
 #[doc(hidden)]
 pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &Bytes, required: bool) -> Result<Option<T>, Problem> {
+    json_body_with(headers, bytes, required, None, |_, _| {})
+}
+
+/// [`json_body`] for a body whose root schema has constraints of its own (`maxItems` on an
+/// array body, `pattern` on a string one): `check` adds their errors before the value's own,
+/// in the same `422`. `plan` checks `uniqueItems` on the JSON as sent, for items that lose
+/// part of it when parsed (see [`UniquePlan`]).
+#[doc(hidden)]
+pub fn json_body_with<T: DeserializeOwned + Validate>(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    required: bool,
+    plan: Option<&'static UniquePlan>,
+    check: impl FnOnce(&T, &mut Vec<ValidationError>),
+) -> Result<Option<T>, Problem> {
     if bytes.is_empty() {
         return if required {
             Err(Problem::new(ProblemKind::MissingBody, StatusCode::BAD_REQUEST, "request body is required"))
@@ -2523,9 +2538,26 @@ pub fn json_body<T: DeserializeOwned + Validate>(headers: &HeaderMap, bytes: &By
     if !(media == "application/json" || media.ends_with("+json")) {
         return Err(Problem::new(ProblemKind::UnsupportedMediaType, StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("expected a JSON request body, got `{media}`")));
     }
+    if let Some(plan) = plan {
+        let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
+        if let Err((path, message)) = plan.check(&raw) {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            let mut problem = Problem::new(ProblemKind::BodyMismatch, StatusCode::UNPROCESSABLE_ENTITY, "request body does not match the schema");
+            problem.errors.push(shape_error(format!("body{}", dotted(&path)), Location::Body, segments, message));
+            return Err(problem);
+        }
+    }
     let value: T = serde_json::from_slice(bytes).map_err(|e| body_error::<T>(bytes, e))?;
     let mut errors = Vec::new();
+    check(&value, &mut errors);
+    let checked = errors.len();
     value.validate_at(&Path::Body, &mut errors);
+    if checked > 0 {
+        // Both see a root float (or floats in a root array) that isn't finite: report it once.
+        let mut seen = std::collections::HashSet::new();
+        errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+    }
     if !errors.is_empty() {
         let mut problem = Problem::new(ProblemKind::InvalidBody, StatusCode::UNPROCESSABLE_ENTITY, "request body failed validation");
         problem.errors = errors;

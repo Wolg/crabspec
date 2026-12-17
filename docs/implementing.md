@@ -93,6 +93,16 @@ By the time your method runs, everything in the request has passed the spec's ch
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
 
+### Upgrading to 0.4.0: requests that are now rejected or typed differently
+
+0.4.0 enforces more of the spec. Requests that broke it and used to reach your handler are now rejected, and some types changed:
+
+- **Constraints on a request body's root** are checked: an array body's `minItems`/`maxItems`/`uniqueItems` and item constraints, a map body's value constraints, a scalar body's `minLength`/`pattern`/`format`/`minimum`/`multipleOf`..., including those of a `$ref`'d alias. Breaking them is a `422` at `body` (or `body[3]`, `body.key`).
+- **Nullable array items and map values** are `Option<T>` (`Vec<Option<String>>`) instead of `T`. `null` items, rejected before, are accepted; code that builds or reads these collections needs `Some(..)`/`Option` handling.
+- **`format: uint64`** is `u64` instead of `i64`: values up to 18446744073709551615 are accepted (they were rejected above `i64::MAX`), and fields, parameters and defaults change type.
+- New warnings, `allof-overlap` and `oneof-ambiguous` (`ignored-constraint`), can make `--strict` fail on a spec that passed; `oneof-ambiguous` replaces `union-untagged` for the unions it flags.
+- `rt::check_integer`, `rt::check_multiple_of_integer` and `rt::check_integer_multiple_of` take any integer (`impl Into<i128>`) instead of `i64`; `rt::json_body_with` is new.
+
 ### Upgrading: breaking changes in `rt`
 
 Rejections became data for [your own error format](validation.md#your-own-error-format), which changed three `rt` items:

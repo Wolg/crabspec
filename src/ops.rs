@@ -313,6 +313,7 @@ fn lower_params(
             &format!("{type_prefix}{}", pascal(name)),
             Dir::Read,
         );
+        let ty = non_null_items(l, ty, &format!("{type_prefix}: parameter `{name}`"), &ptr);
         if location == ParamLocation::Path
             && p.get("required").and_then(Value::as_bool) != Some(true)
         {
@@ -361,6 +362,29 @@ fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &V
         .or_else(|| content.iter().next())
 }
 
+/// Parameters and headers are text: an array of them can't hold `null` items. Nullable items
+/// (`Option<T>`, see `Ty::Nullable`) are read as plain items instead, with a warning.
+fn non_null_items(l: &mut Lowerer, ty: Ty, what: &str, ptr: &str) -> Ty {
+    match crate::emit_models::resolve(&ty, &l.models) {
+        Ty::Vec(item) => match item.as_ref() {
+            Ty::Nullable(inner) => {
+                let inner = inner.as_ref().clone();
+                l.warn_once(
+                    crate::diagnostics::Diagnostic::new(
+                        "array-nullable-items",
+                        crate::diagnostics::Impact::RejectsValidInput,
+                        format!("{what}: nullable array items aren't supported in parameters and headers; an empty or `null` item is rejected"),
+                    )
+                    .at(ptr),
+                );
+                Ty::Vec(Box::new(inner))
+            }
+            _ => ty,
+        },
+        _ => ty,
+    }
+}
+
 fn lower_body(
     l: &mut Lowerer,
     doc: &Value,
@@ -374,6 +398,7 @@ fn lower_body(
         .get("required")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let mut constraints = Constraints::default();
     let kind = match body
         .get("content")
         .and_then(Value::as_object)
@@ -384,7 +409,8 @@ fn lower_body(
             let ptr = format!("{body_ptr}/content/{}/schema", escape(media));
             let name = component_name(&body_ptr, "/components/requestBodies/")
                 .unwrap_or_else(|| format!("{type_prefix}Body"));
-            let (ty, _, _) = l.ty_of(&schema, &ptr, &name, Dir::Write);
+            let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Write);
+            constraints = c;
             BodyKind::Json(ty)
         }
         Some((media, _)) => {
@@ -400,7 +426,11 @@ fn lower_body(
         }
         None => BodyKind::Raw("application/octet-stream".into()),
     };
-    RequestBody { kind, required }
+    RequestBody {
+        kind,
+        required,
+        constraints,
+    }
 }
 
 fn lower_responses(
@@ -490,6 +520,12 @@ fn lower_responses(
                     &format!("{header_ptr}/schema"),
                     &format!("{type_prefix}{}", pascal(name)),
                     Dir::Read,
+                );
+                let ty = non_null_items(
+                    l,
+                    ty,
+                    &format!("{type_prefix}: response header `{name}`"),
+                    &header_ptr,
                 );
                 headers.push(ResponseHeader {
                     ident: unique(&snake(name), &mut idents),
