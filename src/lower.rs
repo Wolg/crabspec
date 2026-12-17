@@ -73,6 +73,14 @@ impl<'a> Lowerer<'a> {
         lowerer
     }
 
+    /// Records a warning unless the same one was already recorded (a schema is lowered once
+    /// per view, and a shared one at every use).
+    pub fn warn_once(&mut self, diagnostic: crate::diagnostics::Diagnostic) {
+        if !self.warnings.contains(&diagnostic) {
+            self.warnings.push(diagnostic);
+        }
+    }
+
     fn component_pointers(&self) -> Vec<String> {
         self.doc
             .pointer("/components/schemas")
@@ -280,7 +288,7 @@ impl<'a> Lowerer<'a> {
                     "{name}: discriminated union has inline members; treating it as untagged"
                 )).at(ptr));
             }
-            return self.untagged(&members, ptr, key, name, dir);
+            return self.untagged(&members, ptr, key, name, dir, tag.is_some());
         }
 
         if let Some(Value::Array(values)) = s.get("enum") {
@@ -369,7 +377,13 @@ impl<'a> Lowerer<'a> {
         key: &str,
         name: &str,
         dir: Dir,
+        discriminated: bool,
     ) -> ModelKind {
+        // An untagged `oneOf` takes the first variant that parses: where two variants can match
+        // one value, it accepts what `oneOf` rejects.
+        let ambiguous = (key == "oneOf" && !discriminated)
+            .then(|| crate::overlap::oneof_ambiguity(self.doc, members))
+            .flatten();
         let mut idents = HashSet::new();
         let mut variants: Vec<UntaggedVariant> = members
             .iter()
@@ -391,11 +405,12 @@ impl<'a> Lowerer<'a> {
                 let base = match &ty {
                     Ty::Named(n) => n.clone(),
                     Ty::String => "String".into(),
-                    Ty::I32 | Ty::I64 => "Integer".into(),
+                    Ty::I32 | Ty::I64 | Ty::U64 => "Integer".into(),
                     Ty::F32 | Ty::F64 => "Number".into(),
                     Ty::Bool => "Boolean".into(),
                     Ty::Vec(_) => "Array".into(),
                     Ty::Map(_) => "Object".into(),
+                    Ty::Nullable(_) => "Nullable".into(),
                     Ty::Json => "Any".into(),
                     Ty::Format(f) => match f.format() {
                         StringFormat::DateTime => "DateTime",
@@ -417,7 +432,13 @@ impl<'a> Lowerer<'a> {
             .collect();
         // serde tries untagged variants in order: keep "any JSON" last so it can't shadow others.
         variants.sort_by_key(|v| v.ty == Ty::Json);
-        if key == "anyOf"
+        if let Some((a, b, reason)) = ambiguous {
+            self.warn_once(crate::diagnostics::Diagnostic::new("oneof-ambiguous", crate::diagnostics::Impact::IgnoredConstraint, format!(
+                "{name}: `oneOf` variants {} and {} can match the same value ({reason}); the first that parses wins, so a value matching both is accepted instead of rejected",
+                a + 1,
+                b + 1
+            )).at(ptr));
+        } else if key == "anyOf"
             || variants
                 .iter()
                 .filter(|v| matches!(v.ty, Ty::Named(_)))
@@ -476,10 +497,30 @@ impl<'a> Lowerer<'a> {
                 .collect();
             return ModelKind::StringEnum { variants };
         }
-        if values
-            .iter()
-            .all(|v| v.as_i64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0))
-        {
+        // Integers an `i64` holds exactly (a float such as `1e3` only up to 2^53).
+        let exact_i64 = |v: &Value| {
+            v.as_i64().or_else(|| {
+                v.as_f64()
+                    .filter(|f| f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_992.0)
+                    .map(|f| f as i64)
+            })
+        };
+        let integral =
+            |v: &Value| v.as_u64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0);
+        if values.iter().all(|v| integral(v)) && !values.iter().all(|v| exact_i64(v).is_some()) {
+            // An integer enum is an `i64`; rather than change a value, keep the type and
+            // report the enum as not enforced.
+            self.warnings.push(
+                crate::diagnostics::Diagnostic::new(
+                    "enum-integer-range",
+                    crate::diagnostics::Impact::IgnoredConstraint,
+                    format!("{name}: enum has integers beyond the 64-bit signed range; any integer of the type is accepted"),
+                ),
+            );
+            let all_unsigned = values.iter().all(|v| v.as_u64().is_some());
+            return ModelKind::Alias(if all_unsigned { Ty::U64 } else { Ty::F64 });
+        }
+        if values.iter().all(|v| exact_i64(v).is_some()) {
             let names = ["x-enum-varnames", "x-enumNames"]
                 .iter()
                 .find_map(|k| s.get(*k).and_then(Value::as_array))
@@ -494,7 +535,7 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
-                    let n = v.as_i64().unwrap_or_else(|| v.as_f64().unwrap() as i64);
+                    let n = exact_i64(v).expect("checked above");
                     let base = match names.as_ref().and_then(|names| names.get(i)) {
                         Some(name) => variant_name(name),
                         None if n < 0 => format!("Minus{}", -n),
@@ -538,6 +579,7 @@ impl<'a> Lowerer<'a> {
         let mut required: HashSet<String> = HashSet::new();
         let mut additional: Option<(Value, String)> = None;
         let mut closed = false;
+        let mut overlaps = Vec::new();
         let mut visited = HashSet::new();
         self.collect_fields(
             s,
@@ -547,9 +589,20 @@ impl<'a> Lowerer<'a> {
                 required: &mut required,
                 additional: &mut additional,
                 closed: &mut closed,
+                overlaps: &mut overlaps,
             },
             &mut visited,
         );
+        for (wire, earlier, later) in overlaps {
+            self.warn_once(
+                crate::diagnostics::Diagnostic::new(
+                    "allof-overlap",
+                    crate::diagnostics::Impact::IgnoredConstraint,
+                    format!("property `{wire}` is defined by more than one `allOf` member; the definition at {later} replaces the one at {earlier}, whose constraints are not enforced"),
+                )
+                .at(later),
+            );
+        }
 
         let mut idents = HashSet::new();
         if additional.is_some() {
@@ -592,9 +645,9 @@ impl<'a> Lowerer<'a> {
         }
         let (additional, additional_constraints) = match additional {
             Some((schema, ap_ptr)) => {
-                let (ty, _, constraints) =
+                let (ty, nullable, constraints) =
                     self.ty_of(&schema, &ap_ptr, &format!("{name}Value"), dir);
-                (Some(ty), constraints)
+                (Some(nullable_ty(ty, nullable)), constraints)
             }
             None => (None, Constraints::default()),
         };
@@ -639,10 +692,14 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(Value::Object(own)) = s.get("properties") {
             for (wire, schema) in own {
-                out.props.insert(
-                    wire.clone(),
-                    (schema.clone(), format!("{ptr}/properties/{}", escape(wire))),
-                );
+                let prop_ptr = format!("{ptr}/properties/{}", escape(wire));
+                if let Some((earlier, earlier_ptr)) = out.props.get(wire)
+                    && crate::overlap::allof_drops(self.doc, earlier, schema)
+                {
+                    out.overlaps
+                        .push((wire.clone(), earlier_ptr.clone(), prop_ptr.clone()));
+                }
+                out.props.insert(wire.clone(), (schema.clone(), prop_ptr));
             }
         }
         if let Some(Value::Array(req)) = s.get("required") {
@@ -766,7 +823,9 @@ impl<'a> Lowerer<'a> {
             Some("boolean") => Ty::Bool,
             Some("integer") => match str_field(s, "format") {
                 Some("int32" | "int16" | "int8" | "uint8" | "uint16") => Ty::I32,
-                // uint32 does not fit in i32; uint64 beyond i64::MAX is not supported.
+                // Beyond `i64::MAX`, up to `u64::MAX`.
+                Some("uint64") => Ty::U64,
+                // uint32 does not fit in i32.
                 _ => Ty::I64,
             },
             Some("number") => match str_field(s, "format") {
@@ -777,22 +836,19 @@ impl<'a> Lowerer<'a> {
                 let items = s.get("items").cloned().unwrap_or(Value::Bool(true));
                 let (item, item_nullable, _) =
                     self.ty_of(&items, &format!("{ptr}/items"), &format!("{hint}Item"), dir);
-                if item_nullable {
-                    self.warnings.push(crate::diagnostics::Diagnostic::new("array-nullable-items", crate::diagnostics::Impact::RejectsValidInput, format!("{hint}: nullable array items are not supported yet; null items will be rejected")).at(ptr));
-                }
-                Ty::Vec(Box::new(item))
+                Ty::Vec(Box::new(nullable_ty(item, item_nullable)))
             }
             Some("object") | None
                 if s.get("additionalProperties").is_some_and(Value::is_object) =>
             {
                 let ap = &s["additionalProperties"];
-                let (value, _, _) = self.ty_of(
+                let (value, value_nullable, _) = self.ty_of(
                     ap,
                     &format!("{ptr}/additionalProperties"),
                     &format!("{hint}Value"),
                     dir,
                 );
-                Ty::Map(Box::new(value))
+                Ty::Map(Box::new(nullable_ty(value, value_nullable)))
             }
             Some("object") => Ty::Map(Box::new(Ty::Json)),
             _ => Ty::Json,
@@ -1026,10 +1082,20 @@ impl<'a> Lowerer<'a> {
 }
 
 /// Every model named anywhere inside a type, including inside `Vec`s and maps.
+/// An array item's or map value's type, as `Option<T>` when it may be `null`. Any JSON
+/// already holds `null`.
+fn nullable_ty(ty: Ty, nullable: bool) -> Ty {
+    if nullable && ty != Ty::Json {
+        Ty::Nullable(Box::new(ty))
+    } else {
+        ty
+    }
+}
+
 fn named_in(ty: &Ty) -> Vec<String> {
     match ty {
         Ty::Named(n) => vec![n.clone()],
-        Ty::Vec(inner) | Ty::Map(inner) => named_in(inner),
+        Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => named_in(inner),
         _ => Vec::new(),
     }
 }
@@ -1061,6 +1127,9 @@ struct Collected<'a> {
     required: &'a mut HashSet<String>,
     additional: &'a mut Option<(Value, String)>,
     closed: &'a mut bool,
+    /// `(property, earlier pointer, later pointer)` for each property an `allOf` member
+    /// redefines in a way that drops the earlier definition's constraints.
+    overlaps: &'a mut Vec<(String, String, String)>,
 }
 
 /// `{type: object, additionalProperties: false}` without properties: only `{}` is valid, so
@@ -1133,8 +1202,7 @@ pub fn constraints(s: &Value) -> Constraints {
         (Some("integer" | "number"), Some("uint8")) => Some((0, 255)),
         (Some("integer" | "number"), Some("uint16")) => Some((0, 65535)),
         (Some("integer" | "number"), Some("uint32")) => Some((0, 4294967295)),
-        // Stored in an i64.
-        (Some("integer" | "number"), Some("uint64")) => Some((0, i128::from(i64::MAX))),
+        (Some("integer" | "number"), Some("uint64")) => Some((0, i128::from(u64::MAX))),
         _ => None,
     };
     // Intersect with explicit bounds: `uint8` with `minimum: -100` still can't go below 0.

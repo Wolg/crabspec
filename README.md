@@ -200,13 +200,12 @@ crabspec is **v0.3 and experimental**. Expect breaking changes. Not supported ye
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.
-  - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these.
+  - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these (`oneof-ambiguous` where two variants clearly overlap).
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
   - Body-field defaults aren't filled in: fields stay `Option`, and `<field>_or_default()` returns the default, so "left out" stays distinguishable (a partial `PUT` or a `PATCH` needs that).
 - **Validation not enforced yet:**
-  - Constraints directly on a request body's root schema.
-  - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected.
+  - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected (warned as `allof-overlap`).
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.
 

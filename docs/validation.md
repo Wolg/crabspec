@@ -24,11 +24,10 @@ Requests are checked against the spec before your handler runs. A request that f
   - `uri`: an absolute RFC 3986 URI: a scheme, then an optional `//authority` (user info, a host name, IPv4 address or `[IPv6]` literal, a numeric port), a path, a query and a fragment, each made of the characters RFC 3986 allows there, with valid `%XX` escapes. ASCII only, so internationalized URIs (`iri`) fail; relative references (`/a/b`) fail too.
   - `byte`: base64 as RFC 4648 defines it: the standard alphabet (`+`, `/`), padded with `=` to a multiple of 4 characters, no line breaks or spaces, and the bits a padded end leaves over must be zero (`Zg==`, not `Zh==`), so every byte string has one encoding.
 
-These checks apply to parameters and to model properties: on a field, next to a `$ref` (they add to the referenced schema's), on array items and map values, at any depth.
+These checks apply to parameters, to model properties and to the root of a request body: on a field, next to a `$ref` (they add to the referenced schema's), on array items and map values, at any depth. A body whose schema is an array, a map, a scalar or a `$ref` to one (`TagList: {type: array, maxItems: 2}`) gets its own constraints checked with the rest, at `body` (`maxItems`, `uniqueItems`, `pattern`, ...) and `body[3]` or `body.key` for its items; errors are a `422` like any other body error.
 
 ## What isn't checked
 
-- Constraints directly on a request body's root schema.
 - Unknown keys in objects that aren't closed with `additionalProperties: false`: they are ignored.
 - Formats beyond those above (`uri-reference`, `iri`, `idn-email`, `idn-hostname`, `json-pointer`, `regex`, `duration`, ...): any string is accepted.
 - Patterns that need lookaround or backreferences.
@@ -36,7 +35,7 @@ These checks apply to parameters and to model properties: on a field, next to a 
 - Schema keywords crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` and the others listed in [Command line](cli.md#diagnostics).
 - Schemas behind a `$ref` to another file, or to a place missing from the document: any JSON is accepted.
 
-crabspec prints a warning when generating for these (unsupported patterns and keywords, unfollowed `$ref`s, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`; `--report` writes them as JSON and `--strict` fails on them (see [Command line](cli.md#diagnostics)). Annotations (`description`, `example`, `x-*`, ...) and formats aren't reported, and neither are the first two items above. See [Limitations](limitations.md).
+crabspec prints a warning when generating for these (unsupported patterns and keywords, unfollowed `$ref`s, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`; `--report` writes them as JSON and `--strict` fails on them (see [Command line](cli.md#diagnostics)). Annotations (`description`, `example`, `x-*`, ...) and formats aren't reported, and neither is the first item above. See [Limitations](limitations.md).
 
 ## Error responses
 

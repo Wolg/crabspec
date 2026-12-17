@@ -414,7 +414,7 @@ fn status_expr(r: &Response) -> TokenStream {
 
 pub(crate) fn is_display(ty: &Ty, models: &Models) -> bool {
     match resolve(ty, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::F32 | Ty::F64 => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::F32 | Ty::F64 => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(
@@ -601,6 +601,10 @@ fn default_expr(p: &Param, value: &serde_json::Value, models: &Models) -> TokenS
             let lit = Literal::i64_suffixed(v.as_i64().unwrap());
             quote!(#lit)
         }
+        (Ty::U64, v) if v.as_u64().is_some() => {
+            let lit = Literal::u64_suffixed(v.as_u64().unwrap());
+            quote!(#lit)
+        }
         (Ty::F32 | Ty::F64, v) if v.as_f64().is_some() => {
             let lit = Literal::f64_unsuffixed(v.as_f64().unwrap());
             quote!(#lit as _)
@@ -621,6 +625,29 @@ fn default_expr(p: &Param, value: &serde_json::Value, models: &Models) -> TokenS
             quote!(serde_json::from_str(#text).expect("default value from the spec"))
         }
     }
+}
+
+/// The checks for constraints on a JSON body's root, and the `rt::UniquePlan` for its
+/// `uniqueItems` arrays of items that are checked on the JSON as sent; `None` when there are
+/// neither.
+fn root_checks(
+    ty: &Ty,
+    c: &Constraints,
+    models: &Models,
+) -> Option<(TokenStream, Option<TokenStream>)> {
+    // Floats are checked by `Validate` already (finite): only the spec's constraints count.
+    if c.is_empty() {
+        return None;
+    }
+    let checks = constraint_checks(
+        ty,
+        c,
+        models,
+        &quote!(__errors),
+        &quote!(models::patterns::),
+    );
+    let plan = crate::emit_models::unique_plan(ty, c, models);
+    (!checks.is_empty() || plan.is_some()).then_some((checks, plan))
 }
 
 fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> TokenStream {
@@ -753,6 +780,32 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         }
     });
     let body_parse = op.body.as_ref().map(|b| match &b.kind {
+        // Constraints on the root of the body (`maxItems` on an array body, ...), checked in
+        // the same `422` as the value's own.
+        BodyKind::Json(ty) if root_checks(ty, &b.constraints, models).is_some() => {
+            let (checks, plan) = root_checks(ty, &b.constraints, models).expect("checked above");
+            let required = b.required;
+            let plan = plan.map_or_else(|| quote!(None), |plan| quote!(Some(#plan)));
+            let (parsed, unwrap, bind) = match wire_tokens(ty, models) {
+                Some(wire) => (quote!(rt::De<#wire>), quote!(.map(|b| b.0)), quote!(let v = &v.0;)),
+                None => (ty_tokens(ty, &models_prefix()), quote!(), quote!()),
+            };
+            let check = if checks.is_empty() {
+                quote!(|_, _| {})
+            } else {
+                quote!(|v: &#parsed, __errors: &mut Vec<rt::ValidationError>| {
+                    #bind
+                    let p = rt::Path::Body;
+                    #checks
+                })
+            };
+            let call = quote!(rt::json_body_with::<#parsed>(__headers, &__body, #required, #plan, #check)?#unwrap);
+            if b.required {
+                quote!(let body = #call.expect("required body checked");)
+            } else {
+                quote!(let body = #call;)
+            }
+        }
         // Typed formats (`--format-types`) are read through `rt::Wire`.
         BodyKind::Json(ty) if wire_tokens(ty, models).is_some() => {
             let wire = wire_tokens(ty, models);

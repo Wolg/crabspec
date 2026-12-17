@@ -12,6 +12,7 @@ mod ir;
 mod lower;
 mod naming;
 mod ops;
+mod overlap;
 // The string-format checks the generated `rt` runs, shared to check defaults when generating.
 #[path = "runtime/formats.rs"]
 #[allow(dead_code)]
@@ -201,6 +202,9 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
         op.params
             .iter_mut()
             .for_each(|p| check(&mut p.constraints, &mut warned, &mut warnings));
+        if let Some(body) = &mut op.body {
+            check(&mut body.constraints, &mut warned, &mut warnings);
+        }
     }
     api.warnings = warnings;
 }
@@ -486,6 +490,184 @@ serde_path_to_error = "0.1"
 #[cfg(test)]
 mod tests {
     use super::ir::*;
+
+    fn codes(yaml: &str) -> Vec<(&'static str, Option<String>)> {
+        super::lower(&super::spec::load(yaml).unwrap())
+            .warnings
+            .into_iter()
+            .map(|d| (d.code, d.pointer))
+            .collect()
+    }
+
+    #[test]
+    fn validation_fidelity_diagnostics() {
+        let spec = r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths:
+  /x:
+    get:
+      parameters:
+        - {name: ids, in: query, schema: {type: array, items: {type: [integer, "null"]}}}
+      requestBody:
+        content:
+          application/json:
+            schema: {type: array, items: {type: [string, "null"]}}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Derived"}
+components:
+  schemas:
+    Base:
+      type: object
+      properties:
+        name: {type: string, maxLength: 5}
+        kind: {type: string}
+    Derived:
+      allOf:
+        - $ref: "#/components/schemas/Base"
+        - type: object
+          properties:
+            name: {type: string}
+            kind: {type: string, enum: [derived]}
+    Same:
+      allOf:
+        - $ref: "#/components/schemas/Base"
+        - type: object
+          properties:
+            name: {type: string, maxLength: 5, description: again}
+    Num:
+      oneOf: [{type: integer}, {type: number}]
+    Disjoint:
+      oneOf: [{type: string}, {type: integer}, {$ref: "#/components/schemas/Base"}]
+    Tagged:
+      oneOf: [{$ref: "#/components/schemas/Base"}, {$ref: "#/components/schemas/Derived"}]
+      discriminator: {propertyName: kind}
+"##;
+        let found = codes(spec);
+        let has = |code: &str, at: &str| {
+            found
+                .iter()
+                .any(|(c, p)| *c == code && p.as_deref() == Some(at))
+        };
+        // Nullable items: supported in bodies, reported for parameters.
+        assert!(
+            has("array-nullable-items", "/paths/~1x/get/parameters/0"),
+            "{found:?}"
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|(c, _)| *c == "array-nullable-items")
+                .count(),
+            1
+        );
+        // `name` loses `maxLength`; `kind` only narrows; `Same` repeats the constraint.
+        assert!(
+            has(
+                "allof-overlap",
+                "/components/schemas/Derived/allOf/1/properties/name"
+            ),
+            "{found:?}"
+        );
+        assert_eq!(
+            found.iter().filter(|(c, _)| *c == "allof-overlap").count(),
+            1,
+            "{found:?}"
+        );
+        // Integer vs number is ambiguous; distinct JSON types and discriminated unions aren't.
+        assert!(
+            has("oneof-ambiguous", "/components/schemas/Num"),
+            "{found:?}"
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|(c, _)| *c == "oneof-ambiguous")
+                .count(),
+            1,
+            "{found:?}"
+        );
+        let api = super::lower(&super::spec::load(spec).unwrap());
+        let body = api.operations[0].body.as_ref().unwrap();
+        assert!(
+            matches!(&body.kind, BodyKind::Json(Ty::Vec(item)) if **item == Ty::Nullable(Box::new(Ty::String)))
+        );
+        assert_eq!(api.operations[0].params[0].ty, Ty::Vec(Box::new(Ty::I64)));
+    }
+
+    #[test]
+    fn uint64_is_unsigned_and_body_root_constraints_are_kept() {
+        let api = super::lower(
+            &super::spec::load(
+                r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: integer, format: uint64, maximum: 100}
+      responses: {"204": {description: ok}}
+"##,
+            )
+            .unwrap(),
+        );
+        let body = api.operations[0].body.as_ref().unwrap();
+        assert!(matches!(body.kind, BodyKind::Json(Ty::U64)));
+        assert_eq!(body.constraints.exact_maximum, Some(100));
+        assert_eq!(body.constraints.exact_minimum, Some(0));
+    }
+
+    #[test]
+    fn integer_enums_never_change_their_values() {
+        let api = super::lower(
+            &super::spec::load(
+                r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths: {}
+components:
+  schemas:
+    Huge:
+      type: integer
+      format: uint64
+      enum: [9223372036854775808, 18446744073709551615]
+    Single:
+      type: integer
+      format: uint64
+      enum: [18446744073709551615]
+    Small:
+      type: integer
+      enum: [1, 2.0, -3]
+"##,
+            )
+            .unwrap(),
+        );
+        for name in ["Huge", "Single"] {
+            assert!(
+                matches!(api.models[name].kind, ModelKind::Alias(Ty::U64)),
+                "{name}"
+            );
+            assert!(
+                api.warnings
+                    .iter()
+                    .any(|w| w.code == "enum-integer-range" && w.message.starts_with(name)),
+                "{name}"
+            );
+        }
+        match &api.models["Small"].kind {
+            ModelKind::IntEnum { variants } => {
+                assert_eq!(variants.iter().map(|v| v.0).collect::<Vec<_>>(), [1, 2, -3])
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
     #[test]
     fn exact_bounds_merge_with_their_exclusivity() {

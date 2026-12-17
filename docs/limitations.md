@@ -21,8 +21,8 @@ crabspec is **v0.3 and experimental**. Expect breaking changes. A spec that brea
 
 ## Validation not enforced yet
 
-- Constraints directly on a request body's root schema.
-- `allOf` members that constrain the same property: the last definition wins, instead of the two being intersected.
+- `allOf` members that constrain the same property: the last definition wins, instead of the two being intersected (reported as `allof-overlap` when an earlier constraint is dropped).
+- `oneOf` exclusivity: the first variant that parses wins, so a value matching two variants is accepted (reported as `oneof-ambiguous` where two variants clearly overlap; not every overlap is detected).
 - Patterns that need lookaround or backreferences (reported when generating).
 - Untagged unions nested more than 32 deep, or large payloads deep inside nested untagged unions (rejected with `422`; see [Validation](validation.md#cost-limits)).
 - `mutualTLS` security (operations that need only it always answer `401`).
@@ -35,4 +35,4 @@ crabspec is **v0.3 and experimental**. Expect breaking changes. A spec that brea
 
 Each of these is a warning since 0.3.1.
 
-Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced", and can be written as JSON with `--report`; `--strict` fails on those that weaken the contract (see [Command line](cli.md#diagnostics)). Not every gap produces a warning: the ones above, constraints on a request body's root schema and conflicting `allOf` members don't.
+Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced", and can be written as JSON with `--report`; `--strict` fails on those that weaken the contract (see [Command line](cli.md#diagnostics)). Not every gap produces a warning: `oneof-ambiguous` and `allof-overlap` are heuristics that stay silent when they can't tell (two object variants told apart by a required property may still overlap).

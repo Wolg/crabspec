@@ -8,6 +8,8 @@ pub enum Ty {
     Bool,
     I32,
     I64,
+    /// `format: uint64`: the whole unsigned range, beyond `i64::MAX`.
+    U64,
     F32,
     F64,
     /// Any JSON value.
@@ -15,6 +17,9 @@ pub enum Ty {
     Named(String),
     Vec(Box<Ty>),
     Map(Box<Ty>),
+    /// A value that may be JSON `null`, as `Option<T>`. Only array items and map values
+    /// (`items: {type: [string, "null"]}`): fields and parameters carry nullability apart.
+    Nullable(Box<Ty>),
     /// A string format as a Rust type (`--format-types`), e.g. `uuid::Uuid`.
     Format(TypedFormat),
 }
@@ -581,6 +586,9 @@ pub enum BodyKind {
 pub struct RequestBody {
     pub kind: BodyKind,
     pub required: bool,
+    /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
+    /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.
+    pub constraints: Constraints,
 }
 
 #[derive(Debug, Clone, PartialEq)]

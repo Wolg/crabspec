@@ -508,3 +508,12 @@ fn scaffold_with_handlers_writes_delegates_and_reports_setup() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("HasMemoryStore"));
 }
+
+/// `format: uint64` keys (`u64`) are integer keys like `int64` ones.
+#[test]
+fn uint64_keys_are_supported() {
+    let spec = fixture("todos.yaml").replace("format: int64", "format: uint64");
+    let outputs = crabspec::handlers(&spec, &manifest(&fixture("todos.handlers.yaml"))).unwrap();
+    let code: String = outputs[0].files.iter().map(|(_, c)| c.as_str()).collect();
+    assert!(code.contains("next_id().unsigned_abs()"), "{code}");
+}
