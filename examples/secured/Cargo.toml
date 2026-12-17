@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [features]
-# Export traces over OTLP/HTTP and trace client calls (docs/recipes.md). CI checks it.
-otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry", "dep:reqwest-tracing"]
+# Export traces over OTLP/HTTP (docs/recipes.md). CI checks it.
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
 
 [dependencies]
 axum = "0.8"
@@ -22,12 +22,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 reqwest-middleware = "0.5"
 reqwest-retry = "0.9"
+reqwest-tracing = "0.6"
 # `otel` feature.
 opentelemetry = { version = "0.33", optional = true }
 opentelemetry_sdk = { version = "0.33", optional = true }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"], optional = true }
 tracing-opentelemetry = { version = "0.34", optional = true }
-reqwest-tracing = { version = "0.6", optional = true }
 
 [dev-dependencies]
 futures-core = "0.3"

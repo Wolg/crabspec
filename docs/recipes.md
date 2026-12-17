@@ -73,7 +73,7 @@ let app = app().layer(trace_layer());
 
 ```toml
 [features]
-otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry", "dep:reqwest-tracing"]
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
 
 [dependencies]
 opentelemetry = { version = "0.33", optional = true }
@@ -99,7 +99,7 @@ The batch exporter runs on its own thread, which is why it uses reqwest's blocki
 
 ## Client retries and middleware
 
-The generated client sends through a `Transport`. [`src/transport.rs`](../examples/secured/src/transport.rs) implements one over [`reqwest-middleware`](https://crates.io/crates/reqwest-middleware) 0.5 with [`reqwest-retry`](https://crates.io/crates/reqwest-retry) 0.9 (both use reqwest 0.13, like the generated client), and [`reqwest-tracing`](https://crates.io/crates/reqwest-tracing) 0.6 with the `otel` feature:
+The generated client sends through a `Transport`. [`src/transport.rs`](../examples/secured/src/transport.rs) implements one over [`reqwest-middleware`](https://crates.io/crates/reqwest-middleware) 0.5 with [`reqwest-retry`](https://crates.io/crates/reqwest-retry) 0.9 (both use reqwest 0.13, like the generated client), and [`reqwest-tracing`](https://crates.io/crates/reqwest-tracing) 0.6:
 
 ```rust
 let client = Client::with_transport(MiddlewareTransport::new(3, Duration::from_millis(100), Duration::from_secs(2)), "https://api.example.com")
@@ -110,7 +110,9 @@ What a transport of your own must keep, and this one does:
 
 - **The response size limit.** The `Client` passes its limit (`with_max_response_size`) as a `ResponseLimit` request extension; read the body against it and stop once it is passed, as the default transport does. The `Client` checks the returned body too, but only after it has been read into memory.
 - **Retry only what is safe to replay.** `reqwest-retry` retries any method. The transport keeps two middleware stacks and sends `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` through the retrying one; a `POST` or `PATCH` that timed out may have been applied, so it goes once. If your API takes idempotency keys, a `POST` carrying one can be retried too.
-- **No credentials in logs or errors.** Redirects are off and no `Referer` is sent (as with `Client::new`); errors drop the URL (`reqwest::Error::without_url`), which may hold a query API key; `reqwest-tracing`'s default span records method and host, not the URL or headers. Don't use its `SpanBackendWithUrl` if credentials can travel in the query.
+- **No credentials in logs, spans or errors.** Redirects are off and no `Referer` is sent (as with `Client::new`). A reqwest error's text includes the full URL, query API key included, so:
+  - errors are rebuilt with `reqwest::Error::without_url`, also the ones a middleware wrapped: `reqwest-retry` returns `Error::Middleware(RetryError)` with the reqwest error inside, which a plain `without_url()` on `Error::Reqwest` misses. Other middleware errors become a fixed message;
+  - client spans use a span backend of its own, `SafeSpanBackend`. `reqwest-tracing`'s `DefaultSpanBackend` leaves the URL out but records a failure's `error.message` and `error.cause_chain` (the error's `Display` and `Debug`), and `SpanBackendWithUrl` records the URL itself. `SafeSpanBackend` records the method, host, path, status and a coarse `error.type` (`connect`, `timeout`, ...).
 
 ```rust
 impl Transport for MiddlewareTransport {
@@ -124,7 +126,7 @@ impl Transport for MiddlewareTransport {
 }
 ```
 
-[`tests/recipes.rs`](../examples/secured/tests/recipes.rs) checks that a `GET` is retried until it succeeds or the retries run out, that a `PATCH` is sent once, and that the limit applies with and without `Content-Length`.
+[`tests/recipes.rs`](../examples/secured/tests/recipes.rs) checks that a `GET` is retried until it succeeds or the retries run out, that a `PATCH` is sent once, that the limit applies with and without `Content-Length`, and that a failed request with a query API key leaves the key out of the error's `Display`, `Debug` and `source()` chain; [`tests/client_tracing.rs`](../examples/secured/tests/client_tracing.rs), that it is in no span field.
 
 ## A mock server from the spec (Prism)
 

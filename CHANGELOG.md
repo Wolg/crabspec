@@ -6,7 +6,7 @@ Documentation and examples; the generator is unchanged.
 
 ### Added
 - [Tutorial](docs/tutorial.md): a secured API end to end, on `examples/secured`: authentication, a merge-patch `PATCH` with `rt::Presence` and stored state, errors rendered as the API's own `ApiError` with `router_with_problems` and declared in the spec, the generated client (`--client`) decoding them, tested in process and over localhost, and `--check` catching a spec change.
-- [Recipes](docs/recipes.md): serving the spec and a pinned Scalar API reference; `TraceLayer` spans with the operation id and OpenTelemetry export (the example's `otel` feature); a client `Transport` over `reqwest-middleware`/`reqwest-retry` that keeps the response size limit and retries only replay-safe methods; Prism mocks; Swagger 2.0 conversion; bundling multi-file specs; Schemathesis. The Rust recipes are code in `examples/secured`, tested in CI.
+- [Recipes](docs/recipes.md): serving the spec and a pinned Scalar API reference; `TraceLayer` spans with the operation id and OpenTelemetry export (the example's `otel` feature); a client `Transport` over `reqwest-middleware`/`reqwest-retry` that keeps the response size limit and retries only replay-safe methods and keeps query API keys out of errors and spans; Prism mocks; Swagger 2.0 conversion; bundling multi-file specs; Schemathesis. The Rust recipes are code in `examples/secured`, tested in CI.
 - CI: a bounded Schemathesis run against the secured example's implemented operations, and clippy with the example's `otel` feature.
 
 ## 0.4.0 — 2026-12-17

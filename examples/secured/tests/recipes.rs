@@ -136,3 +136,38 @@ fn tokio_stream_of(chunks: Vec<Bytes>) -> impl futures_core::Stream<Item = Resul
     }
     Chunks(chunks.into_iter())
 }
+
+/// A URL nothing listens on, with a query API key.
+async fn closed_port_url() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}/me?api_key=SECRET-KEY-42")
+}
+
+/// Every way an error can be shown: `Display`, `Debug` and each `source()`, both ways too.
+fn everything_shown(error: &ClientError) -> String {
+    let mut shown = format!("{error}\n{error:?}\n");
+    if let ClientError::Transport(inner) = error {
+        let mut next: Option<&(dyn std::error::Error + 'static)> = Some(&**inner);
+        while let Some(e) = next {
+            shown.push_str(&format!("{e}\n{e:?}\n"));
+            next = e.source();
+        }
+    }
+    shown
+}
+
+#[tokio::test]
+async fn failed_requests_do_not_leak_a_query_key() {
+    let url = closed_port_url().await;
+    // Retried (a GET, wrapped in reqwest-retry's error) and not retried (a POST).
+    for (retries, method) in [(2, "GET"), (0, "GET"), (2, "POST")] {
+        let transport = MiddlewareTransport::new(retries, Duration::from_millis(1), Duration::from_millis(2));
+        let request = axum::http::Request::builder().method(method).uri(&url).body(Bytes::new()).unwrap();
+        let error = transport.send(request).await.unwrap_err();
+        assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+        let shown = everything_shown(&error);
+        assert!(!shown.contains("SECRET-KEY-42") && !shown.contains("api_key"), "{method} with {retries} retries leaked the key:\n{shown}");
+    }
+}
