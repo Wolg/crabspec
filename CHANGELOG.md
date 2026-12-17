@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Unreleased
+## 0.4.0 — 2026-12-17
 
 ### Changed (breaking)
 - Constraints on a request body's root schema are enforced: arrays (`minItems`, `maxItems`, `uniqueItems`, item constraints), maps (value constraints), scalars (`minLength`, `pattern`, `format`, `minimum`, `multipleOf`, ...) and `$ref`'d aliases with their own constraints. A body that breaks them, accepted before, is a `422` with paths `body`, `body[3]`, `body.key`. See [docs/validation.md](docs/validation.md#what-is-checked).

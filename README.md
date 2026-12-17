@@ -193,7 +193,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 
 ## Status
 
-crabspec is **v0.3 and experimental**. Expect breaking changes. Not supported yet:
+crabspec is **v0.4 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
   - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
