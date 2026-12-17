@@ -33,17 +33,44 @@ pub struct MeRequest {}
 pub enum MeResponse {
     /// `200` ok
     Ok(models::Caller),
+    /// `401` No acceptable credential. Carries `WWW-Authenticate`. Rendered by `ApiProblems`.
+    Unauthorized {
+        body: models::ApiError,
+        /// `www-authenticate` response header.
+        www_authenticate: Option<String>,
+    },
 }
 impl MeResponse {
     /// The `200` response.
     pub fn ok(body: models::Caller) -> Self {
         Self::Ok(body)
     }
+    /// The `401` response.
+    pub fn unauthorized(body: models::ApiError) -> Self {
+        Self::Unauthorized {
+            body,
+            www_authenticate: None,
+        }
+    }
+    /// Sets the optional `www-authenticate` header on the responses that declare it; on others it does nothing.
+    pub fn with_www_authenticate(mut self, value: String) -> Self {
+        if let Self::Unauthorized { www_authenticate: slot, .. } = &mut self {
+            *slot = Some(value);
+        }
+        self
+    }
 }
 impl IntoResponse for MeResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Unauthorized { body, www_authenticate } => {
+                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                if let Some(v) = &www_authenticate {
+                    rt::set_header(&mut response, "www-authenticate", v);
+                }
+                response
+            }
         }
     }
 }
@@ -314,6 +341,123 @@ impl IntoResponse for ReportsResponse {
         }
     }
 }
+/// Input of `GET /profile`.
+#[derive(Debug, Clone)]
+pub struct GetProfileRequest {}
+/// Responses of `GET /profile`.
+#[derive(Debug)]
+pub enum GetProfileResponse {
+    /// `200` ok
+    Ok(models::Profile),
+    /// `401` No acceptable credential. Carries `WWW-Authenticate`. Rendered by `ApiProblems`.
+    Unauthorized {
+        body: models::ApiError,
+        /// `www-authenticate` response header.
+        www_authenticate: Option<String>,
+    },
+}
+impl GetProfileResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Profile) -> Self {
+        Self::Ok(body)
+    }
+    /// The `401` response.
+    pub fn unauthorized(body: models::ApiError) -> Self {
+        Self::Unauthorized {
+            body,
+            www_authenticate: None,
+        }
+    }
+    /// Sets the optional `www-authenticate` header on the responses that declare it; on others it does nothing.
+    pub fn with_www_authenticate(mut self, value: String) -> Self {
+        if let Self::Unauthorized { www_authenticate: slot, .. } = &mut self {
+            *slot = Some(value);
+        }
+        self
+    }
+}
+impl IntoResponse for GetProfileResponse {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Unauthorized { body, www_authenticate } => {
+                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                if let Some(v) = &www_authenticate {
+                    rt::set_header(&mut response, "www-authenticate", v);
+                }
+                response
+            }
+        }
+    }
+}
+/// Input of `PATCH /profile`.
+#[derive(Debug, Clone)]
+pub struct UpdateProfileRequest {
+    /// Request body.
+    pub body: models::ProfilePatch,
+}
+/// Responses of `PATCH /profile`.
+#[derive(Debug)]
+pub enum UpdateProfileResponse {
+    /// `200` The profile after the patch.
+    Ok(models::Profile),
+    /// `400` The request can't be read (malformed JSON, a bad parameter). Rendered by `ApiProblems`.
+    BadRequest(models::ApiError),
+    /// `401` No acceptable credential. Carries `WWW-Authenticate`. Rendered by `ApiProblems`.
+    Unauthorized {
+        body: models::ApiError,
+        /// `www-authenticate` response header.
+        www_authenticate: Option<String>,
+    },
+    /// `422` The body is JSON of the wrong shape or breaks a constraint. Rendered by `ApiProblems`.
+    UnprocessableEntity(models::ApiError),
+}
+impl UpdateProfileResponse {
+    /// The `200` response.
+    pub fn ok(body: models::Profile) -> Self {
+        Self::Ok(body)
+    }
+    /// The `400` response.
+    pub fn bad_request(body: models::ApiError) -> Self {
+        Self::BadRequest(body)
+    }
+    /// The `401` response.
+    pub fn unauthorized(body: models::ApiError) -> Self {
+        Self::Unauthorized {
+            body,
+            www_authenticate: None,
+        }
+    }
+    /// The `422` response.
+    pub fn unprocessable_entity(body: models::ApiError) -> Self {
+        Self::UnprocessableEntity(body)
+    }
+    /// Sets the optional `www-authenticate` header on the responses that declare it; on others it does nothing.
+    pub fn with_www_authenticate(mut self, value: String) -> Self {
+        if let Self::Unauthorized { www_authenticate: slot, .. } = &mut self {
+            *slot = Some(value);
+        }
+        self
+    }
+}
+impl IntoResponse for UpdateProfileResponse {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
+            Self::Unauthorized { body, www_authenticate } => {
+                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                if let Some(v) = &www_authenticate {
+                    rt::set_header(&mut response, "www-authenticate", v);
+                }
+                response
+            }
+            Self::UnprocessableEntity(body) => {
+                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            }
+        }
+    }
+}
 /** Operations of `Default`. Implement every method with a plain `async fn`; `crabspec
  scaffold` writes stubs that answer `501 Not Implemented` until you fill them in.*/
 pub trait DefaultApi: Security {
@@ -432,6 +576,22 @@ pub trait DefaultApi: Security {
         ctx: rt::Ctx<Self::Principal>,
         request: ReportsRequest,
     ) -> impl Future<Output = Result<ReportsResponse, Self::Error>> + Send;
+    /// `GET /profile`
+    ///
+    /// The caller's profile, as the last PATCH left it.
+    fn get_profile(
+        &self,
+        ctx: rt::Ctx<Self::Principal>,
+        request: GetProfileRequest,
+    ) -> impl Future<Output = Result<GetProfileResponse, Self::Error>> + Send;
+    /// `PATCH /profile`
+    ///
+    /// A merge patch. A missing key keeps the stored value, `null` clears it, a value replaces it.
+    fn update_profile(
+        &self,
+        ctx: rt::Ctx<Self::Principal>,
+        request: UpdateProfileRequest,
+    ) -> impl Future<Output = Result<UpdateProfileResponse, Self::Error>> + Send;
 }
 pub(super) async fn handle_health<S: DefaultApi, P: rt::ProblemRenderer>(
     State(state): State<Arc<rt::RouterState<S, P>>>,
@@ -1508,4 +1668,161 @@ async fn authenticate_reports<S: Security, P: rt::ProblemRenderer>(
 }
 fn build_reports() -> Result<ReportsRequest, rt::Problem> {
     Ok(ReportsRequest {})
+}
+pub(super) async fn handle_get_profile<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
+    mut request: axum::extract::Request,
+) -> Response {
+    const OPERATION: Operation = Operation::GetProfile;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
+        let (parts, _) = request.into_parts();
+        let auth = match authenticate_get_profile(service, problems, &parts.headers, &[])
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let request = match build_get_profile() {
+            Ok(request) => request,
+            Err(problem) => return rt::reject(problems, problem),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as DefaultApi>::get_profile(service, ctx, request).await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
+}
+async fn authenticate_get_profile<S: Security, P: rt::ProblemRenderer>(
+    service: &S,
+    problems: &P,
+    __headers: &HeaderMap,
+    __query: &[(String, String)],
+) -> Result<S::Principal, Response> {
+    const CHALLENGES: &[&str] = &["Bearer"];
+    let mut forbidden = false;
+    'alternative: {
+        let Some(credential_0) = rt::authorization(__headers, "Bearer") else {
+            break 'alternative;
+        };
+        let principal = match service
+            .bearer_auth(Operation::GetProfile, credential_0, &[])
+            .await
+        {
+            Ok(principal) => principal,
+            Err(rt::AuthError::Missing) => break 'alternative,
+            Err(rt::AuthError::Forbidden) => {
+                forbidden = true;
+                break 'alternative;
+            }
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
+        };
+        return Ok(principal);
+    }
+    if forbidden {
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
+    }
+    Err(rt::unauthorized(problems, CHALLENGES))
+}
+fn build_get_profile() -> Result<GetProfileRequest, rt::Problem> {
+    Ok(GetProfileRequest {})
+}
+pub(super) async fn handle_update_profile<S: DefaultApi, P: rt::ProblemRenderer>(
+    State(state): State<Arc<rt::RouterState<S, P>>>,
+    mut request: axum::extract::Request,
+) -> Response {
+    const OPERATION: Operation = Operation::UpdateProfile;
+    request.extensions_mut().insert(OPERATION);
+    request.extensions_mut().insert(OPERATION.info());
+    let mut response = async move {
+        let (service, problems) = (&*state.service, &state.problems);
+        let (parts, body) = request.into_parts();
+        let auth = match authenticate_update_profile(
+                service,
+                problems,
+                &parts.headers,
+                &[],
+            )
+            .await
+        {
+            Ok(auth) => auth,
+            Err(response) => return response,
+        };
+        let body = match rt::read_body(&parts, body).await {
+            Ok(body) => body,
+            Err(problem) => return rt::reject(problems, problem),
+        };
+        let request = match build_update_profile(&parts.headers, body) {
+            Ok(request) => request,
+            Err(problem) => return rt::reject(problems, problem),
+        };
+        let ctx = rt::Ctx::new(auth, parts);
+        let extra_headers = ctx.response_headers();
+        let response = match <S as DefaultApi>::update_profile(service, ctx, request)
+            .await
+        {
+            Ok(response) => response.into_response(),
+            Err(error) => error.into_response(),
+        };
+        rt::with_extra_headers(response, &extra_headers)
+    }
+        .await;
+    response.extensions_mut().insert(OPERATION);
+    response.extensions_mut().insert(OPERATION.info());
+    response
+}
+async fn authenticate_update_profile<S: Security, P: rt::ProblemRenderer>(
+    service: &S,
+    problems: &P,
+    __headers: &HeaderMap,
+    __query: &[(String, String)],
+) -> Result<S::Principal, Response> {
+    const CHALLENGES: &[&str] = &["Bearer"];
+    let mut forbidden = false;
+    'alternative: {
+        let Some(credential_0) = rt::authorization(__headers, "Bearer") else {
+            break 'alternative;
+        };
+        let principal = match service
+            .bearer_auth(Operation::UpdateProfile, credential_0, &[])
+            .await
+        {
+            Ok(principal) => principal,
+            Err(rt::AuthError::Missing) => break 'alternative,
+            Err(rt::AuthError::Forbidden) => {
+                forbidden = true;
+                break 'alternative;
+            }
+            Err(rt::AuthError::Invalid) => {
+                return Err(rt::unauthorized(problems, CHALLENGES));
+            }
+            Err(rt::AuthError::Internal(error)) => return Err(rt::internal_error(error)),
+        };
+        return Ok(principal);
+    }
+    if forbidden {
+        return Err(rt::auth_failed(problems, rt::AuthError::Forbidden, CHALLENGES));
+    }
+    Err(rt::unauthorized(problems, CHALLENGES))
+}
+fn build_update_profile(
+    __headers: &HeaderMap,
+    __body: Bytes,
+) -> Result<UpdateProfileRequest, rt::Problem> {
+    let body = rt::json_body::<models::ProfilePatch>(__headers, &__body, true)?
+        .expect("required body checked");
+    Ok(UpdateProfileRequest { body })
 }

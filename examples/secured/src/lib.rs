@@ -1,19 +1,29 @@
 //! Security schemes end to end: every scheme type in `openapi.yaml`, checked by a toy
 //! credential store. Real services would verify JWTs, sessions or hashed keys here.
 //!
+//! It is also the example the [tutorial](../../docs/tutorial.md) walks through: a merge-patch
+//! `PATCH /profile` (`rt::Presence`), errors rendered in the API's own shape ([`ApiProblems`]) and
+//! declared in the spec so the generated client decodes them, and the recipes of
+//! [docs/recipes.md](../../docs/recipes.md) ([`docs`], [`observability`], [`transport`]).
+//!
 //! Regenerate the `api` module with:
 //!
 //! ```sh
-//! crabspec generate openapi.yaml -o src/api --module
+//! crabspec generate openapi.yaml -o src/api --module --client
 //! ```
 
 pub mod api;
+pub mod docs;
+pub mod observability;
+pub mod transport;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use api::models::Caller;
-use api::rt::{self, AuthError, Ctx, Error, NotImplemented};
+use api::models::{ApiError, Caller, FieldError, Profile, ProfilePatch};
+use api::rt::{self, AuthError, Ctx, Error, NotImplemented, Presence, Problem, ProblemKind};
 use api::server::*;
+use axum::response::{IntoResponse, Response};
 
 /// Who is calling. Every secured operation receives it as `ctx.auth`.
 #[derive(Debug, Clone)]
@@ -26,7 +36,56 @@ fn user(name: &str, scopes: &[&str]) -> User {
     User { name: name.into(), scopes: scopes.iter().map(|s| s.to_string()).collect() }
 }
 
-pub struct Service;
+/// The service. Profiles live in memory, keyed by the caller's name.
+#[derive(Default)]
+pub struct Service {
+    profiles: Mutex<HashMap<String, Profile>>,
+}
+
+impl Service {
+    fn profile(&self, name: &str) -> Profile {
+        let profiles = self.profiles.lock().unwrap();
+        profiles.get(name).cloned().unwrap_or_else(|| empty_profile(name))
+    }
+}
+
+fn empty_profile(name: &str) -> Profile {
+    Profile { name: name.into(), nickname: None, bio: None }
+}
+
+/// Applies one merge-patch field: a missing key keeps the value, `null` clears it.
+fn apply(field: &mut Option<String>, patch: Presence<String>) {
+    match patch {
+        Presence::Absent => {}
+        Presence::Null => *field = None,
+        Presence::Value(value) => *field = Some(value),
+    }
+}
+
+/// Renders every request crabspec rejects (bad JSON, failed validation, failed authentication)
+/// as the spec's `ApiError`, so the `400`, `401` and `422` responses declared in `openapi.yaml`
+/// are what the server really sends, and the generated client decodes them.
+///
+/// A `401` keeps its `WWW-Authenticate` challenge: crabspec adds it to the rendered response.
+pub struct ApiProblems;
+
+impl rt::ProblemRenderer for ApiProblems {
+    fn render(&self, problem: Problem) -> Response {
+        let code = match problem.kind {
+            ProblemKind::Unauthenticated => "unauthenticated",
+            ProblemKind::Forbidden => "forbidden",
+            ProblemKind::MissingParameter | ProblemKind::MalformedParameter | ProblemKind::InvalidParameters => "invalid_parameter",
+            ProblemKind::MissingBody | ProblemKind::MalformedBody => "malformed_body",
+            ProblemKind::BodyMismatch | ProblemKind::InvalidBody => "invalid_body",
+            ProblemKind::UnsupportedMediaType => "unsupported_media_type",
+            ProblemKind::BodyTooLarge => "body_too_large",
+            _ => "bad_request",
+        };
+        let fields: Vec<FieldError> = problem.errors.into_iter().map(|e| FieldError { path: e.path, message: e.message }).collect();
+        let body = ApiError { code: code.into(), message: problem.title, fields: (!fields.is_empty()).then_some(fields) };
+        (problem.status, axum::Json(body)).into_response()
+    }
+}
 
 /// Checks one bearer/OAuth2 token against the toy store, enforcing `required_scopes`.
 fn check_token(token: &str, required_scopes: &[&str]) -> Result<User, AuthError> {
@@ -141,11 +200,33 @@ impl DefaultApi for Service {
         Err(NotImplemented("cookie_optional").into())
     }
 
+    async fn get_profile(&self, ctx: Ctx<User>, _request: GetProfileRequest) -> Result<GetProfileResponse, Error> {
+        Ok(GetProfileResponse::ok(self.profile(&ctx.auth.name)))
+    }
+
+    async fn update_profile(&self, ctx: Ctx<User>, request: UpdateProfileRequest) -> Result<UpdateProfileResponse, Error> {
+        // The body was parsed and validated (`minLength`, `maxLength`, no unknown keys) before
+        // this runs; a bad one never gets here and is answered `422` by `ApiProblems`.
+        let ProfilePatch { nickname, bio } = request.body;
+        let mut profiles = self.profiles.lock().unwrap();
+        let profile = profiles.entry(ctx.auth.name.clone()).or_insert_with(|| empty_profile(&ctx.auth.name));
+        apply(&mut profile.nickname, nickname);
+        apply(&mut profile.bio, bio);
+        Ok(UpdateProfileResponse::ok(profile.clone()))
+    }
+
     async fn reports(&self, _ctx: Ctx<User>, _request: ReportsRequest) -> Result<ReportsResponse, Error> {
         Err(NotImplemented("reports").into())
     }
 }
 
+/// The API: generated routes, errors rendered by [`ApiProblems`].
 pub fn app() -> axum::Router {
-    router(Arc::new(Service))
+    router_with_problems(Arc::new(Service::default()), ApiProblems)
+}
+
+/// What `src/main.rs` serves: [`app`], plus the spec and its API reference ([`docs::routes`]),
+/// traced ([`observability::trace_layer`]).
+pub fn server() -> axum::Router {
+    app().merge(docs::routes()).layer(observability::trace_layer())
 }

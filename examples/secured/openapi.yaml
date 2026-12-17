@@ -23,6 +23,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Caller"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /admin/stats:
     get:
       operationId: adminStats
@@ -153,7 +154,54 @@ paths:
         - OAuth2: ["read"]
       responses:
         "204": {description: ok}
+  /profile:
+    get:
+      operationId: getProfile
+      description: The caller's profile, as the last PATCH left it.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Profile"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    patch:
+      operationId: updateProfile
+      description: A merge patch. A missing key keeps the stored value, `null` clears it, a value replaces it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProfilePatch"}
+      responses:
+        "200":
+          description: The profile after the patch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Profile"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
 components:
+  responses:
+    BadRequest:
+      description: The request can't be read (malformed JSON, a bad parameter). Rendered by `ApiProblems`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    Unauthorized:
+      description: No acceptable credential. Carries `WWW-Authenticate`. Rendered by `ApiProblems`.
+      headers:
+        WWW-Authenticate:
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    Unprocessable:
+      description: The body is JSON of the wrong shape or breaks a constraint. Rendered by `ApiProblems`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
   securitySchemes:
     BearerAuth: {type: http, scheme: bearer}
     BasicAuth: {type: http, scheme: basic}
@@ -175,3 +223,34 @@ components:
       required: [name]
       properties:
         name: {type: string}
+    Profile:
+      type: object
+      required: [name, nickname, bio]
+      properties:
+        name: {type: string}
+        nickname: {type: [string, "null"]}
+        bio: {type: [string, "null"]}
+    ProfilePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        nickname: {type: [string, "null"], minLength: 1, maxLength: 20}
+        bio: {type: [string, "null"], maxLength: 140}
+    ApiError:
+      description: The body `ApiProblems` renders for every request crabspec rejects.
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: A stable, machine-readable reason, e.g. `unauthenticated`, `invalid_body`.
+        message: {type: string}
+        fields:
+          type: array
+          items: {$ref: "#/components/schemas/FieldError"}
+    FieldError:
+      type: object
+      required: [path, message]
+      properties:
+        path: {type: string}
+        message: {type: string}

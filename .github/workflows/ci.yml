@@ -36,6 +36,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The OpenTelemetry wiring of the secured example's recipes (docs/recipes.md).
+      - name: Clippy (secured, otel feature)
+        run: cargo clippy -p secured --all-targets --features otel -- -D warnings
+
       # Includes the fixture tests, which generate a crate per spec and run clippy on it with
       # -D warnings, and the check that the examples' generated code is up to date.
       - name: Tests
@@ -88,3 +92,46 @@ jobs:
       - name: Tests
         working-directory: examples/paymenter
         run: cargo test
+
+  # Property-based smoke test of the secured example's implemented operations against its own
+  # spec (docs/recipes.md#fuzz-the-running-server-with-schemathesis). Bounded: a fixed seed, a
+  # fixed number of examples per operation, and a timeout.
+  schemathesis:
+    name: Schemathesis smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the example
+        run: cargo build -p secured
+
+      - name: Install schemathesis
+        run: |
+          python3 -m venv "$RUNNER_TEMP/st"
+          "$RUNNER_TEMP/st/bin/pip" install --quiet schemathesis==4.36.3
+
+      - name: Fuzz the running server
+        env:
+          PORT: "3917"
+          RUST_LOG: warn
+        run: |
+          target/debug/secured &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            curl -sf "http://127.0.0.1:$PORT/health" -o /dev/null && break
+            sleep 0.2
+          done
+          curl -sf "http://127.0.0.1:$PORT/health" -o /dev/null
+          # Only operations the example implements: the others answer 501 on purpose.
+          "$RUNNER_TEMP/st/bin/st" run "http://127.0.0.1:$PORT/openapi.yaml" \
+            --url "http://127.0.0.1:$PORT" \
+            -H "Authorization: Bearer alice-token" \
+            --include-operation-id health --include-operation-id me --include-operation-id feed \
+            --include-operation-id getProfile --include-operation-id updateProfile \
+            --checks all --max-examples 50 --generation-deterministic --workers 1

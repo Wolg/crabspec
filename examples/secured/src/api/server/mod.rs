@@ -46,6 +46,10 @@ pub enum Operation {
     CookieOptional,
     /// `GET /reports` (`reports`)
     Reports,
+    /// `GET /profile` (`getProfile`)
+    GetProfile,
+    /// `PATCH /profile` (`updateProfile`)
+    UpdateProfile,
 }
 impl Operation {
     /// Every operation the router serves.
@@ -64,6 +68,8 @@ impl Operation {
         Self::PartialUndeclared,
         Self::CookieOptional,
         Self::Reports,
+        Self::GetProfile,
+        Self::UpdateProfile,
     ];
     /// The `operationId` from the spec.
     pub fn operation_id(&self) -> &'static str {
@@ -82,6 +88,8 @@ impl Operation {
             Self::PartialUndeclared => "partialUndeclared",
             Self::CookieOptional => "cookieOptional",
             Self::Reports => "reports",
+            Self::GetProfile => "getProfile",
+            Self::UpdateProfile => "updateProfile",
         }
     }
     /// The operation's id, method, spec path and trait.
@@ -227,6 +235,26 @@ impl Operation {
                     api: "DefaultApi",
                 }
             }
+            Self::GetProfile => {
+                rt::OperationInfo {
+                    id: "getProfile",
+                    method: "GET",
+                    template: "/profile",
+                    route: "/profile",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
+            Self::UpdateProfile => {
+                rt::OperationInfo {
+                    id: "updateProfile",
+                    method: "PATCH",
+                    template: "/profile",
+                    route: "/profile",
+                    tag: None,
+                    api: "DefaultApi",
+                }
+            }
         }
     }
     /// The operation axum routes `method` and `route` (the route as registered, as
@@ -248,6 +276,8 @@ impl Operation {
             ("GET", "/partial-undeclared") => Some(Self::PartialUndeclared),
             ("GET", "/cookie-optional") => Some(Self::CookieOptional),
             ("GET", "/reports") => Some(Self::Reports),
+            ("GET", "/profile") => Some(Self::GetProfile),
+            ("PATCH", "/profile") => Some(Self::UpdateProfile),
             _ => None,
         };
         if found.is_none() && method == axum::http::Method::HEAD {
@@ -386,6 +416,11 @@ where
             axum::routing::get(default::handle_cookie_optional::<S, P>),
         )
         .route("/reports", axum::routing::get(default::handle_reports::<S, P>))
+        .route(
+            "/profile",
+            axum::routing::get(default::handle_get_profile::<S, P>)
+                .patch(default::handle_update_profile::<S, P>),
+        )
         .with_state(
             Arc::new(rt::RouterState {
                 service,

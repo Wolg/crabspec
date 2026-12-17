@@ -133,7 +133,7 @@ let client = Client::with_transport(
 );
 ```
 
-Requests go through the whole server stack (routing, parsing, authentication, validation, your handlers) without a socket. crabspec's own tests run every operation shape this way, and once over localhost with reqwest.
+Requests go through the whole server stack (routing, parsing, authentication, validation, your handlers) without a socket. The [tutorial](tutorial.md#5-the-client-tested-in-process) tests a secured API this way, with its `401` and `422` responses declared so they decode into typed variants. crabspec's own tests run every operation shape this way, and once over localhost with reqwest.
 
 ## Response size limit
 
@@ -149,4 +149,4 @@ The default transport fails as soon as a `Content-Length` over the limit arrives
 
 - **Streaming**: request and response bodies are read whole (up to the [size limit](#response-size-limit)).
 - **Request validation** on the client side.
-- **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another.
+- **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another. [Recipes](recipes.md#client-retries-and-middleware) has a tested one over `reqwest-middleware` and `reqwest-retry` that keeps the size limit and retries only replay-safe methods.
