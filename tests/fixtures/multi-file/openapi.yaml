@@ -42,6 +42,26 @@ paths:
             application/json:
               schema:
                 $ref: shared/common.yaml#/components/schemas/Price%20Tag
+  /pens:
+    get:
+      operationId: getPen
+      responses:
+        '200':
+          description: A pen.
+          content:
+            application/json:
+              schema:
+                $ref: shared/zoo.yaml#/components/schemas/Pen
+  /animals:
+    get:
+      operationId: getAnimal
+      responses:
+        '200':
+          description: An animal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Animal'
 components:
   schemas:
     Tag:
@@ -49,3 +69,23 @@ components:
       required: [label]
       properties:
         label: {type: string}
+    Cat:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    Bird:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    # A whole-file alias: the file's schema takes its place, so `Dog` inherits from it and
+    # the discriminated base is recognized.
+    Animal:
+      $ref: schemas/animal.yaml
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Animal'
+        - type: object
+          properties:
+            bark: {type: boolean}

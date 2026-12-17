@@ -116,13 +116,18 @@ pub(crate) fn lower(doc: &Value) -> ir::Api {
 /// Lowers a parsed spec, with some string formats held as Rust types.
 #[cfg(test)]
 pub(crate) fn lower_with(doc: &Value, format_types: FormatTypes) -> ir::Api {
-    lower_parts(doc, format_types, &Default::default())
+    lower_parts(doc, format_types, &Default::default(), &Default::default())
 }
 
 /// Lowers a spec, perhaps bundled from several files: diagnostics about nodes from other
 /// files point into those files.
 fn lower_spec(spec: &Spec, format_types: FormatTypes) -> ir::Api {
-    let mut api = lower_parts(&spec.doc, format_types, &spec.failures);
+    let mut api = lower_parts(
+        &spec.doc,
+        format_types,
+        &spec.failures,
+        &spec.implicit_wires,
+    );
     spec.relocate(&mut api.warnings);
     api
 }
@@ -131,9 +136,11 @@ fn lower_parts(
     doc: &Value,
     format_types: FormatTypes,
     failures: &std::collections::BTreeMap<String, String>,
+    implicit_wires: &std::collections::BTreeMap<String, String>,
 ) -> ir::Api {
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.format_types = format_types;
+    lowerer.implicit_wires = implicit_wires.clone();
     lowerer.lower_components();
     let security_schemes = security::lower_schemes(doc, &mut lowerer.warnings);
     let mut operations = ops::lower_operations(&mut lowerer, doc, &security_schemes);

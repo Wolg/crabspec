@@ -38,6 +38,9 @@ pub struct Lowerer<'a> {
     children: HashMap<String, Vec<String>>,
     /// Which string formats become Rust types (`--format-types`).
     pub format_types: FormatTypes,
+    /// Implicit discriminator values for component schemas that bundling a multi-file spec
+    /// renamed (`Cat` imported as `Cat2` still goes by `"Cat"` on the wire).
+    pub implicit_wires: std::collections::BTreeMap<String, String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -52,6 +55,7 @@ impl<'a> Lowerer<'a> {
             differs: HashMap::new(),
             children: HashMap::new(),
             format_types: FormatTypes::default(),
+            implicit_wires: Default::default(),
         };
         let components: Vec<String> = lowerer.component_pointers();
         for ptr in &components {
@@ -326,9 +330,25 @@ impl<'a> Lowerer<'a> {
         }
         // A mapping may list only some members; the rest keep the implicit value (schema name).
         let mapped: HashSet<String> = entries.iter().map(|(_, ptr, _)| ptr.clone()).collect();
+        // A component renamed by bundling keeps its original name on the wire, unless another
+        // member already goes by it.
+        let own_names: HashSet<String> = candidates
+            .iter()
+            .filter(|ptr| !self.implicit_wires.contains_key(*ptr))
+            .map(|ptr| last_segment(ptr))
+            .collect();
         for ptr in candidates {
             if !mapped.contains(&ptr) {
-                entries.push((last_segment(&ptr), ptr, true));
+                let wire = self
+                    .implicit_wires
+                    .get(&ptr)
+                    .filter(|original| {
+                        !own_names.contains(*original)
+                            && !entries.iter().any(|(w, _, _)| w == *original)
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| last_segment(&ptr));
+                entries.push((wire, ptr, true));
             }
         }
         entries
@@ -674,6 +694,15 @@ impl<'a> Lowerer<'a> {
         out: &mut Collected<'_>,
         visited: &mut HashSet<String>,
     ) {
+        // A `$ref`'d schema's fields: an alias (`Base: {$ref: ...}`) used in `allOf` has the
+        // fields of what it points to, and in OpenAPI 3.1 a `$ref` next to `properties` adds
+        // to them.
+        if let Some(target) = get_ref(s).and_then(ref_pointer)
+            && visited.insert(target.to_string())
+        {
+            let target_schema = strip_null(self.resolve(target)).0;
+            self.collect_fields(&target_schema, target, out, visited);
+        }
         if let Some(Value::Array(members)) = s.get("allOf") {
             for (i, member) in members.iter().enumerate() {
                 match get_ref(member).and_then(ref_pointer) {

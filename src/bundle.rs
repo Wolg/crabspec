@@ -41,6 +41,10 @@ pub struct Spec {
     /// Where nodes from other files sit in the bundled document: `(pointer in the bundled
     /// document, file, pointer in that file)`.
     origins: Vec<(String, String, String)>,
+    /// Component schemas renamed because their name was taken (`Cat` imported as `Cat2`):
+    /// pointer in the bundled document -> the name they would have had, which stays their
+    /// implicit discriminator value.
+    pub(crate) implicit_wires: BTreeMap<String, String>,
 }
 
 impl Spec {
@@ -53,6 +57,7 @@ impl Spec {
             files: Vec::new(),
             failures: BTreeMap::new(),
             origins: Vec::new(),
+            implicit_wires: BTreeMap::new(),
         })
     }
 
@@ -86,8 +91,11 @@ impl Spec {
             order: Vec::new(),
             failures: BTreeMap::new(),
             origins: Vec::new(),
+            implicit_wires: BTreeMap::new(),
+            replacements: Vec::new(),
         };
         bundler.reserve_root_names();
+        bundler.adopt_root_aliases()?;
         let root = Loc {
             file: 0,
             bundled: String::new(),
@@ -104,6 +112,7 @@ impl Spec {
                 .collect(),
             failures: bundler.failures,
             origins: bundler.origins,
+            implicit_wires: bundler.implicit_wires,
         })
     }
 
@@ -296,6 +305,8 @@ struct Pending {
     name: String,
     file: usize,
     pointer: String,
+    /// It replaces the root's own component `name`, which is only a `$ref` to it.
+    into_root: bool,
 }
 
 struct Bundler {
@@ -318,6 +329,9 @@ struct Bundler {
     order: Vec<&'static str>,
     failures: BTreeMap<String, String>,
     origins: Vec<(String, String, String)>,
+    implicit_wires: BTreeMap<String, String>,
+    /// Root components that were only a `$ref` to another file, with that file's node.
+    replacements: Vec<(&'static str, String, Value)>,
 }
 
 /// Where a `$ref` leads.
@@ -360,6 +374,55 @@ impl Bundler {
                     .extend(entries.keys().cloned());
             }
         }
+    }
+
+    /// A root component that is only a `$ref` to another file (`Pet: {$ref: pet.yaml}`)
+    /// takes the node's place: the node is imported under the root's name, as if it had been
+    /// written there, rather than as a second component the root's name is an alias of. An
+    /// alias would hide the node from the conventions that look at a schema's own content
+    /// (an `allOf` base, a discriminated base and its implicit name).
+    fn adopt_root_aliases(&mut self) -> Result<()> {
+        let mut aliases = Vec::new();
+        if let Some(Value::Object(components)) = self.root.get("components") {
+            for kind in [
+                Kind::Schema,
+                Kind::Parameter,
+                Kind::Header,
+                Kind::RequestBody,
+                Kind::Response,
+            ] {
+                let section = kind.section().expect("importable kinds have a section");
+                let Some(Value::Object(entries)) = components.get(section) else {
+                    continue;
+                };
+                for (name, entry) in entries {
+                    if let Value::Object(map) = entry
+                        && map.len() == 1
+                        && let Some(Value::String(reference)) = map.get("$ref")
+                    {
+                        aliases.push((kind, section, name.clone(), reference.clone()));
+                    }
+                }
+            }
+        }
+        for (kind, section, name, reference) in aliases {
+            // Anything else (a `$ref` within the root, a missing file) is left to `walk`.
+            if let Target::Node { file, pointer } = self.target(&reference, 0)? {
+                let key = (section, file, pointer.clone());
+                if self.imported.contains_key(&key) {
+                    continue;
+                }
+                self.imported.insert(key, name.clone());
+                self.queue.push(Pending {
+                    kind,
+                    name,
+                    file,
+                    pointer,
+                    into_root: true,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Follows the `$ref`s in `node` (of `kind`, at `at`) and in everything below it,
@@ -431,7 +494,8 @@ impl Bundler {
         Ok(())
     }
 
-    /// `discriminator.mapping` values are `$ref`s too (or bare schema names, left alone).
+    /// `discriminator.mapping` values are `$ref`s too, or bare schema names: in another file,
+    /// names of that file's `components/schemas`.
     fn mapping(&mut self, discriminator: &mut Value, ptr: &str, file: usize) -> Result<()> {
         let Some(Value::Object(mapping)) = discriminator.get_mut("mapping") else {
             return Ok(());
@@ -444,11 +508,14 @@ impl Bundler {
                 || [".yaml", ".yml", ".json"]
                     .iter()
                     .any(|ext| reference.ends_with(ext));
-            if !is_ref {
+            let reference = if is_ref {
+                reference.clone()
+            } else if file != 0 {
+                format!("#/components/schemas/{}", escape(reference))
+            } else {
                 continue;
-            }
+            };
             let at = format!("{ptr}/mapping/{}", escape(wire));
-            let reference = reference.clone();
             if let Some(rewritten) = self.follow(&reference, Kind::Schema, "schemas", file, &at)? {
                 *target = Value::String(rewritten);
             }
@@ -484,6 +551,7 @@ impl Bundler {
                             name: name.clone(),
                             file,
                             pointer: key.2.clone(),
+                            into_root: false,
                         });
                         self.imported.insert(key, name.clone());
                         name
@@ -658,6 +726,10 @@ impl Bundler {
             n += 1;
         }
         taken.insert(name.clone());
+        if section == "schemas" && name != base {
+            self.implicit_wires
+                .insert(format!("/components/schemas/{}", escape(&name)), base);
+        }
         name
     }
 
@@ -670,6 +742,7 @@ impl Bundler {
                 name,
                 file,
                 pointer,
+                into_root,
             } = std::mem::replace(
                 &mut self.queue[next],
                 Pending {
@@ -677,6 +750,7 @@ impl Bundler {
                     name: String::new(),
                     file: 0,
                     pointer: String::new(),
+                    into_root: false,
                 },
             );
             next += 1;
@@ -697,6 +771,10 @@ impl Bundler {
             )?;
             self.origins
                 .push((bundled, self.files[file].display.clone(), pointer));
+            if into_root {
+                self.replacements.push((section, name, value));
+                continue;
+            }
             if !self.order.contains(&section) {
                 self.order.push(section);
             }
@@ -710,6 +788,12 @@ impl Bundler {
 
     /// Adds the imported components to the root document, after its own.
     fn insert_components(&mut self, doc: &mut Value) {
+        for (section, name, value) in std::mem::take(&mut self.replacements) {
+            if let Some(slot) = doc.pointer_mut(&format!("/components/{section}/{}", escape(&name)))
+            {
+                *slot = value;
+            }
+        }
         if self.order.is_empty() {
             return;
         }

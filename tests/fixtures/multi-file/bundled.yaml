@@ -70,6 +70,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Price Tag'
+  /pens:
+    get:
+      operationId: getPen
+      responses:
+        '200':
+          description: A pen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pen'
+  /animals:
+    get:
+      operationId: getAnimal
+      responses:
+        '200':
+          description: An animal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Animal'
 components:
   schemas:
     Tag:
@@ -77,6 +97,30 @@ components:
       required: [label]
       properties:
         label: {type: string}
+    Cat:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    Bird:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    Animal:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: {type: string}
+        id: {type: integer, format: int64}
+      discriminator:
+        propertyName: kind
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Animal'
+        - type: object
+          properties:
+            bark: {type: boolean}
     pet:
       type: object
       required: [id, name]
@@ -104,6 +148,16 @@ components:
       properties:
         amount:
           $ref: '#/components/schemas/Money~1Amount'
+    Pen:
+      oneOf:
+        - $ref: '#/components/schemas/Cat2'
+        - $ref: '#/components/schemas/Bird2'
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: '#/components/schemas/Cat2'
+          # Implicit in zoo.yaml: renamed to Bird2, it still goes by its own name.
+          Bird: '#/components/schemas/Bird2'
     Owner:
       type: object
       required: [name]
@@ -129,6 +183,18 @@ components:
       required: [message]
       properties:
         message: {type: string}
+    Cat2:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        purrs: {type: boolean}
+    Bird2:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        wings: {type: integer}
   parameters:
     Limit:
       name: limit

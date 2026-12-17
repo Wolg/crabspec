@@ -60,6 +60,35 @@ fn multi_file_spec_generates_what_its_bundle_does() {
         assert!(all.contains(name), "missing `{name}` in:\n{all}");
     }
     assert!(!all.contains(": serde_json::Value"), "{all}");
+
+    // `Animal: {$ref: schemas/animal.yaml}` is the file's schema itself: `Dog` inherits its
+    // fields through `allOf`, and the discriminated base is a union of its subtypes.
+    let dog = model(&multi, "dog.rs");
+    assert!(dog.contains("pub id: i64"), "{dog}");
+    assert!(dog.contains("pub bark: Option<bool>"), "{dog}");
+    let animal = model(&multi, "animal.rs");
+    assert!(animal.contains("pub enum Animal"), "{animal}");
+    // zoo.yaml's bare mapping value `Cat` is its own `Cat`, renamed `Cat2`; its implicit
+    // `Bird`, renamed `Bird2`, keeps "Bird" on the wire.
+    let pen = model(&multi, "pen.rs");
+    assert!(pen.contains("Cat2(Cat2)"), "{pen}");
+    assert!(pen.contains("\"cat\""), "{pen}");
+    assert!(pen.contains("\"Bird\""), "{pen}");
+    assert!(!pen.contains("\"Bird2\""), "{pen}");
+}
+
+fn model(output: &crabspec::Output, file: &str) -> String {
+    let path = format!("src/models/{file}");
+    output
+        .files
+        .iter()
+        .find(|(p, _)| *p == path)
+        .unwrap_or_else(|| {
+            let names: Vec<&String> = output.files.iter().map(|(p, _)| p).collect();
+            panic!("no {path} in {names:?}")
+        })
+        .1
+        .clone()
 }
 
 #[test]
@@ -68,10 +97,12 @@ fn files_read_are_listed_relative_to_the_spec() {
     assert_eq!(
         spec.files(),
         [
+            "schemas/animal.yaml",
             "paths/pets.yaml",
             "shared/common.yaml",
             "schemas/pet.yaml",
             "legacy/pet.yaml",
+            "shared/zoo.yaml",
             "schemas/owner.yaml",
         ]
     );
@@ -250,4 +281,34 @@ Odd/Name:
     // Typed fields, not `serde_json::Value` (which the union's deserializer itself uses).
     assert!(models.contains("pub label: Option<Local>"), "{models}");
     assert!(!models.contains(": serde_json::Value"), "{models}");
+}
+
+/// An alias used as an `allOf` base passes on the fields of what it points to, in a single
+/// file too (and in a multi-file spec when a second alias of a node remains).
+#[test]
+fn alias_chains_pass_on_fields_through_all_of() {
+    let spec = crabspec::Spec::parse(
+        "openapi: 3.1.0
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Real:
+      type: object
+      required: [id]
+      properties: {id: {type: integer, format: int64}}
+    Base: {$ref: '#/components/schemas/Real'}
+    Again: {$ref: '#/components/schemas/Base'}
+    Child:
+      allOf:
+        - $ref: '#/components/schemas/Again'
+        - type: object
+          properties: {name: {type: string}}
+",
+    )
+    .unwrap();
+    let output = crabspec::generate_spec(&spec, &options()).unwrap();
+    let child = model(&output, "child.rs");
+    assert!(child.contains("pub id: i64"), "{child}");
+    assert!(child.contains("pub name: Option<String>"), "{child}");
 }
