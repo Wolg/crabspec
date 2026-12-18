@@ -93,9 +93,14 @@ By the time your method runs, everything in the request has passed the spec's ch
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
 
-### Upgrading to 0.5.0: specs split across files, and `allOf` aliases
+### Upgrading to 0.5.0: specs split across files, `allOf` aliases, and the command line
 
-Nothing changes for a single-file spec without `allOf` aliases. Otherwise:
+The command line changes for everyone:
+
+- **Regenerate once.** Every generated directory gets a `crabspec.json` (the spec's path and the options), and its `AGENTS.md` records portable commands. `--check` reports both as stale until you regenerate with 0.5. Afterwards CI can run `crabspec check src/api` with no flags; `generate ... --check` with the full command still works.
+- **Exit codes.** `--strict` failures exit 3 instead of 1, so a CI step that treated any non-zero code as failure is unaffected, but scripts that tested for 1 must test for 3. A stale `--check` is still 1; an unreadable spec is now 4. See [exit codes](cli.md#exit-codes).
+
+The generated code itself changes only for multi-file specs and `allOf` aliases:
 
 - **`$ref`s to other local files are followed.** Before, `$ref: schemas/pet.yaml` (or `common.yaml#/components/parameters/Limit`) left an `external-ref` warning and the schema became `serde_json::Value`; a parameter, response body or path item behind such a `$ref` was skipped. Now they are generated as if the spec had been bundled into one file:
 

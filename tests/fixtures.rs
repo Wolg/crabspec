@@ -1456,44 +1456,25 @@ async fn a_renderer_may_set_its_own_challenge() {
     );
 }
 
-/// Each example's checked-in generated code must match what the generator produces today.
+/// Each example's checked-in generated code must match what the generator produces today,
+/// with the spec and options recorded in its `crabspec.json`.
 #[test]
 fn examples_are_up_to_date() {
-    for (name, spec_file, client) in [
-        ("typespec-petstore", "openapi.yaml", false),
-        ("secured", "openapi.yaml", true),
-        ("laravel", "openapi.yaml", false),
-        ("paymenter", "openapi.json", false),
-    ] {
-        let flags = if client {
-            " --module --client"
-        } else {
-            " --module"
-        };
-        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+    for name in ["typespec-petstore", "secured", "laravel", "paymenter"] {
+        let api = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
-            .join(name);
-        let spec = std::fs::read_to_string(example.join(spec_file)).unwrap();
-        let output = crabspec::generate(
-            &spec,
-            &crabspec::Options {
-                crate_name: "api".into(),
-                module_only: true,
-                // What the CLI records when run from the example's directory.
-                command: Some(format!("crabspec generate {spec_file} -o src/api{flags}")),
-                format_types: Default::default(),
-                client,
-                client_only: false,
-            },
-        )
-        .unwrap();
-        for (relative, contents) in &output.files {
-            let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
-            assert!(
-                on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate {spec_file} -o src/api{flags}"
-            );
-        }
+            .join(name)
+            .join("src/api");
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_crabspec"))
+            .arg("check")
+            .arg(&api)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "examples/{name}/src/api is stale: run\n  cargo run -p crabspec -- generate -o examples/{name}/src/api\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

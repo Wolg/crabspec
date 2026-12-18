@@ -85,7 +85,8 @@ pub struct Options {
     pub crate_name: String,
     /// Emit a module (`mod.rs` + files) to embed in an existing crate instead of a whole crate.
     pub module_only: bool,
-    /// The command that regenerates this output, quoted in the generated `AGENTS.md`.
+    /// The commands that check and regenerate this output, one per line (`#` comments
+    /// allowed), quoted in the generated `AGENTS.md`.
     pub command: Option<String>,
     /// String formats held as Rust types instead of validated `String`s.
     pub format_types: FormatTypes,

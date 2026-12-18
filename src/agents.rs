@@ -22,10 +22,15 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
         groups.entry(op.group.as_str()).or_default().push(op);
     }
     let secured = api.operations.iter().any(|op| op.security.is_some());
+    // One command per line; a line that could break out of the code block drops them all.
     let regenerate = options
         .command
         .as_deref()
-        .and_then(crate::naming::markdown_command)
+        .filter(|c| {
+            c.lines()
+                .all(|l| crate::naming::markdown_command(l).is_some())
+        })
+        .filter(|c| !c.contains('\r'))
         .unwrap_or("crabspec generate <spec> -o <this directory>")
         .to_string();
 

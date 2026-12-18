@@ -166,10 +166,10 @@ An operation that doesn't declare `401` (`feed` in the example) still returns it
 
 ## 6. Keep the code in step with the spec
 
-When the spec changes, regenerate with the same command; the compiler then points at every handler and call site that no longer fits. In CI, add `--check`:
+When the spec changes, regenerate (`crabspec generate -o src/api` reuses the spec and options recorded in `src/api/crabspec.json`); the compiler then points at every handler and call site that no longer fits. In CI, check instead:
 
 ```sh
-crabspec generate openapi.yaml -o src/api --module --client --check
+crabspec check src/api
 ```
 
 It writes nothing and fails when the generated code differs from what the spec produces today: a new field on `ProfilePatch` fails it until you regenerate. crabspec's own test suite does exactly this to a copy of the example (`check_catches_a_spec_change_in_the_tutorial_example` in `tests/cli.rs`).
