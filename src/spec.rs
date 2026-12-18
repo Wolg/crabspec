@@ -127,6 +127,36 @@ pub fn is_remote(reference: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
+/// What stands for the directories of an absolute path in what crabspec shows and writes.
+pub const ABSOLUTE: &str = "<absolute path>/";
+
+/// Whether a `$ref`'s path is absolute (`/home/me/x.yaml`, `C:\\x.yaml`).
+pub fn is_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(['/', '\\'])
+        || (bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic())
+}
+
+/// `reference` as diagnostics show it: an absolute path loses its directories
+/// (`<absolute path>/missing.yaml#/X`), so they never reach `--report` or `AGENTS.md`.
+pub fn redact_ref(reference: &str) -> String {
+    if is_remote(reference) {
+        return reference.to_string();
+    }
+    let (path, fragment) = match reference.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (reference, None),
+    };
+    if !is_absolute_path(path) {
+        return reference.to_string();
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    match fragment {
+        Some(fragment) => format!("{ABSOLUTE}{name}#{fragment}"),
+        None => format!("{ABSOLUTE}{name}"),
+    }
+}
+
 /// The last segment of a pointer, unescaped.
 pub fn last_segment(pointer: &str) -> String {
     pointer

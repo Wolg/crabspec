@@ -141,7 +141,7 @@ fn handlers(spec: Option<PathBuf>, manifest_path: &Path, check: bool) -> Result<
             manifest_path.display()
         ),
     };
-    let spec = crabspec::Spec::load(&spec)?;
+    let spec = load_spec(&spec)?;
     let outputs = crabspec::handlers_spec(&spec, &manifest)?;
     let mut planned = Vec::new();
     for output in &outputs {
@@ -181,6 +181,22 @@ fn handlers(spec: Option<PathBuf>, manifest_path: &Path, check: bool) -> Result<
     Ok(())
 }
 
+/// Loads a spec, following its `$ref`s to other local files, and says which files were read:
+/// `$ref`s can point anywhere on the machine, not only into the spec's directory.
+fn load_spec(path: &Path) -> Result<crabspec::Spec> {
+    let spec = crabspec::Spec::load(path)?;
+    let files = spec.files();
+    if !files.is_empty() {
+        eprintln!(
+            "read {} other file(s) referenced by {}: {}",
+            files.len(),
+            path.display(),
+            files.join(", ")
+        );
+    }
+    Ok(spec)
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Handlers {
@@ -194,7 +210,7 @@ fn main() -> Result<()> {
             api,
             handlers,
         } => {
-            let loaded = crabspec::Spec::load(&spec)?;
+            let loaded = load_spec(&spec)?;
             let mut command = format!(
                 "crabspec scaffold {} -o {}",
                 command_path(&spec),
@@ -263,14 +279,7 @@ fn main() -> Result<()> {
             report,
         } => {
             let format_types = format_types.unwrap_or_default();
-            let loaded = crabspec::Spec::load(&spec)?;
-            if !loaded.files().is_empty() {
-                eprintln!(
-                    "read {} and the files it references: {}",
-                    spec.display(),
-                    loaded.files().join(", ")
-                );
-            }
+            let loaded = load_spec(&spec)?;
             let crate_name = name.clone().unwrap_or_else(|| {
                 out.file_name()
                     .map(|n| {

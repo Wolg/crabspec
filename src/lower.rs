@@ -331,10 +331,11 @@ impl<'a> Lowerer<'a> {
         // A mapping may list only some members; the rest keep the implicit value (schema name).
         let mapped: HashSet<String> = entries.iter().map(|(_, ptr, _)| ptr.clone()).collect();
         // A component renamed by bundling keeps its original name on the wire, unless another
-        // member already goes by it.
+        // member already goes by that value: through the mapping, or implicitly by its own
+        // name.
         let own_names: HashSet<String> = candidates
             .iter()
-            .filter(|ptr| !self.implicit_wires.contains_key(*ptr))
+            .filter(|ptr| !mapped.contains(*ptr) && !self.implicit_wires.contains_key(*ptr))
             .map(|ptr| last_segment(ptr))
             .collect();
         for ptr in candidates {

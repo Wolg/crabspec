@@ -18,7 +18,7 @@
 //! left as written and reported as `dangling-ref`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
@@ -70,13 +70,8 @@ impl Spec {
         let mut doc = spec::parse(&text).with_context(|| format!("in {}", path.display()))?;
         let canonical =
             std::fs::canonicalize(path).with_context(|| format!("reading {}", path.display()))?;
-        let root_dir = canonical
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
         let mut bundler = Bundler {
             root: doc.clone(),
-            root_dir,
             files: vec![File {
                 canonical: canonical.clone(),
                 display: display_name(&canonical),
@@ -312,7 +307,6 @@ struct Pending {
 struct Bundler {
     /// The root document as written, to check `$ref`s into it from other files.
     root: Value,
-    root_dir: PathBuf,
     /// Every file read; the root spec is `files[0]` (its value is in `root`).
     files: Vec<File>,
     by_path: HashMap<PathBuf, usize>,
@@ -408,11 +402,20 @@ impl Bundler {
         for (kind, section, name, reference) in aliases {
             // Anything else (a `$ref` within the root, a missing file) is left to `walk`.
             if let Target::Node { file, pointer } = self.target(&reference, 0)? {
-                let key = (section, file, pointer.clone());
-                if self.imported.contains_key(&key) {
+                let chain = self.alias_chain(file, pointer)?;
+                let (file, pointer) = chain.last().cloned().expect("a chain has its start");
+                if self
+                    .imported
+                    .contains_key(&(section, file, pointer.clone()))
+                {
                     continue;
                 }
-                self.imported.insert(key, name.clone());
+                // `$ref`s to any node of the chain lead to the root's name.
+                for (file, pointer) in chain {
+                    self.imported
+                        .entry((section, file, pointer))
+                        .or_insert_with(|| name.clone());
+                }
                 self.queue.push(Pending {
                     kind,
                     name,
@@ -423,6 +426,29 @@ impl Bundler {
             }
         }
         Ok(())
+    }
+
+    /// The chain of nodes of other files that are only a `$ref` (`a.yaml` is `$ref: b.yaml`),
+    /// from `(file, pointer)` to the node with content. Stops at a cycle, or before a `$ref`
+    /// that leads back into the root or nowhere.
+    fn alias_chain(&mut self, file: usize, pointer: String) -> Result<Vec<(usize, String)>> {
+        let mut chain = vec![(file, pointer)];
+        loop {
+            let (file, pointer) = chain.last().cloned().expect("a chain has its start");
+            let reference = match self.files[file].value.pointer(&pointer) {
+                Some(Value::Object(map)) if map.len() == 1 => match map.get("$ref") {
+                    Some(Value::String(reference)) => reference.clone(),
+                    _ => return Ok(chain),
+                },
+                _ => return Ok(chain),
+            };
+            match self.target(&reference, file)? {
+                Target::Node { file, pointer } if !chain.contains(&(file, pointer.clone())) => {
+                    chain.push((file, pointer));
+                }
+                _ => return Ok(chain),
+            }
+        }
     }
 
     /// Follows the `$ref`s in `node` (of `kind`, at `at`) and in everything below it,
@@ -629,17 +655,16 @@ impl Bundler {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
-            let path = dir.join(percent_decode(path));
+            let written = percent_decode(path);
+            let shown = self.shown(file, &written);
+            let path = dir.join(&written);
             match std::fs::canonicalize(&path) {
-                Ok(canonical) => self.read(canonical)?,
+                Ok(canonical) => self.read(canonical, shown)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(Target::Missing(format!(
-                        "`{}` does not exist",
-                        self.display(&lexical(&path))
-                    )));
+                    return Ok(Target::Missing(format!("`{shown}` does not exist")));
                 }
                 Err(e) => {
-                    return Err(e).with_context(|| format!("reading {}", path.display()));
+                    return Err(e).with_context(|| format!("reading {shown}"));
                 }
             }
         };
@@ -664,12 +689,12 @@ impl Bundler {
         })
     }
 
-    /// The index of the file at `canonical`, reading it the first time.
-    fn read(&mut self, canonical: PathBuf) -> Result<usize> {
+    /// The index of the file at `canonical`, reading it the first time; `display` is how
+    /// it is shown.
+    fn read(&mut self, canonical: PathBuf, display: String) -> Result<usize> {
         if let Some(&i) = self.by_path.get(&canonical) {
             return Ok(i);
         }
-        let display = self.display(&canonical);
         let text =
             std::fs::read_to_string(&canonical).with_context(|| format!("reading {display}"))?;
         let value = spec::parse(&text).with_context(|| format!("in {display}"))?;
@@ -682,21 +707,27 @@ impl Bundler {
         Ok(self.files.len() - 1)
     }
 
-    /// `path` relative to the root spec's directory, `/`-separated.
-    fn display(&self, path: &Path) -> String {
-        let base: Vec<Component> = self.root_dir.components().collect();
-        let target: Vec<Component> = path.components().collect();
-        let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
-        if common == 0 {
-            // Nothing in common (another drive): the file name alone.
-            return display_name(path);
+    /// How the file a `$ref` in `file` reaches by `path` is shown: relative to the root
+    /// spec's directory, as the `$ref`s spell it (`/`-separated, symlinks not followed), so
+    /// it says nothing the spec doesn't. An absolute path, or a path relative to a file
+    /// reached by one, keeps only the file name (`<absolute path>/x.yaml`).
+    fn shown(&self, file: usize, path: &str) -> String {
+        let referrer = &self.files[file].display;
+        if spec::is_absolute_path(path) || referrer.starts_with(spec::ABSOLUTE) {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+            return format!("{}{name}", spec::ABSOLUTE);
         }
-        let mut parts: Vec<String> = vec!["..".into(); base.len() - common];
-        parts.extend(
-            target[common..]
-                .iter()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned()),
-        );
+        let mut parts: Vec<&str> = referrer.split('/').collect();
+        parts.pop();
+        for segment in path.split(['/', '\\']) {
+            match segment {
+                "" | "." => {}
+                ".." if parts.last().is_some_and(|p| *p != "..") => {
+                    parts.pop();
+                }
+                segment => parts.push(segment),
+            }
+        }
         parts.join("/")
     }
 
@@ -830,22 +861,6 @@ fn display_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// `path` with `.` and `..` resolved without touching the file system (for a file that
-/// doesn't exist, which can't be canonicalized).
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// Decodes `%XX` escapes (a `$ref` is a URI reference); anything else is kept as written.

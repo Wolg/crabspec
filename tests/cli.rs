@@ -363,6 +363,11 @@ fn multi_file_specs_go_through_every_command() {
 
     let output = crabspec(&dir, &["scaffold", spec, "-o", "handlers"]);
     assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("read 7 other file(s) referenced by"),
+        "{}",
+        stderr(&output)
+    );
     let handlers = std::fs::read_dir(dir.join("handlers"))
         .unwrap()
         .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap_or_default())

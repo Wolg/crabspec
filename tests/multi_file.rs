@@ -312,3 +312,166 @@ components:
     assert!(child.contains("pub id: i64"), "{child}");
     assert!(child.contains("pub name: Option<String>"), "{child}");
 }
+
+/// Writes `files` (path, contents) into a fresh directory.
+fn scratch(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+fn models(output: &crabspec::Output) -> String {
+    output
+        .files
+        .iter()
+        .filter(|(p, _)| p.starts_with("src/models"))
+        .map(|(_, c)| c.as_str())
+        .collect()
+}
+
+/// The root's `Cat` is mapped as "domestic", so "Cat" is free: the imported `Cat`, renamed
+/// `Cat2`, keeps it as its implicit value.
+#[test]
+fn renamed_variants_keep_a_wire_value_no_one_else_uses() {
+    let dir = scratch(&[
+        (
+            "openapi.yaml",
+            "openapi: 3.1.0
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Cat:
+      type: object
+      required: [kind]
+      properties: {kind: {type: string}, indoor: {type: boolean}}
+    Pets:
+      oneOf: [{$ref: '#/components/schemas/Cat'}, {$ref: 'wild.yaml#/Cat'}]
+      discriminator:
+        propertyName: kind
+        mapping: {domestic: '#/components/schemas/Cat'}
+",
+        ),
+        (
+            "wild.yaml",
+            "Cat:
+  type: object
+  required: [kind]
+  properties: {kind: {type: string}, prey: {type: string}}
+",
+        ),
+    ]);
+    let spec = crabspec::Spec::load(&dir.path().join("openapi.yaml")).unwrap();
+    let output = crabspec::generate_spec(&spec, &options()).unwrap();
+    let pets = model(&output, "pets.rs");
+    assert!(pets.contains("\"domestic\""), "{pets}");
+    assert!(pets.contains("\"Cat\""), "{pets}");
+    assert!(!models(&output).contains("\"Cat2\""), "{pets}");
+}
+
+/// `Animal: {$ref: a.yaml}`, where a.yaml is only `$ref: b.yaml`: b.yaml's discriminated
+/// base takes `Animal`'s place, and other `$ref`s to a.yaml lead to `Animal` too.
+#[test]
+fn root_aliases_follow_chains_of_files() {
+    let dir = scratch(&[
+        (
+            "openapi.yaml",
+            "openapi: 3.1.0
+info: {title: t, version: '1'}
+paths:
+  /a:
+    get:
+      operationId: getA
+      responses:
+        '200':
+          description: ok
+          content: {application/json: {schema: {$ref: 'a.yaml'}}}
+components:
+  schemas:
+    Animal: {$ref: 'a.yaml'}
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Animal'
+        - {type: object, properties: {bark: {type: boolean}}}
+",
+        ),
+        ("a.yaml", "$ref: 'b.yaml'\n"),
+        (
+            "b.yaml",
+            "type: object
+required: [kind, id]
+properties: {kind: {type: string}, id: {type: integer, format: int64}}
+discriminator: {propertyName: kind}
+",
+        ),
+    ]);
+    let spec = crabspec::Spec::load(&dir.path().join("openapi.yaml")).unwrap();
+    let output = crabspec::generate_spec(&spec, &options()).unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.warnings);
+    assert!(model(&output, "animal.rs").contains("pub enum Animal"));
+    assert!(model(&output, "dog.rs").contains("pub id: i64"));
+    let all = models(&output);
+    assert!(
+        !all.contains("pub struct A ") && !all.contains("pub type A "),
+        "{all}"
+    );
+    assert!(
+        !all.contains("pub struct B ") && !all.contains("pub type B "),
+        "{all}"
+    );
+}
+
+/// An absolute `$ref` never puts its directories into diagnostics, `--report`, `AGENTS.md`
+/// or the list of files read.
+#[test]
+fn absolute_paths_are_never_shown() {
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("private");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(
+        secret.join("thing.yaml"),
+        "type: object\nminProperties: 1\n",
+    )
+    .unwrap();
+    let secret = secret.to_str().unwrap().to_string();
+    let dir = scratch(&[(
+        "openapi.yaml",
+        &format!(
+            "openapi: 3.1.0
+info: {{title: t, version: '1'}}
+paths:
+  /a:
+    get:
+      operationId: getA
+      responses:
+        '200':
+          description: ok
+          content: {{application/json: {{schema: {{$ref: '{secret}/missing.yaml#/X'}}}}}}
+        '201':
+          description: ok
+          content: {{application/json: {{schema: {{$ref: '{secret}/thing.yaml'}}}}}}
+"
+        ),
+    )]);
+    let spec = crabspec::Spec::load(&dir.path().join("openapi.yaml")).unwrap();
+    assert_eq!(spec.files(), ["<absolute path>/thing.yaml"]);
+    let output = crabspec::generate_spec(&spec, &options()).unwrap();
+    let report = crabspec::report_json(&output.diagnostics);
+    assert!(
+        report.contains("`$ref: <absolute path>/missing.yaml#/X` points to nothing: `<absolute path>/missing.yaml` does not exist"),
+        "{report}"
+    );
+    assert!(
+        report.contains("\"file\": \"<absolute path>/thing.yaml\""),
+        "{report}"
+    );
+    let root = outside.path().to_str().unwrap();
+    assert!(!report.contains(root), "{report}");
+    for (path, contents) in &output.files {
+        assert!(!contents.contains(root), "{path} leaks an absolute path");
+    }
+}

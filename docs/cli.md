@@ -10,7 +10,7 @@ Generates the server (and, with `--client`, a client; with `--client-only`, only
 
 | Option | |
 |---|---|
-| `<SPEC>` | The OpenAPI file. For TypeSpec, the file `tsp compile` emits. `$ref`s to other local files are followed, relative to the file that contains them, and `generate` prints the other files it read (`scaffold` and `handlers` read them the same way); remote `$ref`s are never fetched. See [Specs split across files](recipes.md#specs-split-across-files). |
+| `<SPEC>` | The OpenAPI file. For TypeSpec, the file `tsp compile` emits. `$ref`s to other local files are followed, relative to the file that contains them; remote `$ref`s are never fetched. A `$ref` may point outside the spec's directory (`../..`, an absolute path, through a symlink): it is followed like any other, so every command that reads the spec (`generate`, `scaffold`, `handlers`) prints the other files it read, relative to the spec's directory. Absolute paths are never shown or written: they appear as `<absolute path>/name.yaml`. See [Specs split across files](recipes.md#specs-split-across-files). |
 | `-o, --out <OUT>` | Output directory. |
 | `--module` | Write a module (`mod.rs` and friends) to embed in an existing crate. Without it, crabspec writes a whole crate with its own `Cargo.toml`. |
 | `--name <NAME>` | Crate name for a whole crate. Defaults to the output directory's name. |

@@ -3,16 +3,14 @@
 ## 0.5.0 — Unreleased
 
 ### Added
-- Specs split across files: `$ref`s to other local files (YAML or JSON, relative to the file that contains them, at any depth, cycles included) are followed by `generate` (and `--check`), `scaffold` and `handlers`, with the same result as bundling the spec into one file first. Schemas, parameters, responses, request bodies and headers from other files become components named after their pointer's last segment or, for a whole-file `$ref`, the file's stem; a name already taken gets a number (`Pet2`) but keeps its own name as its implicit discriminator value. A root component that is only a `$ref` to another file (`Pet: {$ref: pet.yaml}`) gets that node's content under its own name. Bare discriminator mapping values in another file name that file's schemas. Path items are inlined. `generate` prints the other files it read. Remote `$ref`s are never fetched. See [Recipes](docs/recipes.md#specs-split-across-files).
+- Specs split across files: `$ref`s to other local files (YAML or JSON, relative to the file that contains them, at any depth, cycles included) are followed by `generate` (and `--check`), `scaffold` and `handlers`, with the same result as bundling the spec into one file first. Schemas, parameters, responses, request bodies and headers from other files become components named after their pointer's last segment or, for a whole-file `$ref`, the file's stem; a name already taken gets a number (`Pet2`) but keeps its own name as its implicit discriminator value. A root component that is only a `$ref` to another file (`Pet: {$ref: pet.yaml}`) gets that node's content under its own name. Bare discriminator mapping values in another file name that file's schemas. Path items are inlined. Every command that reads the spec prints the other files it read (`$ref`s can point outside its directory); absolute paths are shown as `<absolute path>/name.yaml`, never in full. Remote `$ref`s are never fetched. See [Recipes](docs/recipes.md#specs-split-across-files).
 - Library: `crabspec::Spec` (`Spec::load(path)`, `Spec::parse(text)`, `Spec::files()`) and `generate_spec`, `scaffold_spec`, `scaffold_setup_spec`, `handlers_spec`. The text-taking functions are unchanged and still read one document.
 - `Diagnostic::file` and, in `--report`, a `file` field on entries about another file of a multi-file spec: `pointer` and the message then point into that file (`schemas/pet.yaml#/properties/tags`). Absent for the spec file itself.
 
 ### Changed (breaking)
 - Code generated from a spec with `$ref`s to other local files changes: what was `serde_json::Value` (or a skipped parameter, response body or path item) is now typed and validated, so requests that got through before can be rejected and handler signatures change. Those `$ref`s are no longer `external-ref` warnings: `external-ref` is now only for remote `$ref`s (message: "points to a remote document, which crabspec doesn't fetch"), and a missing file or a place missing from a file is a `dangling-ref` that names it.
 - `Diagnostic` has a new public field, `file`.
-
-### Fixed
-- A schema that is only a `$ref` to another (an alias) used as an `allOf` member now passes on the fields of what it points to; they were left out of the derived struct.
+- Single-file specs too: an `allOf` member that is an alias (a schema that is only a `$ref`, such as `Base: {$ref: '#/components/schemas/Real'}`), or an inline member with a `$ref` next to its own `properties`, now contributes the fields of what it points to. They were left out of the derived struct, so it gains fields (and required ones are enforced). No fixture or example changes.
 
 ## 0.4.1 — 2026-12-17
 

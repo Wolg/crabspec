@@ -278,9 +278,10 @@ fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) 
                 if let Some(Value::Object(mapping)) = child.get("mapping") {
                     for (wire, target) in mapping {
                         let p = format!("{child_ptr}/mapping/{}", escape(wire));
-                        if let (Some(reason), Some(target)) =
-                            (doc.failures.get(&p), target.as_str())
-                        {
+                        if let (Some(reason), Some(target)) = (
+                            doc.failures.get(&p),
+                            target.as_str().map(crate::spec::redact_ref),
+                        ) {
                             out.push(
                                 Diagnostic::new(
                                     "dangling-ref",
@@ -364,7 +365,10 @@ fn check_ref(doc: &Doc, reference: &str, ptr: &str, in_schema: bool, out: &mut V
         Diagnostic::new(
             code,
             impact,
-            format!("#{at}: `$ref: {reference}` {what}; {effect}"),
+            format!(
+                "#{at}: `$ref: {}` {what}; {effect}",
+                crate::spec::redact_ref(reference)
+            ),
         )
         .at(ptr),
     );
