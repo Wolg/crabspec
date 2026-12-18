@@ -10,7 +10,7 @@
 ### Changed (breaking)
 - Code generated from a spec with `$ref`s to other local files changes: what was `serde_json::Value` (or a skipped parameter, response body or path item) is now typed and validated, so requests that got through before can be rejected and handler signatures change. Those `$ref`s are no longer `external-ref` warnings: `external-ref` is now only for remote `$ref`s (message: "points to a remote document, which crabspec doesn't fetch"), and a missing file or a place missing from a file is a `dangling-ref` that names it.
 - `Diagnostic` has a new public field, `file`.
-- Single-file specs too: an `allOf` member that is an alias (a schema that is only a `$ref`, such as `Base: {$ref: '#/components/schemas/Real'}`), or an inline member with a `$ref` next to its own `properties`, now contributes the fields of what it points to. They were left out of the derived struct, so it gains fields (and required ones are enforced). No fixture or example changes.
+- Single-file specs too (see [Upgrading to 0.5.0](docs/implementing.md#upgrading-to-050-specs-split-across-files-and-allof-aliases)): an `allOf` member that is an alias (a schema that is only a `$ref`, such as `Base: {$ref: '#/components/schemas/Real'}`), or an inline member with a `$ref` next to its own `properties`, now contributes the fields of what it points to. They were left out of the derived struct, so it gains fields (and required ones are enforced). No fixture or example changes.
 
 ## 0.4.1 — 2026-12-17
 

@@ -93,6 +93,20 @@ By the time your method runs, everything in the request has passed the spec's ch
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
 
+### Upgrading to 0.5.0: specs split across files, and `allOf` aliases
+
+Nothing changes for a single-file spec without `allOf` aliases. Otherwise:
+
+- **`$ref`s to other local files are followed.** Before, `$ref: schemas/pet.yaml` (or `common.yaml#/components/parameters/Limit`) left an `external-ref` warning and the schema became `serde_json::Value`; a parameter, response body or path item behind such a `$ref` was skipped. Now they are generated as if the spec had been bundled into one file:
+
+  ```rust
+  // 0.4: pub body: serde_json::Value        0.5: pub body: models::Pet
+  ```
+
+  Handlers that took or returned `serde_json::Value` there change type, operations that were skipped need handlers (the compiler lists them), and requests are validated against the referenced schema, so ones that got through can now be a `422`. If you bundled the spec yourself (`redocly bundle`) to work around this, you can drop that step: the output is the same, except components whose names collide get a number (`Pet2`), where a bundler may pick a different name.
+- **An `allOf` member that is an alias contributes its fields.** With `Base: {$ref: '#/components/schemas/Real'}` and `Child: {allOf: [{$ref: '#/components/schemas/Base'}, {properties: {name: ...}}]}`, `Child` used to lack `Real`'s fields; it now has them, and required ones are enforced. The same holds for an inline member with a `$ref` next to its own `properties`.
+- **Diagnostics.** `external-ref` now means a remote `$ref` only; a missing file, or a place missing from one, is `dangling-ref`. Entries about another file of the spec carry a `file` field in `--report` (absent otherwise), and `Diagnostic` has a public `file` field.
+
 ### Upgrading to 0.4.0: requests that are now rejected or typed differently
 
 0.4.0 enforces more of the spec. Requests that broke it and used to reach your handler are now rejected, and some types changed:
