@@ -67,6 +67,32 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+    /// Explain a diagnostic code: what it means, why, how to fix the spec, and an example.
+    /// Without a code, list every code.
+    Explain {
+        /// A diagnostic code, as in `--report` or the JSON output (e.g. `external-ref`).
+        code: Option<String>,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
+    /// List operations: method, path, trait method, request and response types, file,
+    /// security, and (with `--handlers`) whether your handler exists.
+    Operations {
+        /// The spec, or a generated directory (one with a `crabspec.json`).
+        source: PathBuf,
+        /// Only operations with this tag (or trait, or module name).
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only this operation (its operationId or Rust method name); shows its details.
+        #[arg(long, value_name = "ID")]
+        operation: Option<String>,
+        /// Your handlers directory: report whether each operation's method exists there
+        /// (implemented, a 501 stub, or missing). Existence is not correctness.
+        #[arg(long, value_name = "DIR")]
+        handlers: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
     /// Generate handler bodies for the operations a handlers manifest assigns to a generator,
     /// into each generator's `out` directory (generated files, like the API's).
     Handlers {
@@ -141,6 +167,8 @@ impl Command {
             Command::Check { .. } => "check",
             Command::Scaffold { .. } => "scaffold",
             Command::Handlers { .. } => "handlers",
+            Command::Explain { .. } => "explain",
+            Command::Operations { .. } => "operations",
         }
     }
 
@@ -149,7 +177,9 @@ impl Command {
             Command::Generate(args) => args.format,
             Command::Check { format, .. }
             | Command::Scaffold { format, .. }
-            | Command::Handlers { format, .. } => *format,
+            | Command::Handlers { format, .. }
+            | Command::Explain { format, .. }
+            | Command::Operations { format, .. } => *format,
         }
     }
 }
@@ -428,6 +458,11 @@ fn agents_commands(out: &Path, spec: &Path, flags: &str) -> Option<String> {
             "crabspec generate {spec_arg} -o {out_arg}{flags}  # to change options, pass them all"
         ));
     }
+    lines.push(format!(
+        "crabspec operations {out_arg} [--tag <tag>] [--handlers <dir>]  # where each operation is"
+    ));
+    lines.push("crabspec explain <code>  # what a warning means, how to fix the spec".into());
+    lines.push("cargo build && cargo test".into());
     Some(lines.join("\n"))
 }
 
@@ -856,6 +891,20 @@ fn run(command: Command) -> Res<Outcome> {
             dry_run,
             format,
         } => scaffold(spec, out, api, handlers, dry_run, format),
+        Command::Explain { code, format } => cli::query::explain(code, format),
+        Command::Operations {
+            source,
+            tag,
+            operation,
+            handlers,
+            format,
+        } => cli::query::operations(cli::query::OperationsArgs {
+            source,
+            tag,
+            operation,
+            handlers,
+            format,
+        }),
     }
 }
 

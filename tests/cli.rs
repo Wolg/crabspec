@@ -840,3 +840,105 @@ fn exit_codes_and_json_errors() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout_json(&output)["error"]["kind"], "usage");
 }
+
+#[test]
+fn explain_describes_codes_and_lists_them_for_unknown_ones() {
+    let dir = scratch("explain");
+    let output = crabspec(&dir, &["explain", "external-ref", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["code"]["code"], "external-ref");
+    assert!(!json["code"]["fix"].as_str().unwrap().is_empty());
+    assert_eq!(json["code"]["fails_strict"], true);
+
+    let output = crabspec(&dir, &["explain", "module-dependency"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("doesn't fail --strict") && text.contains("Example:"),
+        "{text}"
+    );
+
+    let output = crabspec(&dir, &["explain", "no-such-code"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("available: allof-overlap"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = crabspec(&dir, &["explain", "--format", "json"]);
+    let json = stdout_json(&output);
+    assert!(json["codes"].as_array().unwrap().len() > 30);
+}
+
+#[test]
+fn operations_lists_filters_and_reports_handlers() {
+    let dir = scratch("operations");
+    assert!(generate(&dir).status.success());
+    assert!(
+        crabspec(&dir, &["scaffold", SPEC, "-o", "handlers"])
+            .status
+            .success()
+    );
+    let output = crabspec(
+        &dir,
+        &[
+            "operations",
+            "api",
+            "--handlers",
+            "handlers",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    let ops = json["operations"].as_array().unwrap();
+    assert!(ops.len() > 5);
+    assert!(ops.iter().all(|op| op["handler"] == "stub"), "{ops:?}");
+    let me = ops.iter().find(|op| op["operation_id"] == "me").unwrap();
+    assert_eq!(me["method"], "GET");
+    assert_eq!(me["file"], "api/server/default.rs");
+    assert_eq!(me["request_type"], "MeRequest");
+    assert!(json["next"][0].as_str().unwrap().contains("stubs"));
+
+    // Drop `feed` from the impl: missing, and the next step is scaffold.
+    let path = dir.join("handlers/default.rs");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let start = text.find("    /// `GET /feed`").unwrap();
+    let end = start + text[start..].find("\n    }\n").unwrap() + "\n    }\n".len();
+    std::fs::write(&path, format!("{}{}", &text[..start], &text[end..])).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "operations",
+            "api",
+            "--operation",
+            "feed",
+            "--handlers",
+            "handlers",
+            "--format",
+            "json",
+        ],
+    );
+    let json = stdout_json(&output);
+    assert_eq!(json["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(json["operations"][0]["handler"], "missing");
+    assert!(
+        json["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec scaffold")
+    );
+
+    // Unknown filters name what exists.
+    let output = crabspec(&dir, &["operations", SPEC, "--tag", "nope"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("tags: default"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(&dir, &["operations", SPEC]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("DefaultApi::me"));
+}

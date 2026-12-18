@@ -14,6 +14,7 @@ mod lower;
 mod naming;
 mod ops;
 mod overlap;
+mod registry;
 // The string-format checks the generated `rt` runs, shared to check defaults when generating.
 #[path = "runtime/formats.rs"]
 #[allow(dead_code)]
@@ -31,6 +32,7 @@ pub use diagnostics::{Diagnostic, Impact, report_json};
 pub use handler_gen::{GeneratorOutput, Manifest};
 pub use ir::{DateCrate, FormatTypes};
 use proc_macro2::TokenStream;
+pub use registry::{CodeInfo, diagnostic_code, diagnostic_codes, diagnostics_table};
 pub use scaffold::{ScaffoldFile, ScaffoldOptions};
 use serde_json::Value;
 
@@ -377,6 +379,73 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
         warnings: warnings.iter().map(|d| d.message.clone()).collect(),
         diagnostics: warnings,
     })
+}
+
+/// One operation, as `crabspec operations` lists it: where it lives in the generated code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OperationInfo {
+    /// The spec's `operationId` (or `METHOD path` without one).
+    pub operation_id: String,
+    /// Upper case: `GET`.
+    pub method: String,
+    /// The path template as the spec writes it.
+    pub path: String,
+    /// The operation's first tag in the spec.
+    pub tag: Option<String>,
+    /// The trait it belongs to, e.g. `PetsApi`.
+    pub trait_name: String,
+    /// The trait method, e.g. `list`.
+    pub method_name: String,
+    /// The module (file stem) of its trait under `server/` (or `client/`).
+    pub module: String,
+    pub request_type: String,
+    pub response_type: String,
+    /// The security schemes any of its requirements names, in order.
+    pub security: Vec<String>,
+    /// Whether calling it without credentials is one of the alternatives.
+    pub anonymous: bool,
+    /// The first line of its summary or description.
+    pub summary: Option<String>,
+}
+
+/// Every operation of a spec, in spec order.
+pub fn operations_spec(spec: &Spec) -> Vec<OperationInfo> {
+    let api = lower_spec(spec, FormatTypes::default());
+    let modules = emit_server::tag_modules(&api);
+    api.operations
+        .iter()
+        .map(|op| {
+            let mut security = Vec::new();
+            if let Some(s) = &op.security {
+                for alternative in &s.alternatives {
+                    for (name, _) in &alternative.schemes {
+                        if !security.contains(name) {
+                            security.push(name.clone());
+                        }
+                    }
+                }
+            }
+            OperationInfo {
+                operation_id: op.operation_id.clone(),
+                method: op.http_method.to_uppercase(),
+                path: op.path.clone(),
+                tag: op.tag.clone(),
+                trait_name: op.group.clone(),
+                method_name: op.method_name.clone(),
+                module: modules[op.group.as_str()].clone(),
+                request_type: format!("{}Request", op.type_prefix),
+                response_type: format!("{}Response", op.type_prefix),
+                security,
+                anonymous: op.security.as_ref().is_none_or(|s| s.anonymous),
+                summary: op
+                    .doc
+                    .as_deref()
+                    .and_then(|d| d.lines().map(str::trim).find(|l| !l.is_empty()))
+                    .map(|l| naming::one_line(l, 160)),
+            }
+        })
+        .collect()
 }
 
 /// Handler bodies from a handlers manifest (see `crabspec handlers`): one output per

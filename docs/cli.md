@@ -117,17 +117,76 @@ Each warning is a diagnostic with a stable `code`, the JSON Pointer of the place
 | `skipped-operation` | An operation, callback or webhook isn't generated. | yes |
 | `other` | Notes: spec mistakes crabspec works around, dependencies to add. | no |
 
-Codes for references, callbacks and keywords:
+Every code, with its impact and the fix. `crabspec explain <code>` adds the cause and a spec fragment that doesn't trigger it. (This table is generated from crabspec's code registry; a test keeps them in step.)
 
-| `code` | |
+<!-- diagnostic-codes:start -->
+| `code` | Impact | What happened | Fix |
+|---|---|---|---|
+| `allof-overlap` | ignored-constraint | An `allOf` member redefines a property and loosens it | Define the property once, or repeat every constraint in the later definition. |
+| `array-nullable-items` | rejects-valid-input | Nullable array items in a parameter or response header | Make the items non-nullable, or move the array into a request or response body. |
+| `callbacks-ignored` | skipped-operation | An operation's `callbacks` are not generated | Send callbacks from your handler with the generated client of the callback's API, or describe them as a separate spec. Remove `callbacks` to silence it. |
+| `dangling-ref` | ignored-constraint, lost-type, skipped-operation, other | A `$ref` points to nothing | Fix the `$ref` (the JSON Pointer is case-sensitive; `/` in names is `~1`), or add the missing component. |
+| `deep-object-misplaced` | other | `style: deepObject` outside the query | Remove `style: deepObject`, or move the parameter to the query. |
+| `default-null-disallowed` | other | A `default: null` the schema doesn't allow | Make the schema nullable (`type: [string, 'null']`) or remove the default. |
+| `default-unused` | other | A property's `default` is not used | Give a default that the property's own schema accepts. |
+| `enum-integer-range` | ignored-constraint | An integer enum with values beyond 64 bits | Keep enum values within the signed 64-bit range, or use a string enum. |
+| `enum-mixed-types` | lost-type | An enum mixing value types | Use values of one type, or a `oneOf` of two enums. |
+| `enum-null-only` | lost-type | An enum allowing only `null` | Use `type: 'null'`, or give the enum real values. |
+| `enum-value-unmatchable` | other | An enum value its own `pattern` rejects | Fix the value or the pattern. |
+| `external-ref` | ignored-constraint, lost-type, skipped-operation, other | A remote `$ref`, which crabspec never fetches | Download the document next to the spec and `$ref` it by relative path (local files are followed), or bundle the spec first (`redocly bundle`). |
+| `head-response-body` | other | A HEAD response declaring a body | Remove `content` from the HEAD operation's responses (keep the headers). |
+| `module-dependency` | other | A dependency to add to your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]`. Nothing to change in the spec. |
+| `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
+| `oneof-ambiguous` | ignored-constraint | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
+| `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
+| `path-fragment` | other | A path containing a `#` fragment | Remove the fragment from the path. |
+| `path-parameter-duplicate` | skipped-operation | A path parameter appearing twice in the path | Give each path parameter a distinct name. |
+| `path-parameter-missing` | other | A path template variable without a parameter | Add the parameter, at the path item or the operation. |
+| `path-parameter-not-in-path` | other | An `in: path` parameter that isn't in the path | Add `{name}` to the path, or remove the parameter (or move it to the query). |
+| `path-parameter-not-required` | other | A path parameter without `required: true` | Add `required: true`. |
+| `path-segment-malformed` | skipped-operation | A malformed path segment | Write each variable as `{name}` with balanced braces. |
+| `path-segment-multiple-parameters` | skipped-operation | Several parameters in one path segment | Split the parameters into separate segments, or use one parameter and parse it in the handler. |
+| `pattern-unsupported` | ignored-constraint | A `pattern` Rust's regex engine can't check | Rewrite the pattern without look-around or backreferences, or check it in your handler. |
+| `raw-request-body` | lost-type | A request body passed through as raw bytes | Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`. |
+| `response-header-invalid` | ignored-constraint | A response header whose name isn't a valid HTTP header name | Use a valid header name (letters, digits and `-`). |
+| `response-key-unrecognised` | ignored-constraint | A `responses` key that isn't a status code | Use a status code, a range or `default` as the key (quoted in YAML). |
+| `responses-missing` | lost-type | An operation without responses | Describe at least one response. |
+| `route-conflict` | skipped-operation | Two operations that route the same | Use the same path for both and merge the operations, or make the paths differ in a literal segment. |
+| `route-invalid` | skipped-operation | A path axum can't route | Change the path to one the router accepts. |
+| `security-scheme-unknown` | rejects-valid-input | A security requirement naming an undefined scheme | Define the scheme, or fix the name in the requirement. |
+| `security-scheme-unsupported` | rejects-valid-input | A security scheme crabspec can't check from the request | Describe what clients send (`type: http, scheme: bearer` for an OAuth2 access token), or check it in middleware and drop the requirement. |
+| `union-duplicate-tag` | ignored-constraint | Two union variants with the same discriminator value | Give each variant its own discriminator value (`mapping`). |
+| `union-inline-members` | ignored-constraint | A discriminated union with inline members | Move each inline member to `components/schemas` and `$ref` it. |
+| `union-nullable-member` | rejects-valid-input | A nullable member inside a union | Make the union itself nullable (`oneOf: [..., {type: 'null'}]` at the property) instead of a member. |
+| `union-tag-mismatch` | other | A variant whose tag disagrees with the mapping | Make the variant's tag value and the mapping agree. |
+| `union-untagged` | ignored-constraint | An untagged union | Add a `discriminator` with a required property every variant has. |
+| `unsupported-keyword` | ignored-constraint, lost-type | A schema keyword crabspec doesn't implement | Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler. |
+| `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | Describe the webhook receiver as `paths` of its own spec, or send webhooks with a generated client. Remove `webhooks` to silence it. |
+<!-- diagnostic-codes:end -->
+
+## `crabspec explain`
+
+```
+crabspec explain [CODE] [--format <FORMAT>]
+```
+
+What a [diagnostic](#diagnostics) code means: its impact (and whether it fails `--strict`), the cause, the fix (in the spec, never in the generated code), and a spec fragment that doesn't trigger it. Without a code, lists every code. An unknown code exits 2 and lists the codes that exist. With `--format json`, the envelope has `code: {code, impacts, fails_strict, title, cause, fix, example}` (or `codes: [{code, title}]`).
+
+## `crabspec operations`
+
+```
+crabspec operations <SPEC | DIR> [--tag <TAG>] [--operation <ID>] [--handlers <DIR>] [--format <FORMAT>]
+```
+
+Lists operations, one line each: method, path, operationId, trait method, generated file, and whether credentials are needed (`auth`, or `auth?` when anonymous access is an alternative). Given a generated directory (one with a `crabspec.json`), it reads the spec recorded there and shows real file paths.
+
+| Option | |
 |---|---|
-| `external-ref` | A remote `$ref` (`https://example.com/x.yaml#/...`), which crabspec never fetches: a schema becomes `serde_json::Value`; a parameter or header is skipped; a response or request body loses its content; a path item's operations aren't generated. Bundle the spec first: see [Recipes](recipes.md#specs-split-across-files). (A library caller using `crabspec::generate` with spec text, which has no file to resolve against, gets it for `$ref`s to local files too.) |
-| `dangling-ref` | A `$ref` to a place that isn't in the document, to a file that doesn't exist, or to a place missing from an existing file (the message says which); handled like `external-ref`. |
-| `callbacks-ignored` | An operation's `callbacks`: nothing is generated for them. |
-| `webhooks-ignored` | The document's `webhooks`: nothing is generated for them. |
-| `unsupported-keyword` | A schema keyword that changes what is valid but that crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `dependencies`, `prefixItems`, `additionalItems`, `unevaluatedItems`, `unevaluatedProperties` (next to `additionalProperties`; alone it is read as `additionalProperties`), `contains`, `minContains`, `maxContains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` (`ignored-constraint`), and `$dynamicRef`, `$recursiveRef` (`lost-type`). Annotations (`description`, `title`, `example`, `deprecated`, `x-*`, ...) aren't reported. |
-
-The other codes: `pattern-unsupported`, `multiple-of-invalid`, `union-inline-members`, `union-untagged`, `union-duplicate-tag`, `oneof-ambiguous` (an untagged `oneOf` whose variants can match the same value; replaces `union-untagged` for that union), `allof-overlap` (an `allOf` member redefines a property and drops or loosens an earlier definition's constraint; a stricter redefinition is fine), `enum-integer-range` (an integer enum with values beyond `i64`: the type is kept, the enum isn't enforced) (`ignored-constraint`); `enum-null-only`, `enum-mixed-types`, `raw-request-body`, `responses-missing` (`lost-type`); `union-nullable-member`, `array-nullable-items` (nullable items of a parameter or response-header array; arrays in bodies support them since 0.4.0), `security-scheme-unsupported`, `security-scheme-unknown` (`rejects-valid-input`); `parameter-location-unsupported`, `response-key-unrecognised`, `response-header-invalid` (`ignored-constraint`); `path-segment-malformed`, `path-parameter-duplicate`, `path-segment-multiple-parameters`, `route-conflict`, `route-invalid` (`skipped-operation`); `enum-value-unmatchable`, `union-tag-mismatch`, `default-null-disallowed`, `default-unused`, `parameter-default-unused`, `head-response-body`, `path-parameter-not-required`, `deep-object-misplaced`, `path-fragment`, `path-parameter-not-in-path`, `path-parameter-missing`, `module-dependency` (`other`).
+| `--tag <TAG>` | Only the operations with this tag (or trait or module name). An unknown tag exits 2 and lists the tags. |
+| `--operation <ID>` | Only this operation (operationId or Rust method name), with its details: request and response types, security schemes. An unknown id exits 2 and lists the ids. |
+| `--handlers <DIR>` | Look for each operation's method in `impl <Trait> for ...` blocks in the Rust files under `DIR` (your handlers): `implemented`, `stub` (still the scaffold's `501 Not Implemented`), `missing`, or `unknown` (behind `cfg`, or a file that doesn't parse). A method that exists isn't necessarily correct: `cargo build` and your tests say that. |
+| `--format <FORMAT>` | `json`: `operations: [{operation_id, method, path, tag, trait, rust_method, file, request_type, response_type, security, anonymous, summary, handler}]`. |
 
 ## `crabspec scaffold`
 

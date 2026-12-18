@@ -235,6 +235,8 @@ fn rustfmt(code: &str) -> String {
 /// What an existing scaffold file implements of `trait_name`.
 pub struct Implemented {
     pub methods: Vec<String>,
+    /// Methods whose body still returns `rt::NotImplemented` (a scaffold stub).
+    pub stubs: Vec<String>,
     /// Something can't be judged without compiling: an impl or method behind `cfg`/`cfg_attr`,
     /// or an impl whose trait or type is named through a path that may mean something else.
     pub uncertain: bool,
@@ -246,6 +248,15 @@ pub struct Implemented {
 /// (`impl x::PetsApi for App`, `impl PetsApi for x::App`) mark the result uncertain instead of
 /// counting. `None` if the file doesn't parse.
 pub fn implemented_methods(source: &[u8], trait_name: &str) -> Option<Implemented> {
+    trait_impls(source, trait_name, Some("App"))
+}
+
+/// [`implemented_methods`] for impls on `self_type`, or on any type named by a plain path.
+pub fn trait_impls(
+    source: &[u8],
+    trait_name: &str,
+    self_type: Option<&str>,
+) -> Option<Implemented> {
     use syn::ext::IdentExt;
     let conditional = |attrs: &[syn::Attribute]| {
         attrs
@@ -256,6 +267,7 @@ pub fn implemented_methods(source: &[u8], trait_name: &str) -> Option<Implemente
     let file = syn::parse_file(source).ok()?;
     let mut found = Implemented {
         methods: Vec::new(),
+        stubs: Vec::new(),
         uncertain: false,
     };
     for item in file.items {
@@ -277,7 +289,11 @@ pub fn implemented_methods(source: &[u8], trait_name: &str) -> Option<Implemente
             };
         let (type_named_app, type_sure) = match &*block.self_ty {
             syn::Type::Path(p) if p.qself.is_none() => {
-                let last_is_app = p.path.segments.last().is_some_and(|s| s.ident == "App");
+                let last_is_app = p
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| self_type.is_none_or(|t| s.ident == t));
                 (
                     last_is_app,
                     last_is_app && p.path.segments.len() == 1 && p.path.leading_colon.is_none(),
@@ -296,7 +312,12 @@ pub fn implemented_methods(source: &[u8], trait_name: &str) -> Option<Implemente
         for item in block.items {
             if let syn::ImplItem::Fn(f) = item {
                 found.uncertain |= conditional(&f.attrs);
-                found.methods.push(f.sig.ident.unraw().to_string());
+                let name = f.sig.ident.unraw().to_string();
+                let body = quote::ToTokens::to_token_stream(&f.block).to_string();
+                if body.contains("NotImplemented") {
+                    found.stubs.push(name.clone());
+                }
+                found.methods.push(name);
             }
         }
     }
@@ -434,7 +455,14 @@ mod tests {
         "#;
         let found = implemented_methods(source, "PetsApi").unwrap();
         assert_eq!(found.methods, ["type", "list"]);
+        assert!(found.stubs.is_empty());
         assert!(!found.uncertain);
+        let found = implemented_methods(
+            b"impl PetsApi for App { async fn list(&self) { Err(rt::NotImplemented(\"list\").into()) } }",
+            "PetsApi",
+        )
+        .unwrap();
+        assert_eq!(found.stubs, ["list"]);
 
         // A confident `crate::`-rooted path counts; a disabled method makes it uncertain.
         let found = implemented_methods(

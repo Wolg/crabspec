@@ -63,6 +63,10 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn new(code: &'static str, impact: Impact, message: impl Into<String>) -> Self {
+        debug_assert!(
+            crate::registry::lookup(code).is_some_and(|info| info.impacts.contains(&impact)),
+            "diagnostic `{code}` with impact {impact:?} is not in the registry (src/registry.rs)"
+        );
         Diagnostic {
             code,
             pointer: None,
@@ -548,10 +552,10 @@ components:
 
     #[test]
     fn report_shape() {
-        let d = Diagnostic::new("x", Impact::LostType, "m").at("/a");
+        let d = Diagnostic::new("enum-null-only", Impact::LostType, "m").at("/a");
         assert_eq!(
-            report_json(&[d, Diagnostic::new("y", Impact::Other, "n")]),
-            "[\n  {\n    \"code\": \"x\",\n    \"pointer\": \"/a\",\n    \"impact\": \"lost-type\",\n    \"message\": \"m\"\n  },\n  {\n    \"code\": \"y\",\n    \"pointer\": null,\n    \"impact\": \"other\",\n    \"message\": \"n\"\n  }\n]\n"
+            report_json(&[d, Diagnostic::new("path-fragment", Impact::Other, "n")]),
+            "[\n  {\n    \"code\": \"enum-null-only\",\n    \"pointer\": \"/a\",\n    \"impact\": \"lost-type\",\n    \"message\": \"m\"\n  },\n  {\n    \"code\": \"path-fragment\",\n    \"pointer\": null,\n    \"impact\": \"other\",\n    \"message\": \"n\"\n  }\n]\n"
         );
     }
 }
