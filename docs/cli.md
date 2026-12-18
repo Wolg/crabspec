@@ -50,7 +50,7 @@ crabspec check [DIR] [--strict] [--report <PATH>] [--format <FORMAT>]
 
 ## JSON output
 
-With `--format json`, `generate`, `check`, `scaffold` and `handlers` print one object (`explain` and `operations` print the same envelope with their own data):
+With `--format json`, `generate`, `check`, `scaffold`, `handlers` and `skill install` print one object (`explain` and `operations` print the same envelope with their own data):
 
 ```json
 {
@@ -187,6 +187,27 @@ Lists operations, one line each: method, path, operationId, trait method, genera
 | `--operation <ID>` | Only this operation (operationId or Rust method name), with its details: request and response types, security schemes. An unknown id exits 2 and lists the ids. |
 | `--handlers <DIR>` | Look for each operation's method in `impl <Trait> for ...` blocks in the Rust files under `DIR` (your handlers): `implemented`, `stub` (still the scaffold's `501 Not Implemented`), `missing`, or `unknown` (behind `cfg`, or a file that doesn't parse). A method that exists isn't necessarily correct: `cargo build` and your tests say that. |
 | `--format <FORMAT>` | `json`: `operations: [{operation_id, method, path, tag, trait, rust_method, file, request_type, response_type, security, anonymous, summary, handler}]`. |
+
+## `crabspec skill`
+
+```
+crabspec skill install [--claude] [--agents] [--user] [--force] [--dry-run] [--format <FORMAT>]
+crabspec skill install --dir <DIR> [--force] [--dry-run] [--format <FORMAT>]
+crabspec skill print
+```
+
+The crabspec [Agent Skill](https://agentskills.io): `SKILL.md` (the workflow for coding agents) and `references/` (this command reference in short, every diagnostic code, TypeSpec tips), built into the binary. `install` writes it, with this crabspec version stamped in its `metadata`:
+
+| Option | |
+|---|---|
+| (none) | Both `.claude/skills/crabspec/` (Claude Code) and `.agents/skills/crabspec/` (Codex and other agents following that convention), under the current directory: run it from the project root and commit them. |
+| `--claude`, `--agents` | Only that one. |
+| `--user` | Under your home directory (`~/.claude/skills/`, `~/.agents/skills/`), for every project. |
+| `--dir <DIR>` | Into `DIR/crabspec/`, for another agent's skills directory. |
+| `--force` | Overwrite skill files even if they were edited. |
+| `--dry-run` | Report what would be written. |
+
+Running it again updates the files to this version. A file you edited since it was installed is kept (listed as `skipped`, with a `next` hint); `install` tells its own files from edited ones by the hashes it records in `.crabspec-skill.json` next to them, and never overwrites a file it didn't write. `print` writes `SKILL.md` to stdout.
 
 ## `crabspec scaffold`
 

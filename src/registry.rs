@@ -470,4 +470,12 @@ mod docs {
     fn docs_cli_table_matches_the_registry() {
         check_generated("docs/cli.md", &super::diagnostics_table());
     }
+
+    #[test]
+    fn skill_reference_matches_the_registry() {
+        check_generated(
+            "skills/crabspec/references/diagnostics.md",
+            &super::diagnostics_table(),
+        );
+    }
 }

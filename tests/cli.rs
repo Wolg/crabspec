@@ -942,3 +942,156 @@ fn operations_lists_filters_and_reports_handlers() {
     let output = crabspec(&dir, &["operations", SPEC]);
     assert!(String::from_utf8_lossy(&output.stdout).contains("DefaultApi::me"));
 }
+
+/// The skill's golden path on a fixture: generate, scaffold, find what's left, check, change
+/// the spec, see it stale, regenerate, scaffold the new method, look up a warning. (Compiling
+/// generated code with handlers is covered by tests/fixtures.rs.)
+#[test]
+fn the_skills_golden_path() {
+    let dir = scratch("golden-path");
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/petstore.yaml");
+    std::fs::copy(spec, dir.join("openapi.yaml")).unwrap();
+    let run = |args: &[&str]| crabspec(&dir, args);
+    let ok = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        output
+    };
+
+    assert!(String::from_utf8_lossy(&ok(&["--version"]).stdout).starts_with("crabspec "));
+    ok(&["generate", "openapi.yaml", "-o", "src/api", "--module"]);
+    ok(&["scaffold", "openapi.yaml", "-o", "src/handlers"]);
+    let json = stdout_json(&ok(&[
+        "operations",
+        "src/api",
+        "--handlers",
+        "src/handlers",
+        "--format",
+        "json",
+    ]));
+    let ops = json["operations"].as_array().unwrap();
+    assert!(ops.iter().all(|op| op["handler"] == "stub"));
+    let json = stdout_json(&ok(&["check", "src/api", "--format", "json"]));
+    assert_eq!(json["status"], "ok");
+
+    // The spec gains an operation: stale until regenerated, then scaffold names the method.
+    let text = std::fs::read_to_string(dir.join("openapi.yaml")).unwrap();
+    let changed = text.replacen(
+        "paths:\n",
+        "paths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        '204': {description: pong}\n",
+        1,
+    );
+    assert_ne!(changed, text);
+    std::fs::write(dir.join("openapi.yaml"), changed).unwrap();
+    let output = run(&["check", "src/api", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout_json(&output)["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec generate -o src/api")
+    );
+    ok(&["generate", "-o", "src/api"]);
+    ok(&["check", "src/api"]);
+    let json = stdout_json(&ok(&[
+        "scaffold",
+        "openapi.yaml",
+        "-o",
+        "src/handlers",
+        "--format",
+        "json",
+    ]));
+    let missing = &json["missing_handlers"];
+    assert!(missing.to_string().contains("\"ping\""), "{missing}");
+    assert!(json["next"][0].as_str().unwrap().contains("no handler"));
+
+    let json = stdout_json(&ok(&["explain", "union-untagged", "--format", "json"]));
+    assert!(
+        json["code"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("discriminator")
+    );
+}
+
+#[test]
+fn skill_install_is_idempotent_and_keeps_edits() {
+    let dir = scratch("skill");
+    let output = crabspec(&dir, &["skill", "install", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["files"]["created"].as_array().unwrap().len(), 8);
+    for root in [".claude/skills/crabspec", ".agents/skills/crabspec"] {
+        let skill = std::fs::read_to_string(dir.join(root).join("SKILL.md")).unwrap();
+        assert!(skill.starts_with("---\nname: crabspec\n"));
+        assert!(skill.contains(&format!(
+            "crabspec-version: \"{}\"",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert!(dir.join(root).join("references/diagnostics.md").exists());
+    }
+
+    // Again: nothing to do.
+    let json = stdout_json(&crabspec(&dir, &["skill", "install", "--format", "json"]));
+    assert_eq!(json["files"]["unchanged"].as_array().unwrap().len(), 8);
+    assert!(json["next"].as_array().unwrap().is_empty());
+
+    // An edited file is kept, an outdated untouched one is updated, `--force` overwrites.
+    let edited = dir.join(".claude/skills/crabspec/SKILL.md");
+    std::fs::write(&edited, "my notes\n").unwrap();
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["skill", "install", "--claude", "--format", "json"],
+    ));
+    assert_eq!(
+        json["files"]["skipped"],
+        serde_json::json!([".claude/skills/crabspec/SKILL.md"])
+    );
+    assert!(json["next"][0].as_str().unwrap().contains("--force"));
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my notes\n");
+    let output = crabspec(&dir, &["skill", "install", "--claude", "--force"]);
+    assert!(output.status.success());
+    assert!(
+        std::fs::read_to_string(&edited)
+            .unwrap()
+            .contains("name: crabspec")
+    );
+
+    // A file from an older install, unedited since (its hash is in the record): updated.
+    let agents = dir.join(".agents/skills/crabspec");
+    let older = "---\nname: crabspec\n---\nolder\n";
+    std::fs::write(agents.join("SKILL.md"), older).unwrap();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in older.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let record_path = agents.join(".crabspec-skill.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record_path).unwrap()).unwrap();
+    record["files"]["SKILL.md"] = serde_json::json!(format!("{h:016x}"));
+    std::fs::write(&record_path, record.to_string()).unwrap();
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["skill", "install", "--agents", "--format", "json"],
+    ));
+    assert_eq!(
+        json["files"]["changed"],
+        serde_json::json!([".agents/skills/crabspec/SKILL.md"])
+    );
+
+    // A file the record doesn't know (not written by crabspec) is never overwritten.
+    let custom = dir.join("custom");
+    std::fs::create_dir_all(custom.join("crabspec")).unwrap();
+    std::fs::write(custom.join("crabspec/SKILL.md"), "theirs\n").unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--dir", "custom"]);
+    assert!(output.status.success());
+    assert_eq!(
+        std::fs::read_to_string(custom.join("crabspec/SKILL.md")).unwrap(),
+        "theirs\n"
+    );
+    assert!(custom.join("crabspec/references/cli.md").exists());
+
+    let output = crabspec(&dir, &["skill", "print"]);
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("---\nname: crabspec\n"));
+}

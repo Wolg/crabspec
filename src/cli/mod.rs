@@ -5,3 +5,4 @@ pub mod manifest;
 pub mod output;
 pub mod paths;
 pub mod query;
+pub mod skill;

@@ -93,6 +93,11 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+    /// The crabspec Agent Skill: install it where coding agents find it, or print it.
+    Skill {
+        #[command(subcommand)]
+        action: SkillCommand,
+    },
     /// Generate handler bodies for the operations a handlers manifest assigns to a generator,
     /// into each generator's `out` directory (generated files, like the API's).
     Handlers {
@@ -110,6 +115,37 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Write the skill (SKILL.md and references/) into `.claude/skills/crabspec/` (Claude
+    /// Code) and `.agents/skills/crabspec/` (Codex and other agents) under the current
+    /// directory. Files edited since they were installed are kept unless `--force`.
+    Install {
+        /// Only `.claude/skills/crabspec/`.
+        #[arg(long)]
+        claude: bool,
+        /// Only `.agents/skills/crabspec/`.
+        #[arg(long)]
+        agents: bool,
+        /// Under your home directory instead of the current one (all your projects).
+        #[arg(long, conflicts_with = "dir")]
+        user: bool,
+        /// Into `<DIR>/crabspec/` instead (DIR is a skills directory).
+        #[arg(long, conflicts_with_all = ["claude", "agents"])]
+        dir: Option<PathBuf>,
+        /// Overwrite skill files even if they were edited.
+        #[arg(long)]
+        force: bool,
+        /// Report what would be written; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
+    /// Print SKILL.md (with this version stamped in its metadata).
+    Print,
 }
 
 #[derive(clap::Args)]
@@ -169,6 +205,12 @@ impl Command {
             Command::Handlers { .. } => "handlers",
             Command::Explain { .. } => "explain",
             Command::Operations { .. } => "operations",
+            Command::Skill {
+                action: SkillCommand::Install { .. },
+            } => "skill install",
+            Command::Skill {
+                action: SkillCommand::Print,
+            } => "skill print",
         }
     }
 
@@ -179,7 +221,13 @@ impl Command {
             | Command::Scaffold { format, .. }
             | Command::Handlers { format, .. }
             | Command::Explain { format, .. }
-            | Command::Operations { format, .. } => *format,
+            | Command::Operations { format, .. }
+            | Command::Skill {
+                action: SkillCommand::Install { format, .. },
+            } => *format,
+            Command::Skill {
+                action: SkillCommand::Print,
+            } => Format::Human,
         }
     }
 }
@@ -892,6 +940,26 @@ fn run(command: Command) -> Res<Outcome> {
             format,
         } => scaffold(spec, out, api, handlers, dry_run, format),
         Command::Explain { code, format } => cli::query::explain(code, format),
+        Command::Skill { action } => match action {
+            SkillCommand::Install {
+                claude,
+                agents,
+                user,
+                dir,
+                force,
+                dry_run,
+                format,
+            } => cli::skill::install(cli::skill::InstallArgs {
+                claude,
+                agents,
+                user,
+                dir,
+                force,
+                dry_run,
+                format,
+            }),
+            SkillCommand::Print => cli::skill::print(),
+        },
         Command::Operations {
             source,
             tag,
@@ -956,5 +1024,99 @@ fn main() -> ExitCode {
             }
             ExitCode::from(exit as u8)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::error::ErrorKind;
+
+    /// A command written in the docs, made concrete: placeholders get values, an optional
+    /// group `[a | b]` its first alternative, comments go.
+    fn concrete(line: &str) -> Vec<String> {
+        let line = line.split("  #").next().unwrap();
+        let group = regex::Regex::new(r"\[([^\[\]]*)\]").unwrap();
+        let mut line = line.to_string();
+        while group.is_match(&line) {
+            line = group
+                .replace_all(&line, |c: &regex::Captures| {
+                    c[1].split(" | ").next().unwrap().to_string()
+                })
+                .into_owned();
+        }
+        let placeholder = regex::Regex::new(r"<([^<>]*)>").unwrap();
+        let line = placeholder.replace_all(&line, |c: &regex::Captures| {
+            match c[1].to_lowercase().as_str() {
+                "format" => "json".to_string(),
+                "list" => "uuid".to_string(),
+                _ => "x".to_string(),
+            }
+        });
+        line.split_whitespace().map(str::to_string).collect()
+    }
+
+    fn commands(text: &str) -> (Vec<String>, Vec<String>) {
+        let (mut fenced, mut inline) = (Vec::new(), Vec::new());
+        let mut in_block = false;
+        let span = regex::Regex::new(r"`(crabspec [^`]+)`").unwrap();
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                in_block = !in_block;
+                continue;
+            }
+            if in_block {
+                if line.trim_start().starts_with("crabspec ") {
+                    fenced.push(line.trim().to_string());
+                }
+            } else {
+                inline.extend(span.captures_iter(line).map(|c| c[1].to_string()));
+            }
+        }
+        (fenced, inline)
+    }
+
+    /// Every `crabspec ...` command the skill shows is one the parser accepts: commands in
+    /// code blocks parse completely; mentions in the text (`crabspec scaffold`) may leave out
+    /// required arguments, but never use an unknown flag or value.
+    #[test]
+    fn every_command_in_the_skill_parses() {
+        let mut checked = 0;
+        for (path, text) in cli::skill::FILES {
+            let (fenced, inline) = commands(text);
+            for line in &fenced {
+                let args = concrete(line);
+                if let Err(e) = Cli::try_parse_from(&args) {
+                    assert!(
+                        matches!(e.kind(), ErrorKind::DisplayVersion | ErrorKind::DisplayHelp),
+                        "{path}: `{line}` doesn't parse ({args:?}): {e}"
+                    );
+                }
+                checked += 1;
+            }
+            for line in &inline {
+                let args = concrete(line);
+                if let Err(e) = Cli::try_parse_from(&args) {
+                    assert!(
+                        matches!(
+                            e.kind(),
+                            ErrorKind::DisplayVersion
+                                | ErrorKind::DisplayHelp
+                                | ErrorKind::MissingRequiredArgument
+                                | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                                | ErrorKind::MissingSubcommand
+                        ),
+                        "{path}: `{line}` doesn't parse ({args:?}): {e}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 30, "found only {checked} commands");
+        // The checker itself catches mistakes.
+        assert!(Cli::try_parse_from(concrete("crabspec check src/api --bogus")).is_err());
+        assert!(
+            Cli::try_parse_from(concrete("crabspec generate x -o y --check --dry-run")).is_err()
+        );
     }
 }
