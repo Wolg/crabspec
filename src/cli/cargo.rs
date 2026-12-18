@@ -6,14 +6,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// A dependency as declared: its features, and whether it defers to the workspace.
+/// A dependency as declared: its features, whether it defers to the workspace, is optional,
+/// or names another package.
 #[derive(Debug, Default, Clone)]
 struct Declared {
     features: Vec<String>,
     workspace: bool,
+    optional: bool,
+    package: Option<String>,
 }
 
-/// The crate's dependencies (normal and target-specific, not dev or build), with features.
+/// The crate's unconditional dependencies (not target-specific, optional, renamed, dev or
+/// build ones: none of those reliably provides the crate under its own name), with features.
 #[derive(Debug)]
 pub struct CrateDeps {
     pub manifest: PathBuf,
@@ -38,42 +42,64 @@ fn normalize(name: &str) -> String {
         .replace('-', "_")
 }
 
-/// The nearest `Cargo.toml` with a `[package]` above `dir` (and the workspace root's
-/// `[workspace.dependencies]` for `workspace = true` entries). `None` if there is none.
+/// The directories `dir` and above that may hold its crate's (or workspace's) manifest:
+/// up to the first with `.git`, never above the home directory.
+fn bounded_ancestors(dir: &Path) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(|h| super::paths::resolve(Path::new(&h)));
+    let mut out = Vec::new();
+    for d in dir.ancestors() {
+        out.push(d.to_path_buf());
+        if d.join(".git").exists() || home.as_deref() == Some(d) {
+            break;
+        }
+    }
+    out
+}
+
+/// The nearest `Cargo.toml` with a `[package]` at or above `dir`, within the project (and the
+/// workspace root's `[workspace.dependencies]` for `workspace = true` entries). `None` if
+/// there is none.
 pub fn enclosing_crate(dir: &Path) -> Option<CrateDeps> {
-    let dir = super::paths::resolve(dir);
-    let (manifest, text) = dir.ancestors().find_map(|d| {
+    let dirs = bounded_ancestors(&super::paths::resolve(dir));
+    let (at, manifest, text) = dirs.iter().enumerate().find_map(|(i, d)| {
         let path = d.join("Cargo.toml");
         let text = std::fs::read_to_string(&path).ok()?;
-        has_table(&text, "package").then_some((path, text))
+        has_table(&text, "package").then_some((i, path, text))
     })?;
-    let own = declared(&text, false);
-    let workspace = if own.values().any(|d| d.workspace) {
-        let root = if has_table(&text, "workspace") {
-            Some(text.clone())
-        } else {
-            manifest.parent()?.ancestors().skip(1).find_map(|d| {
-                let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
-                has_table(&text, "workspace").then_some(text)
-            })
-        };
-        root.map(|t| declared(&t, true)).unwrap_or_default()
+    let workspace = if has_table(&text, "workspace") {
+        Some(text.clone())
     } else {
-        BTreeMap::new()
-    };
-    let deps = own
-        .into_iter()
-        .map(|(name, d)| {
-            let mut features = d.features;
-            if d.workspace
-                && let Some(w) = workspace.get(&name)
-            {
-                features.extend(w.features.iter().cloned());
-            }
-            (name, features)
+        dirs[at + 1..].iter().find_map(|d| {
+            let text = std::fs::read_to_string(d.join("Cargo.toml")).ok()?;
+            has_table(&text, "workspace").then_some(text)
         })
-        .collect();
-    Some(CrateDeps { manifest, deps })
+    };
+    Some(CrateDeps {
+        manifest,
+        deps: resolve_deps(&text, workspace.as_deref()),
+    })
+}
+
+/// The dependencies that provide their crate under its own name: `workspace = true` resolved
+/// against the workspace's table (unresolved ones dropped), optional and renamed ones dropped.
+fn resolve_deps(text: &str, workspace: Option<&str>) -> BTreeMap<String, Vec<String>> {
+    let shared = workspace.map(|t| declared(t, true)).unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for (name, mut d) in declared(text, false) {
+        if d.workspace {
+            let Some(w) = shared.get(&name) else {
+                continue;
+            };
+            d.features.extend(w.features.iter().cloned());
+            d.package = w.package.clone();
+            d.optional |= w.optional;
+        }
+        if d.optional || d.package.as_deref().is_some_and(|p| normalize(p) != name) {
+            continue;
+        }
+        out.insert(name, d.features);
+    }
+    out
 }
 
 fn header(line: &str) -> Option<String> {
@@ -101,9 +127,8 @@ fn classify(header: &str, workspace: bool) -> Table {
         (parts.first() == Some(&"workspace") && deps_at(1)).then_some(2)
     } else if deps_at(0) {
         Some(1)
-    } else if parts.first() == Some(&"target") && deps_at(2) {
-        Some(3)
     } else {
+        // `[target.'cfg(..)'.dependencies]` can't be evaluated here: not counted.
         None
     };
     match base {
@@ -130,6 +155,64 @@ fn split_dotted(text: &str) -> Vec<&str> {
     }
     parts.push(text[start..].trim().trim_matches(['"', '\'']));
     parts
+}
+
+/// `line` without its `#` comment (a `#` inside a string is kept).
+fn strip_comment(line: &str) -> &str {
+    let mut quote = None;
+    for (i, c) in line.char_indices() {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (q, Some(open)) if q == open => quote = None,
+            ('#', None) => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// The top-level `key = value` pairs of an inline table `{ ... }` (or a plain value: none).
+fn inline_fields(value: &str) -> Vec<(String, String)> {
+    let value = value.trim();
+    let Some(inner) = value.strip_prefix('{').and_then(|v| v.strip_suffix('}')) else {
+        return Vec::new();
+    };
+    let (mut fields, mut start, mut depth, mut quote) = (Vec::new(), 0, 0i32, None);
+    let mut push = |part: &str| {
+        if let Some((k, v)) = part.split_once('=') {
+            fields.push((
+                k.trim().trim_matches(['"', '\'']).to_string(),
+                v.trim().to_string(),
+            ));
+        }
+    };
+    for (i, c) in inner.char_indices() {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (q, Some(open)) if q == open => quote = None,
+            ('[' | '{', None) => depth += 1,
+            (']' | '}', None) => depth -= 1,
+            (',', None) if depth == 0 => {
+                push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    push(&inner[start..]);
+    fields
+}
+
+/// Applies one field of a dependency (`features`, `workspace`, `optional`, `package`).
+fn apply(d: &mut Declared, key: &str, value: &str) {
+    let value = value.trim();
+    match key {
+        "features" => d.features.extend(features_in(&format!("features={value}"))),
+        "workspace" => d.workspace |= value == "true",
+        "optional" => d.optional |= value == "true",
+        "package" => d.package = Some(value.trim_matches(['"', '\'']).to_string()),
+        _ => {}
+    }
 }
 
 /// The quoted strings of a `features = [...]` in `value`.
@@ -175,8 +258,8 @@ fn declared(text: &str, workspace: bool) -> BTreeMap<String, Declared> {
     let mut table = Table::Other;
     let mut pending = String::new();
     for raw in text.lines() {
-        let line = raw.split(" #").next().unwrap_or(raw);
-        if pending.is_empty() && line.trim_start().starts_with('#') {
+        let line = strip_comment(raw);
+        if pending.is_empty() && line.trim().is_empty() {
             continue;
         }
         if pending.is_empty()
@@ -206,23 +289,15 @@ fn declared(text: &str, workspace: bool) -> BTreeMap<String, Declared> {
                 let d = out.entry(name).or_default();
                 match parts.get(1).copied() {
                     None => {
-                        d.features.extend(features_in(value));
-                        d.workspace |= value.contains("workspace") && value.contains("true");
+                        for (k, v) in inline_fields(value) {
+                            apply(d, &k, &v);
+                        }
                     }
-                    Some("features") => {
-                        d.features.extend(features_in(&format!("features={value}")))
-                    }
-                    Some("workspace") => d.workspace |= value.trim() == "true",
-                    Some(_) => {}
+                    Some(field) => apply(d, field, value),
                 }
             }
             Table::One(name) => {
-                let d = out.entry(name.clone()).or_default();
-                match key {
-                    "features" => d.features.extend(features_in(&format!("features={value}"))),
-                    "workspace" => d.workspace |= value.trim() == "true",
-                    _ => {}
-                }
+                apply(out.entry(name.clone()).or_default(), key, value);
             }
             Table::Other => {}
         }
@@ -271,17 +346,70 @@ reqwest = "0.13"
                 "serde_json",
                 "serde_path_to_error",
                 "tokio",
-                "uuid"
             ]
         );
         assert_eq!(deps["serde"].features, ["derive"]);
         assert!(deps["tokio"].workspace && deps["regex"].workspace);
         assert_eq!(deps["regex"].features, ["unicode"]);
-        assert!(deps["uuid"].features.is_empty());
         let ws = declared(
             "[workspace]\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n",
             true,
         );
         assert_eq!(ws["serde"].features, ["derive"]);
+    }
+
+    /// Everything that doesn't reliably provide the crate under its own name counts as
+    /// missing: a warning too many, never one too few.
+    #[test]
+    fn doubtful_dependencies_count_as_missing() {
+        let text = r##"
+[package]
+name = "x"
+
+[dependencies]
+serde = "1"# features = ["derive"]
+serde_json.workspace = true
+axum = { version = "0.8", optional = true }
+regex = { package = "fancy-regex", version = "0.13" }
+json = { package = "serde_path_to_error", version = "0.1" }
+reqwest = { package = "reqwest", version = "0.13" }
+uuid = { workspace = true }
+bytes = "1" # a "comment" with # inside
+
+[target.'cfg(windows)'.dependencies]
+http = "1"
+"##;
+        let workspace =
+            "[workspace]\n[workspace.dependencies]\nuuid = { version = \"1\", optional = true }\n";
+        let deps = resolve_deps(text, Some(workspace));
+        let names: Vec<&str> = deps.keys().map(String::as_str).collect();
+        assert_eq!(names, ["bytes", "reqwest", "serde"]);
+        assert!(
+            deps["serde"].is_empty(),
+            "the commented-out derive doesn't count"
+        );
+        assert_eq!(strip_comment(r#"a = "x#y" # z"#), r#"a = "x#y" "#);
+    }
+
+    #[test]
+    fn the_search_stops_at_the_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let outer = root.path();
+        std::fs::write(
+            outer.join("Cargo.toml"),
+            "[package]\nname = \"outer\"\n[dependencies]\naxum = \"0.8\"\n",
+        )
+        .unwrap();
+        let repo = outer.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src/api")).unwrap();
+        assert!(enclosing_crate(&repo.join("src/api")).is_none());
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"inner\"\n[dependencies]\nserde_json = \"1\"\n",
+        )
+        .unwrap();
+        let krate = enclosing_crate(&repo.join("src/api")).unwrap();
+        assert!(krate.has("serde_json") && !krate.has("axum"));
     }
 }

@@ -341,7 +341,7 @@ fn handlers(
             }
         } else if dry_run {
             if human {
-                eprintln!("{} ({}): {}", output.name, out.display(), would(&given));
+                eprintln!("{} ({}): {}", output.name, out.display(), would(&these));
             }
         } else {
             plan.apply()?;
@@ -715,7 +715,8 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         }
     } else if args.dry_run {
         if human {
-            eprintln!("dry run: {}", would(&given));
+            // Relative to the output directory, like the JSON: short.
+            eprintln!("dry run in {}: {}", out.display(), would(&sets));
         }
         if sets.is_stale() {
             outcome
@@ -875,9 +876,14 @@ fn scaffold(
         plan.apply()?;
     }
     if human {
-        let verb = if dry_run { "would create" } else { "created" };
-        for path in &given.created {
-            eprintln!("{verb} {path}");
+        if dry_run {
+            for path in &sets.created {
+                eprintln!("would create {path} in {}", out.display());
+            }
+        } else {
+            for path in &given.created {
+                eprintln!("created {path}");
+            }
         }
         for module in &plan.new_modules {
             eprintln!("  add `mod {module};` to {}", plan.mod_rs().display());

@@ -67,8 +67,12 @@ pub fn relative(from: &Path, to: &Path) -> Option<PathBuf> {
 
 /// `path` with `/` separators, for files read on any platform.
 pub fn slash(path: &Path) -> String {
+    // The root is the empty part before the first `/`, so `/a` stays `/a`, not `//a`.
     path.components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .map(|c| match c {
+            Component::RootDir => String::new(),
+            c => c.as_os_str().to_string_lossy().into_owned(),
+        })
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -187,6 +191,8 @@ mod tests {
         assert_eq!(r("/a/b", "/a/b/src/api"), "src/api");
         assert_eq!(r("/a/b", "/a/b"), ".");
         assert_eq!(r("/a/b", "/c/d.yaml"), "../../c/d.yaml");
+        assert_eq!(slash(Path::new("/private/var/x")), "/private/var/x");
+        assert_eq!(slash(Path::new("a/b")), "a/b");
     }
 
     #[test]

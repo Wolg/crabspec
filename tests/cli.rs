@@ -1307,7 +1307,7 @@ fn module_dependencies_are_only_the_missing_ones() {
     // Everything there, some through the workspace: nothing reported, by generate or check.
     std::fs::write(
         dir.join("Cargo.toml"),
-        "[workspace]\nmembers = [\".\"]\n\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n\n[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8\"\nserde = { workspace = true }\nserde_json.workspace = true\nserde-path-to-error = \"0.1.16\"\nreqwest = \"0.13\"\ntokio = { version = \"1\", features = [\"full\"] }\n",
+        "[workspace]\nmembers = [\".\"]\n\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\n\n[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8\"\nserde = { workspace = true }\nserde_json.workspace = true\nserde-path-to-error = \"0.1.16\"\nreqwest = \"0.13\"\ntokio = { version = \"1\", features = [\"full\"] }\n",
     )
     .unwrap();
     let json = generate(&dir);
@@ -1316,4 +1316,29 @@ fn module_dependencies_are_only_the_missing_ones() {
     let output = crabspec(&dir, &["check", "src/api"]);
     assert!(output.status.success());
     assert!(!stderr(&output).contains("module-dependency") && !stderr(&output).contains("add `"));
+}
+
+/// Human dry-run output lists paths relative to the output directory, and never `//`.
+#[test]
+fn human_dry_run_paths_are_short() {
+    let dir = scratch("dry-run-human");
+    let out = dir.join("api");
+    let output = crabspec(
+        Path::new("/"),
+        &[
+            "generate",
+            SPEC,
+            "-o",
+            out.to_str().unwrap(),
+            "--module",
+            "--dry-run",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let err = stderr(&output);
+    let line = err.lines().find(|l| l.starts_with("dry run in")).unwrap();
+    assert!(line.contains("would create rt.rs, "), "{line}");
+    assert!(!err.contains("//"), "{err}");
+    let summary = line.split_once(": ").unwrap().1;
+    assert!(!summary.contains(dir.to_str().unwrap()), "{summary}");
 }
