@@ -159,14 +159,6 @@ pub struct OperationsArgs {
     pub format: Format,
 }
 
-/// `path` relative to the working directory, without `..` detours (`src/api/../../x.yaml`).
-fn shown(path: &Path) -> String {
-    let cwd = super::paths::resolve(Path::new("."));
-    super::paths::relative(&cwd, &super::paths::resolve(path))
-        .map(|p| super::paths::slash(&p))
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 /// `crabspec operations <SPEC|DIR>`.
 pub fn operations(args: OperationsArgs) -> Res<Outcome> {
     let human = args.format == Format::Human;
@@ -180,21 +172,14 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
                 manifest::FILE
             )));
         };
-        let base = if recorded.module {
-            args.source.clone()
-        } else {
-            args.source.join("src")
-        };
+        // Files relative to the generated directory, never as given (it may be absolute).
+        let base = if recorded.module { "" } else { "src/" };
         let kind = if recorded.client_only {
             "client"
         } else {
             "server"
         };
-        (
-            args.source.join(&recorded.spec),
-            format!("{}/", base.display()),
-            kind,
-        )
+        (args.source.join(&recorded.spec), base.to_string(), kind)
     } else {
         (args.source.clone(), String::new(), "server")
     };
@@ -332,8 +317,8 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
         if missing > 0 {
             outcome.next.push(format!(
                 "{missing} operation(s) have no handler: run `crabspec scaffold {} -o {}` (new tags get files; existing files get the list of missing methods)",
-                super::paths::shell_quote(&shown(&spec_path)),
-                super::paths::shell_quote(&dir.display().to_string())
+                super::paths::shell_quote(&super::paths::shown(&spec_path)),
+                super::paths::shell_quote(&super::paths::shown(dir))
             ));
         }
         let stubs = counts.get("stub").copied().unwrap_or(0);

@@ -39,11 +39,11 @@ crabspec explain dangling-ref --format json
 
 ```json
 {"version": 1, "command": "check", "status": "stale", "exit_code": 1, "mode": "check",
- "files": {"created": [], "changed": ["src/api/models/pet.rs"], "unchanged": [], "removed": [], "skipped": []},
+ "files": {"created": [], "changed": ["models/pet.rs"], "unchanged": [], "removed": [], "skipped": []},
  "missing_handlers": [], "diagnostics": [], "next": ["output is stale: run `crabspec generate -o src/api`"]}
 ```
 
-`status`: `ok`, `stale`, `rejected` or `error` (then `error: {kind, message}`). `diagnostics` entries: `{code, pointer, impact, message}` (plus `file` for another file of a multi-file spec). `operations` adds `operations: [...]`; `explain` adds `code: {...}`.
+`status`: `ok`, `stale`, `rejected` or `error` (then `error: {kind, message}`). `files` paths are relative to the directory written into. `diagnostics` entries: `{code, pointer, impact, message}` (plus `file` for another file of a multi-file spec). `operations` adds `operations: [...]`; `explain` adds `code: {...}`.
 
 ## Exit codes
 

@@ -39,8 +39,10 @@ pub fn contains(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == needle.as_bytes())
 }
 
-fn show(path: &Path) -> String {
-    path.display().to_string()
+/// `path` relative to `root` (the directory a command writes into), with `/` separators:
+/// output never shows an absolute path, however the directory was given.
+pub fn show(path: &Path, root: &Path) -> String {
+    super::paths::slash(path.strip_prefix(root).unwrap_or(path))
 }
 
 /// What writing `files` into a directory would do.
@@ -87,18 +89,19 @@ impl Plan {
         Ok(plan)
     }
 
-    pub fn sets(&self) -> FileSets {
+    /// The paths, relative to `root`.
+    pub fn sets(&self, root: &Path) -> FileSets {
         let mut sets = FileSets::default();
         for (path, _, exists) in &self.writes {
             if *exists {
-                sets.changed.push(show(path));
+                sets.changed.push(show(path, root));
             } else {
-                sets.created.push(show(path));
+                sets.created.push(show(path, root));
             }
         }
-        sets.unchanged = self.unchanged.iter().map(|p| show(p)).collect();
-        sets.skipped = self.skipped.iter().map(|p| show(p)).collect();
-        sets.removed = self.removes.iter().map(|p| show(p)).collect();
+        sets.unchanged = self.unchanged.iter().map(|p| show(p, root)).collect();
+        sets.skipped = self.skipped.iter().map(|p| show(p, root)).collect();
+        sets.removed = self.removes.iter().map(|p| show(p, root)).collect();
         sets
     }
 
@@ -327,7 +330,10 @@ pub fn trait_impls(
 /// Methods of a trait that a handler file lacks.
 #[derive(Debug)]
 pub struct Missing {
+    /// Relative to the scaffold's directory.
     pub file: String,
+    /// As given, for people.
+    pub path: PathBuf,
     pub trait_name: String,
     pub methods: Vec<String>,
 }
@@ -387,7 +393,8 @@ impl ScaffoldPlan {
                         .collect();
                     if !methods.is_empty() {
                         plan.missing.push(Missing {
-                            file: show(&path),
+                            file: show(&path, out),
+                            path: path.clone(),
                             trait_name: trait_name.clone(),
                             methods,
                         });
@@ -402,10 +409,10 @@ impl ScaffoldPlan {
         Ok(plan)
     }
 
-    pub fn sets(&self) -> FileSets {
+    pub fn sets(&self, root: &Path) -> FileSets {
         FileSets {
-            created: self.creates.iter().map(|(p, _)| show(p)).collect(),
-            skipped: self.skipped.iter().map(|p| show(p)).collect(),
+            created: self.creates.iter().map(|(p, _)| show(p, root)).collect(),
+            skipped: self.skipped.iter().map(|p| show(p, root)).collect(),
             ..FileSets::default()
         }
     }

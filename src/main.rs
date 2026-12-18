@@ -327,24 +327,26 @@ fn handlers(
     }
     let mut sets = cli::output::FileSets::default();
     for (output, (out, plan)) in outputs.iter().zip(&plans) {
-        let these = plan.sets();
+        let these = plan.sets(base);
+        // People get the paths as given; JSON gets them relative to the manifest.
+        let given = plan.sets(Path::new(""));
         if check {
             if these.is_stale() && human {
                 eprintln!(
                     "{} ({}): {}",
                     output.name,
                     out.display(),
-                    stale_list(&these)
+                    stale_list(&given)
                 );
             }
         } else if dry_run {
             if human {
-                eprintln!("{} ({}): {}", output.name, out.display(), would(&these));
+                eprintln!("{} ({}): {}", output.name, out.display(), would(&given));
             }
         } else {
             plan.apply()?;
             if human {
-                for path in &these.removed {
+                for path in &given.removed {
                     eprintln!("removed {path}: no longer generated");
                 }
                 eprintln!(
@@ -586,16 +588,14 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         client: settings.client,
         client_only: settings.client_only,
     };
+    // For `next` hints: relative to the working directory, never absolute.
     let regenerate = if from_manifest {
-        format!(
-            "crabspec generate -o {}",
-            shell_quote(&out.display().to_string())
-        )
+        format!("crabspec generate -o {}", shell_quote(&paths::shown(&out)))
     } else {
         format!(
             "crabspec generate {} -o {}{}",
-            shell_quote(&spec_path.display().to_string()),
-            shell_quote(&out.display().to_string()),
+            shell_quote(&paths::shown(&spec_path)),
+            shell_quote(&paths::shown(&out)),
             recorded.flags()
         )
     };
@@ -662,7 +662,8 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         return Ok(outcome);
     }
     let plan = Plan::new(&out, &generated, leftovers, args.check)?;
-    let sets = plan.sets();
+    let sets = plan.sets(&out);
+    let given = plan.sets(Path::new(""));
     // New files (a first run, `--client` added) are when new dependencies appear.
     if !args.check
         && !sets.created.is_empty()
@@ -681,7 +682,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
             outcome.exit = Exit::Stale;
             let mut message = format!(
                 "generated code is stale; run `{regenerate}` again. {}",
-                stale_list(&sets)
+                stale_list(&given)
             );
             let disk_types = on_disk
                 .as_ref()
@@ -722,7 +723,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         }
     } else if args.dry_run {
         if human {
-            eprintln!("dry run: {}", would(&sets));
+            eprintln!("dry run: {}", would(&given));
         }
         if sets.is_stale() {
             outcome
@@ -732,7 +733,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
     } else {
         plan.apply()?;
         if human {
-            for path in &sets.removed {
+            for path in &given.removed {
                 eprintln!("removed {path}: no longer generated");
             }
             eprintln!(
@@ -747,7 +748,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         eprintln!(
             "skipped (no `{}` marker, so yours): {}",
             files::GENERATED_MARKER,
-            sets.skipped.join(", ")
+            given.skipped.join(", ")
         );
     }
     outcome.files = Some(sets);
@@ -827,13 +828,14 @@ fn scaffold(
     .or_invalid()?;
     let plan = ScaffoldPlan::new(&out, &generated)?;
     let mod_existed = files::read_existing(plan.mod_rs())?.is_some();
-    let sets = plan.sets();
+    let sets = plan.sets(&out);
+    let given = plan.sets(Path::new(""));
     if !dry_run {
         plan.apply()?;
     }
     if human {
         let verb = if dry_run { "would create" } else { "created" };
-        for path in &sets.created {
+        for path in &given.created {
             eprintln!("{verb} {path}");
         }
         for module in &plan.new_modules {
@@ -848,7 +850,7 @@ fn scaffold(
         for missing in &plan.missing {
             eprintln!(
                 "{}: `impl {} for App` lacks {} (the build fails until they are added)",
-                missing.file,
+                missing.path.display(),
                 missing.trait_name,
                 missing.methods.join(", ")
             );
@@ -877,7 +879,7 @@ fn scaffold(
     for module in &plan.new_modules {
         outcome.next.push(format!(
             "add `mod {module};` to {}",
-            plan.mod_rs().display()
+            paths::shown(plan.mod_rs())
         ));
     }
     if dry_run && !sets.created.is_empty() {
@@ -990,13 +992,25 @@ fn main() -> ExitCode {
         Err(e) => {
             use clap::error::ErrorKind;
             let args: Vec<String> = std::env::args().collect();
-            let informational = matches!(
-                e.kind(),
-                ErrorKind::DisplayHelp
-                    | ErrorKind::DisplayVersion
-                    | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-            );
-            if !informational && wants_json(&args) {
+            let help = matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion);
+            if help && wants_json(&args) {
+                // Help and version inside the envelope, so stdout stays one JSON object.
+                let command = args
+                    .get(1)
+                    .filter(|a| !a.starts_with('-'))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                print_json(&serde_json::json!({
+                    "version": cli::output::ENVELOPE_VERSION,
+                    "command": command,
+                    "status": "ok",
+                    "exit_code": 0,
+                    "help": e.render().to_string().trim_end(),
+                    "next": [],
+                }));
+                return ExitCode::SUCCESS;
+            }
+            if !help && wants_json(&args) {
                 let command = args.get(1).map(String::as_str).unwrap_or("");
                 let message = e.render().to_string();
                 print_json(&error_json(command, &usage(message.trim())));

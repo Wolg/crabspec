@@ -69,10 +69,11 @@ pub struct InstallArgs {
     pub format: Format,
 }
 
-/// The skill directories to install into.
-fn targets(args: &InstallArgs) -> Res<Vec<PathBuf>> {
+/// The skill directories to install into: `(root, directory relative to it)`. Paths are
+/// shown relative to the root, and no symlink below it is written through.
+fn targets(args: &InstallArgs) -> Res<Vec<(PathBuf, PathBuf)>> {
     if let Some(dir) = &args.dir {
-        return Ok(vec![dir.join("crabspec")]);
+        return Ok(vec![(dir.clone(), PathBuf::from("crabspec"))]);
     }
     let base = if args.user {
         let home = std::env::var_os("HOME")
@@ -90,12 +91,47 @@ fn targets(args: &InstallArgs) -> Res<Vec<PathBuf>> {
     };
     let mut out = Vec::new();
     if claude {
-        out.push(base.join(".claude/skills/crabspec"));
+        out.push((base.clone(), PathBuf::from(".claude/skills/crabspec")));
     }
     if agents {
-        out.push(base.join(".agents/skills/crabspec"));
+        out.push((base, PathBuf::from(".agents/skills/crabspec")));
     }
     Ok(out)
+}
+
+/// Whether `path` itself is a symlink.
+fn is_symlink(path: &Path) -> Res<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_symlink()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(invalid(format!("reading {}: {e}", path.display()))),
+    }
+}
+
+/// Refuses a symlink anywhere on `root/relative` below `root`: writing through one could land
+/// outside the project. `--force` allows symlinked directories; a symlinked file is never
+/// written through (it is replaced), and that is `--force` only too.
+fn check_symlinks(root: &Path, relative: &Path, force: bool) -> Res<()> {
+    let mut path = root.to_path_buf();
+    for part in relative.components() {
+        path.push(part);
+        if !force && is_symlink(&path)? {
+            return Err(invalid(format!(
+                "{} is a symlink; refusing to write the skill through it (remove it, or pass --force)",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Writes `contents` to `path`, replacing a symlink there instead of writing through it.
+fn write_file(path: &Path, contents: &str) -> Res<()> {
+    if is_symlink(path)? {
+        std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
 }
 
 fn read_record(dir: &Path) -> Res<BTreeMap<String, String>> {
@@ -122,14 +158,25 @@ pub fn install(args: InstallArgs) -> Res<Outcome> {
     outcome.mode = Some(if args.dry_run { "dry-run" } else { "write" });
     let mut sets = FileSets::default();
     let mut installed = Vec::new();
-    for dir in targets(&args)? {
-        let old = read_record(&dir)?;
+    for (root, skill_dir) in targets(&args)? {
+        let dir = root.join(&skill_dir);
+        // Everything is checked before anything is written.
+        for (relative, _) in FILES {
+            check_symlinks(&root, &skill_dir.join(relative), args.force)?;
+        }
+        check_symlinks(&root, &skill_dir.join(RECORD), args.force)?;
+        // A symlinked record (only with --force) is replaced, never read or truncated.
+        let old = if is_symlink(&dir.join(RECORD))? {
+            BTreeMap::new()
+        } else {
+            read_record(&dir)?
+        };
         let mut record = BTreeMap::new();
         let mut writes = Vec::new();
         for (relative, text) in FILES {
             let contents = render(relative, text);
             let path = dir.join(relative);
-            let shown = path.display().to_string();
+            let shown = super::paths::slash(&skill_dir.join(relative));
             match read_existing(&path)? {
                 None => {
                     sets.created.push(shown);
@@ -157,17 +204,16 @@ pub fn install(args: InstallArgs) -> Res<Outcome> {
                     std::fs::create_dir_all(parent)
                         .with_context(|| format!("creating {}", parent.display()))?;
                 }
-                std::fs::write(path, contents)
-                    .with_context(|| format!("writing {}", path.display()))?;
+                write_file(path, contents)?;
             }
             let value = json!({"crabspec": env!("CARGO_PKG_VERSION"), "files": record});
-            std::fs::write(
-                dir.join(RECORD),
-                serde_json::to_string_pretty(&value).expect("JSON values always serialize") + "\n",
-            )
-            .with_context(|| format!("writing {}", dir.join(RECORD).display()))?;
+            write_file(
+                &dir.join(RECORD),
+                &(serde_json::to_string_pretty(&value).expect("JSON values always serialize")
+                    + "\n"),
+            )?;
         }
-        installed.push(dir.display().to_string());
+        installed.push(super::paths::slash(&skill_dir));
     }
     if human {
         let verb = if args.dry_run {

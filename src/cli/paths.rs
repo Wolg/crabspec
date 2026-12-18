@@ -73,6 +73,29 @@ pub fn slash(path: &Path) -> String {
         .join("/")
 }
 
+/// `path` relative to the working directory, without `..` detours (`src/api/../../x.yaml`)
+/// and never absolute: for commands in `next` hints, which run from there.
+/// When they share only the filesystem root, the relative path would spell out the absolute
+/// one, so it becomes `<absolute path>/name`, as for files a spec's `$ref`s read.
+pub fn shown(path: &Path) -> String {
+    let cwd = resolve(Path::new("."));
+    let path = resolve(path);
+    let shared = cwd
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    match relative(&cwd, &path) {
+        Some(p) if shared > 1 => slash(&p),
+        _ => format!(
+            "<absolute path>/{}",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ),
+    }
+}
+
 /// The project a generated directory belongs to: the nearest directory above `dir` (resolved)
 /// with a `Cargo.toml` or `.git`. Recorded commands are relative to it.
 pub fn project_root(dir: &Path) -> Option<PathBuf> {

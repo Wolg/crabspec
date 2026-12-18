@@ -59,7 +59,7 @@ With `--format json`, `generate`, `check`, `scaffold`, `handlers` and `skill ins
   "status": "ok",
   "exit_code": 0,
   "mode": "write",
-  "files": {"created": [], "changed": ["src/api/models/pet.rs"], "unchanged": ["..."], "removed": [], "skipped": []},
+  "files": {"created": [], "changed": ["models/pet.rs"], "unchanged": ["..."], "removed": [], "skipped": []},
   "missing_handlers": [],
   "diagnostics": [{"code": "pattern-unsupported", "pointer": "/components/schemas/Pet/properties/tag/pattern", "impact": "ignored-constraint", "message": "..."}],
   "next": ["1 diagnostic(s) weaken the contract (pattern-unsupported): see `crabspec explain <code>`, then fix the spec, not the generated code"]
@@ -72,14 +72,14 @@ With `--format json`, `generate`, `check`, `scaffold`, `handlers` and `skill ins
 | `status` | `ok`, `stale` (`--check`), `rejected` (`--strict`) or `error`. |
 | `exit_code` | The process's [exit code](#exit-codes). |
 | `mode` | `write`, `check` or `dry-run`. |
-| `files` | Paths as given on the command line. With `--check` and `--dry-run`, what would happen. `skipped`: files left alone because they are yours (no `@generated` marker for `generate` and `handlers`; any existing file for `scaffold`). |
+| `files` | Paths relative to the directory written into (`OUT` for `generate` and `scaffold`, the manifest's directory for `handlers`, the install root for `skill install`), never absolute. With `--check` and `--dry-run`, what would happen. `skipped`: files left alone because they are yours (no `@generated` marker for `generate` and `handlers`; any existing file for `scaffold`). |
 | `missing_handlers` | `scaffold`: `[{file, trait, methods}]`, trait methods missing from your existing handler files. |
 | `diagnostics` | As written by [`--report`](#diagnostics). |
 | `next` | Actionable next steps, as sentences with commands in backticks. Empty when there is nothing to do. |
 | `referenced_files` | Other files a multi-file spec read, when there are any. |
 | `error` | When `status` is `error`: `{kind, message}`, `kind` being `usage`, `invalid-input` or `io-or-internal`. |
 
-Argument errors are reported in the same shape when `--format json` is among the arguments.
+Argument errors are reported in the same shape when `--format json` is among the arguments, and so are `--help` and `--version` (as `help`, with status `ok`). Paths in `next` are relative to the working directory; one that shares only the filesystem root with it is shown as `<absolute path>/name`. `operations` shows each `file` relative to the generated directory.
 
 ## Exit codes
 
@@ -207,7 +207,7 @@ The crabspec [Agent Skill](https://agentskills.io): `SKILL.md` (the workflow for
 | `--force` | Overwrite skill files even if they were edited. |
 | `--dry-run` | Report what would be written. |
 
-Running it again updates the files to this version. A file you edited since it was installed is kept (listed as `skipped`, with a `next` hint); `install` tells its own files from edited ones by the hashes it records in `.crabspec-skill.json` next to them, and never overwrites a file it didn't write. `print` writes `SKILL.md` to stdout.
+Running it again updates the files to this version. A file you edited since it was installed is kept (listed as `skipped`, with a `next` hint); `install` tells its own files from edited ones by the hashes it records in `.crabspec-skill.json` next to them, and never overwrites a file it didn't write. It refuses (exit 4) to write through a symlink anywhere on the path below the current directory, home or `--dir` (a symlinked `.claude`, `skills/` or file), unless `--force`; even then a symlinked file is replaced, never written through. `print` writes `SKILL.md` to stdout.
 
 ## `crabspec scaffold`
 
