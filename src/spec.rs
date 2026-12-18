@@ -140,14 +140,16 @@ pub fn is_absolute_path(path: &str) -> bool {
 /// `reference` as diagnostics show it: an absolute path loses its directories
 /// (`<absolute path>/missing.yaml#/X`), so they never reach `--report` or `AGENTS.md`.
 pub fn redact_ref(reference: &str) -> String {
-    if is_remote(reference) {
-        return reference.to_string();
-    }
     let (path, fragment) = match reference.split_once('#') {
         Some((path, fragment)) => (path, Some(fragment)),
         None => (reference, None),
     };
-    if !is_absolute_path(path) {
+    // A `file:` URI names a local path (`file:///home/me/x.yaml`, `file://host/x.yaml`,
+    // `file:/x.yaml`): it is redacted like an absolute path, never shown whole.
+    let file_uri = path
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
+    if !file_uri && (is_remote(reference) || !is_absolute_path(path)) {
         return reference.to_string();
     }
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -267,6 +269,27 @@ pub fn bool_field(schema: &Value, key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_uris_and_absolute_paths_are_redacted() {
+        for (reference, shown) in [
+            (
+                "file:///Users/alice/private/schema.yaml#/X",
+                "<absolute path>/schema.yaml#/X",
+            ),
+            ("FILE://host/share/x.yaml", "<absolute path>/x.yaml"),
+            ("file:/srv/x.yaml#/a", "<absolute path>/x.yaml#/a"),
+            ("/home/me/x.yaml#/a", "<absolute path>/x.yaml#/a"),
+            ("C:\\specs\\x.yaml", "<absolute path>/x.yaml"),
+            (
+                "https://example.com/x.yaml#/a",
+                "https://example.com/x.yaml#/a",
+            ),
+            ("shared/x.yaml#/a", "shared/x.yaml#/a"),
+        ] {
+            assert_eq!(redact_ref(reference), shown, "{reference}");
+        }
+    }
     use serde_json::json;
 
     #[test]
