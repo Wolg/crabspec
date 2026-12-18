@@ -1,0 +1,22 @@
+components:
+  schemas:
+    Pen:
+      oneOf:
+        - $ref: '#/components/schemas/Cat'
+        - $ref: '#/components/schemas/Bird'
+      discriminator:
+        propertyName: kind
+        mapping:
+          cat: Cat
+    Cat:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        purrs: {type: boolean}
+    Bird:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        wings: {type: integer}

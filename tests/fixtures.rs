@@ -23,9 +23,10 @@ fn generate_and_check(fixture: &str) {
 
 /// Generates a spec with `--format-types format_types` ("" for none) and checks the crate.
 fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) {
-    let spec = std::fs::read_to_string(spec_path).unwrap();
+    // Loaded like the CLI does: `$ref`s to other files are followed.
+    let spec = crabspec::Spec::load(spec_path).unwrap();
     let crate_name = fixture.replace('-', "_");
-    let output = crabspec::generate(
+    let output = crabspec::generate_spec(
         &spec,
         &crabspec::Options {
             crate_name,
@@ -49,7 +50,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
         std::fs::write(path, contents).unwrap();
     }
     // The scaffold must compile against the generated code too, for every spec shape.
-    let handlers = crabspec::scaffold(
+    let handlers = crabspec::scaffold_spec(
         &spec,
         &crabspec::ScaffoldOptions {
             api_path: "crate".into(),
@@ -127,6 +128,16 @@ fn typespec_openapi_30_compiles() {
 #[test]
 fn typespec_openapi_31_compiles() {
     generate_and_check("typespec-v31");
+}
+
+#[test]
+fn multi_file_spec_compiles() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    generate_and_check_file(
+        "multi-file",
+        &root.join("tests/fixtures/multi-file/openapi.yaml"),
+        "",
+    );
 }
 
 #[test]
@@ -1445,44 +1456,25 @@ async fn a_renderer_may_set_its_own_challenge() {
     );
 }
 
-/// Each example's checked-in generated code must match what the generator produces today.
+/// Each example's checked-in generated code must match what the generator produces today,
+/// with the spec and options recorded in its `crabspec.json`.
 #[test]
 fn examples_are_up_to_date() {
-    for (name, spec_file, client) in [
-        ("typespec-petstore", "openapi.yaml", false),
-        ("secured", "openapi.yaml", true),
-        ("laravel", "openapi.yaml", false),
-        ("paymenter", "openapi.json", false),
-    ] {
-        let flags = if client {
-            " --module --client"
-        } else {
-            " --module"
-        };
-        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+    for name in ["typespec-petstore", "secured", "laravel", "paymenter"] {
+        let api = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples")
-            .join(name);
-        let spec = std::fs::read_to_string(example.join(spec_file)).unwrap();
-        let output = crabspec::generate(
-            &spec,
-            &crabspec::Options {
-                crate_name: "api".into(),
-                module_only: true,
-                // What the CLI records when run from the example's directory.
-                command: Some(format!("crabspec generate {spec_file} -o src/api{flags}")),
-                format_types: Default::default(),
-                client,
-                client_only: false,
-            },
-        )
-        .unwrap();
-        for (relative, contents) in &output.files {
-            let on_disk = std::fs::read_to_string(example.join("src/api").join(relative)).unwrap();
-            assert!(
-                on_disk == *contents,
-                "examples/{name}/src/api/{relative} is stale: in examples/{name}, run\n  cargo run --manifest-path ../../Cargo.toml -p crabspec -- generate {spec_file} -o src/api{flags}"
-            );
-        }
+            .join(name)
+            .join("src/api");
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_crabspec"))
+            .arg("check")
+            .arg(&api)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "examples/{name}/src/api is stale: run\n  cargo run -p crabspec -- generate -o examples/{name}/src/api\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

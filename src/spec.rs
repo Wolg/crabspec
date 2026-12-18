@@ -6,13 +6,25 @@
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-pub fn load(text: &str) -> Result<Value> {
-    let trimmed = text.trim_start();
-    let mut value: Value = if trimmed.starts_with('{') {
-        serde_json::from_str(text).context("parsing JSON")?
+/// Parses one document (YAML or JSON) as written: no version check, no normalization.
+pub fn parse(text: &str) -> Result<Value> {
+    if text.trim_start().starts_with('{') {
+        serde_json::from_str(text).context("parsing JSON")
     } else {
-        serde_saphyr::from_str(text).context("parsing YAML")?
-    };
+        serde_saphyr::from_str(text).context("parsing YAML")
+    }
+}
+
+/// Parses a single OpenAPI document. `$ref`s to other files are left as written.
+pub fn load(text: &str) -> Result<Value> {
+    let mut value = parse(text)?;
+    prepare(&mut value)?;
+    Ok(value)
+}
+
+/// Checks the OpenAPI version of a parsed (and, for a multi-file spec, bundled) document and
+/// normalizes it.
+pub fn prepare(value: &mut Value) -> Result<()> {
     let version = value
         .get("openapi")
         .and_then(Value::as_str)
@@ -20,8 +32,8 @@ pub fn load(text: &str) -> Result<Value> {
     if !(version.starts_with("3.0") || version.starts_with("3.1")) {
         bail!("unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1");
     }
-    normalize(&mut value);
-    Ok(value)
+    normalize(value);
+    Ok(())
 }
 
 /// Rewrites equivalent spellings into the one the rest of crabspec reads.
@@ -100,6 +112,51 @@ pub fn escape(segment: &str) -> String {
 /// `#/components/schemas/Pet` -> `/components/schemas/Pet`.
 pub fn ref_pointer(reference: &str) -> Option<&str> {
     reference.strip_prefix('#')
+}
+
+/// Whether a `$ref` names a resource by URI scheme (`https://...`, `urn:...`) rather than a
+/// path: crabspec never fetches those. A one-letter "scheme" is a Windows drive.
+pub fn is_remote(reference: &str) -> bool {
+    let Some((scheme, _)) = reference.split_once(':') else {
+        return false;
+    };
+    scheme.len() > 1
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// What stands for the directories of an absolute path in what crabspec shows and writes.
+pub const ABSOLUTE: &str = "<absolute path>/";
+
+/// Whether a `$ref`'s path is absolute (`/home/me/x.yaml`, `C:\\x.yaml`).
+pub fn is_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(['/', '\\'])
+        || (bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic())
+}
+
+/// `reference` as diagnostics show it: an absolute path loses its directories
+/// (`<absolute path>/missing.yaml#/X`), so they never reach `--report` or `AGENTS.md`.
+pub fn redact_ref(reference: &str) -> String {
+    let (path, fragment) = match reference.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (reference, None),
+    };
+    // A `file:` URI names a local path (`file:///home/me/x.yaml`, `file://host/x.yaml`,
+    // `file:/x.yaml`): it is redacted like an absolute path, never shown whole.
+    let file_uri = path
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"));
+    if !file_uri && (is_remote(reference) || !is_absolute_path(path)) {
+        return reference.to_string();
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    match fragment {
+        Some(fragment) => format!("{ABSOLUTE}{name}#{fragment}"),
+        None => format!("{ABSOLUTE}{name}"),
+    }
 }
 
 /// The last segment of a pointer, unescaped.
@@ -212,6 +269,27 @@ pub fn bool_field(schema: &Value, key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_uris_and_absolute_paths_are_redacted() {
+        for (reference, shown) in [
+            (
+                "file:///Users/alice/private/schema.yaml#/X",
+                "<absolute path>/schema.yaml#/X",
+            ),
+            ("FILE://host/share/x.yaml", "<absolute path>/x.yaml"),
+            ("file:/srv/x.yaml#/a", "<absolute path>/x.yaml#/a"),
+            ("/home/me/x.yaml#/a", "<absolute path>/x.yaml#/a"),
+            ("C:\\specs\\x.yaml", "<absolute path>/x.yaml"),
+            (
+                "https://example.com/x.yaml#/a",
+                "https://example.com/x.yaml#/a",
+            ),
+            ("shared/x.yaml#/a", "shared/x.yaml#/a"),
+        ] {
+            assert_eq!(redact_ref(reference), shown, "{reference}");
+        }
+    }
     use serde_json::json;
 
     #[test]

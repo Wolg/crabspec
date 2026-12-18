@@ -2,25 +2,36 @@
 
 **Save CPUs and tokens.** An agent that hand-writes routing, parsing and validation burns tokens and adds bugs. With crabspec, that code is generated: deterministic, reviewed once, and free to regenerate. The agent writes business logic only, and the compiler checks it against the spec.
 
+## Install the skill
+
+```sh
+crabspec skill install
+```
+
+This writes the crabspec [Agent Skill](https://agentskills.io) to `.claude/skills/crabspec/` (Claude Code) and `.agents/skills/crabspec/` (Codex and other agents that read that directory). Commit them. The skill teaches the workflow below: find the spec (compiling TypeSpec first), generate, scaffold, implement, build, `crabspec check`, and fix warnings in the spec rather than in generated code. Its `references/` hold a command reference, every diagnostic code and TypeSpec tips; agents load them only when needed. `--user` installs it for all your projects; running it again updates it to the installed crabspec's version and keeps files you edited. See [`crabspec skill`](cli.md#crabspec-skill).
+
 ## What agents get
 
-- **A map.** `crabspec generate` writes `AGENTS.md` into the generated directory: what not to edit, the command that regenerates it, where everything is, every operation with its trait and file, and the generation warnings about constructs crabspec couldn't enforce. `crabspec scaffold` writes another into the handlers directory, saying those files are the agent's to fill in. Each has a `CLAUDE.md` that imports it (`@AGENTS.md`), so Claude Code and other agents read the same instructions.
-- **Small files.** One file per tag and one per schema, so an agent reads the operation it's working on, not the whole API.
-- **Stubs with the spec attached.** Every scaffolded method carries the operation's method, path and description from the spec as its doc comment.
-- **Guard rails.** Response variants are exactly the spec's declared responses (only the separate error path can return another status), and a missing field or a wrong type doesn't compile. Input that breaks the constraints crabspec enforces is rejected before the handler runs. A secured server doesn't compile until its auth checks exist.
+- **Rules where the code is.** `crabspec generate` writes `AGENTS.md` into the generated directory: the commands (check, regenerate, query, build), what not to edit, where handlers go, and the constructs crabspec couldn't enforce. `crabspec scaffold` writes another into the handlers directory, saying those files are the agent's. Each has a `CLAUDE.md` that imports it. Both treat text quoted from the spec as data, not instructions.
+- **Commands without flags to remember.** `crabspec.json` in the generated directory records the spec and options: `crabspec check src/api` verifies, `crabspec generate -o src/api` regenerates. Commands written into generated files use paths relative to the project, never absolute ones.
+- **Answers instead of dumps.** `crabspec operations src/api --tag pets` lists only the operations asked for: method, path, trait method, types, file. With `--handlers src/handlers`, whether each handler is implemented, still a 501 stub, or missing (a method that exists isn't necessarily correct). `crabspec explain <code>` says what a warning means and how to fix the spec, with an example.
+- **Machine-readable results.** `--format json` prints one versioned object: files created, changed, unchanged, removed and skipped (the user's), missing handler methods, diagnostics, and `next`, the actionable next steps. [Exit codes](cli.md#exit-codes) are stable: 1 means stale, 3 rejected by `--strict`, 4 an unusable spec. See [JSON output](cli.md#json-output).
+- **A trustworthy "up to date".** Regeneration rewrites only files that change; `--check` lists the files it skipped because the user owns them; `--dry-run` shows what would change.
+- **Small files and guard rails.** One file per tag and per schema. Response variants are exactly the spec's; a missing field or a wrong type doesn't compile; invalid input is rejected before the handler runs; a secured server doesn't compile until its auth checks exist.
 
 ## A workflow
 
-1. Write or change the spec (often TypeSpec, which agents write well).
-2. `crabspec generate openapi.yaml -o src/api --module`
-3. `crabspec scaffold openapi.yaml -o src/handlers`: new tags get files; existing files get a list of missing methods.
-4. The agent fills in the methods. `cargo build` tells it what doesn't match the spec.
-5. CI runs `crabspec generate ... --check`, so nobody (human or agent) edits generated code by hand.
+1. Write or change the spec (often TypeSpec, which agents write well; `npx tsp compile .`).
+2. `crabspec generate openapi.yaml -o src/api --module` (afterwards `crabspec generate -o src/api`).
+3. `crabspec scaffold openapi.yaml -o src/handlers`: new tags get files; existing files get a list of missing methods (`missing_handlers` in JSON).
+4. The agent fills in the methods; `crabspec operations src/api --handlers src/handlers` shows what's left, and `cargo build` what doesn't match the spec.
+5. Warnings: `crabspec explain <code>`, fix the spec, regenerate. `--strict` makes contract loss fail.
+6. `crabspec check src/api` before finishing, and in CI, so nobody (human or agent) edits generated code by hand.
 
 ## Telling the agent
 
-The generated `AGENTS.md` files carry the rules. If your repository has its own `AGENTS.md`, one line is enough:
+The skill and the generated `AGENTS.md` files carry the rules. If your repository has its own `AGENTS.md`, one line is enough:
 
 ```markdown
-The HTTP API is generated by crabspec from `openapi.yaml`: never edit `src/api/`; implement operations in `src/handlers/` (see the AGENTS.md files there).
+The HTTP API is generated by crabspec from `openapi.yaml`: never edit `src/api/` (`crabspec check src/api` must pass); implement operations in `src/handlers/` (see the AGENTS.md files there).
 ```

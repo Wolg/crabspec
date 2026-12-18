@@ -18,7 +18,7 @@ Inside your crate, generate a module from the spec:
 crabspec generate openapi.yaml -o src/api --module
 ```
 
-Add the module and the dependencies the generated code uses:
+Add the module and the dependencies the generated code uses (crabspec reads your `Cargo.toml` and names any that are missing):
 
 ```rust
 // src/lib.rs (or main.rs)
@@ -125,7 +125,7 @@ crabspec scaffold openapi.yaml -o src/handlers       # creates new tag files, li
 cargo build                                          # points at every signature that changed
 ```
 
-In CI, `crabspec generate ... --check` fails when the generated code is stale. See [Project layout and regeneration](layout.md).
+In CI, `crabspec check src/api` (or `crabspec generate ... --check`) fails when the generated code is stale. See [Project layout and regeneration](layout.md).
 
 ## Next
 

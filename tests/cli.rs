@@ -202,7 +202,7 @@ fn recorded_commands_survive_spaces_in_paths() {
     assert!(output.status.success(), "{}", stderr(&output));
     let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
     assert!(
-        agents.contains("crabspec generate 'my spec.yaml' -o api --module"),
+        agents.contains("crabspec generate '../my spec.yaml' -o . --module"),
         "{agents}"
     );
 }
@@ -249,9 +249,10 @@ fn format_types_are_recorded_and_checked() {
         stderr(&output)
     );
     let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
+    let recorded = std::fs::read_to_string(dir.join("api/crabspec.json")).unwrap();
     assert!(
-        agents.contains("--module --format-types chrono,uuid"),
-        "{agents}"
+        recorded.contains("\"format_types\": \"chrono,uuid\""),
+        "{recorded}"
     );
     assert!(
         agents.contains("`date-time`: `chrono::DateTime<chrono::FixedOffset>`"),
@@ -315,8 +316,8 @@ fn client_flag_adds_client_files_and_dropping_it_removes_them() {
     );
     let api = dir.join("api");
     assert!(api.join("client/mod.rs").exists());
-    let agents = std::fs::read_to_string(api.join("AGENTS.md")).unwrap();
-    assert!(agents.contains("--module --client"), "{agents}");
+    let recorded = std::fs::read_to_string(api.join("crabspec.json")).unwrap();
+    assert!(recorded.contains("\"client\": true"), "{recorded}");
     let check = crabspec(
         &dir,
         &[
@@ -334,6 +335,70 @@ fn client_flag_adds_client_files_and_dropping_it_removes_them() {
     assert!(!api.join("client").join("mod.rs").exists());
 }
 
+/// The multi-file fixture through the CLI: `generate` (and `--check`), `scaffold` and
+/// `handlers` all follow `$ref`s to other files, and `generate` lists the files it read.
+#[test]
+fn multi_file_specs_go_through_every_command() {
+    let dir = scratch("multi-file");
+    let spec = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/multi-file/openapi.yaml"
+    );
+    let output = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--strict"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("paths/pets.yaml, shared/common.yaml, schemas/pet.yaml"),
+        "{err}"
+    );
+    let check = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--check"],
+    );
+    assert!(check.status.success(), "{}", stderr(&check));
+    let models = std::fs::read_to_string(dir.join("api/models/pet.rs")).unwrap();
+    assert!(models.contains("pub owner: Option<Owner>"), "{models}");
+
+    let output = crabspec(&dir, &["scaffold", spec, "-o", "handlers"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("read 7 other file(s) referenced by"),
+        "{}",
+        stderr(&output)
+    );
+    let handlers = std::fs::read_dir(dir.join("handlers"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap_or_default())
+        .collect::<String>();
+    assert!(handlers.contains("CreatePetRequest"), "{handlers}");
+}
+
+/// A missing file is a `dangling-ref`: a warning, and `--strict` fails.
+#[test]
+fn missing_files_are_dangling_refs() {
+    let dir = scratch("missing-file");
+    std::fs::write(
+        dir.join("spec.yaml"),
+        LOSSY.replace(
+            "https://example.com/other.yaml#/components/schemas/Thing",
+            "schemas/thing.yaml",
+        ),
+    )
+    .unwrap();
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "api"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("points to nothing: `schemas/thing.yaml` does not exist"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "strict", "--strict"]);
+    assert!(!output.status.success());
+}
+
 /// A spec that hits the diagnostics added in 0.3.1: an external `$ref`, a dangling one,
 /// callbacks, webhooks and an unsupported keyword.
 const LOSSY: &str = "openapi: 3.1.0
@@ -345,7 +410,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {$ref: 'other.yaml#/components/schemas/Thing'}
+            schema: {$ref: 'https://example.com/other.yaml#/components/schemas/Thing'}
       callbacks:
         done: {'{$request.body#/url}': {post: {responses: {'200': {description: ok}}}}}
       responses:
@@ -384,7 +449,7 @@ fn strict_fails_without_writing_and_report_lists_diagnostics() {
     assert!(output.status.success(), "{}", stderr(&output));
     let err = stderr(&output);
     for needle in [
-        "points to another document",
+        "points to a remote document",
         "points to nothing in this document",
         "`callbacks` are not generated",
         "`webhooks` are not generated",
@@ -523,4 +588,757 @@ fn check_catches_a_spec_change_in_the_tutorial_example() {
         crabspec(&dir, &check).status.success(),
         "regenerating makes --check pass again"
     );
+}
+
+fn stdout_json(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not JSON ({e}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+/// Regenerating unchanged code rewrites nothing: timestamps stay, and the summary says so.
+#[test]
+fn unchanged_files_are_not_rewritten() {
+    let dir = scratch("minimal-diff");
+    assert!(generate(&dir).status.success());
+    let rt = dir.join("api/rt.rs");
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&rt)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "generate", SPEC, "-o", "api", "--module", "--format", "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.stderr.is_empty(), "JSON mode keeps stderr quiet");
+    let json = stdout_json(&output);
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["files"]["changed"].as_array().unwrap().len(), 0);
+    assert_eq!(json["files"]["created"].as_array().unwrap().len(), 0);
+    assert_eq!(std::fs::metadata(&rt).unwrap().modified().unwrap(), old);
+}
+
+/// `--check` names the files it didn't check because they are the user's, and `crabspec
+/// check` works from `crabspec.json` alone.
+#[test]
+fn check_reports_owned_files_and_reads_the_manifest() {
+    let dir = scratch("check-owned");
+    assert!(generate(&dir).status.success());
+    let manifest = std::fs::read_to_string(dir.join("api/crabspec.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert!(
+        manifest["generated"]
+            .as_str()
+            .unwrap()
+            .contains("@generated by crabspec")
+    );
+    assert_eq!(manifest["options"]["module"], true);
+    let spec = manifest["spec"].as_str().unwrap();
+    assert!(
+        !spec.starts_with('/') && spec.ends_with("tests/fixtures/security.yaml"),
+        "{spec}"
+    );
+
+    std::fs::write(dir.join("api/server/default.rs"), "// mine now\n").unwrap();
+    let output = crabspec(&dir, &["check", "api", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["command"], "check");
+    assert_eq!(json["mode"], "check");
+    assert_eq!(
+        json["files"]["skipped"],
+        serde_json::json!(["server/default.rs"])
+    );
+
+    // Stale: exit 1, and the envelope says what to run.
+    std::fs::write(dir.join("api/rt.rs"), "// @generated by crabspec. edited\n").unwrap();
+    let output = crabspec(
+        &dir,
+        &["generate", "--check", "-o", "api", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let json = stdout_json(&output);
+    assert_eq!(json["status"], "stale");
+    assert_eq!(json["files"]["changed"], serde_json::json!(["rt.rs"]));
+    assert!(
+        json["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec generate -o api")
+    );
+
+    // Flags that contradict the manifest: a usage error (2), nothing written.
+    let output = crabspec(&dir, &["generate", "-o", "api", "--client"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("contradicts"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!dir.join("api/client").exists());
+    // Without a spec or a manifest: invalid input (4).
+    let output = crabspec(&dir, &["check", "nowhere"]);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    // Regenerating from the manifest fixes rt.rs and keeps the user's file.
+    let output = crabspec(&dir, &["generate", "-o", "api"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("api/server/default.rs")).unwrap(),
+        "// mine now\n"
+    );
+    assert!(crabspec(&dir, &["check", "api"]).status.success());
+}
+
+#[test]
+fn dry_run_writes_nothing() {
+    let dir = scratch("dry-run");
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            SPEC,
+            "-o",
+            "api",
+            "--module",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!dir.join("api").exists());
+    let json = stdout_json(&output);
+    assert_eq!(json["mode"], "dry-run");
+    assert!(json["files"]["created"].as_array().unwrap().len() > 5);
+
+    let output = crabspec(
+        &dir,
+        &[
+            "scaffold",
+            SPEC,
+            "-o",
+            "handlers",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!dir.join("handlers").exists());
+    let json = stdout_json(&output);
+    assert!(
+        json["files"]["created"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("mod.rs"))
+    );
+}
+
+/// No absolute path reaches a generated file, however the paths were typed.
+#[test]
+fn generated_files_record_no_absolute_paths() {
+    let dir = scratch("portable");
+    let spec = dir.join("spec.yaml");
+    std::fs::copy(SPEC, &spec).unwrap();
+    let spec = spec.to_str().unwrap();
+    let out = dir.join("api");
+    let output = crabspec(
+        Path::new("/"),
+        &["generate", spec, "-o", out.to_str().unwrap(), "--module"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let handlers = dir.join("handlers");
+    let output = crabspec(
+        Path::new("/"),
+        &["scaffold", spec, "-o", handlers.to_str().unwrap()],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let agents = std::fs::read_to_string(out.join("AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("crabspec generate ../spec.yaml -o . --module"),
+        "{agents}"
+    );
+    let root = env!("CARGO_MANIFEST_DIR");
+    for file in [
+        out.join("AGENTS.md"),
+        out.join("crabspec.json"),
+        handlers.join("AGENTS.md"),
+    ] {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for absolute in [dir.to_str().unwrap(), root] {
+            assert!(!text.contains(absolute), "{}: {text}", file.display());
+        }
+    }
+}
+
+#[test]
+fn exit_codes_and_json_errors() {
+    let dir = scratch("exit-codes");
+    std::fs::write(dir.join("lossy.yaml"), LOSSY).unwrap();
+    let output = crabspec(&dir, &["generate", "lossy.yaml", "-o", "api", "--strict"]);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--strict",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    let json = stdout_json(&output);
+    assert_eq!(json["status"], "rejected");
+    assert_eq!(json["diagnostics"].as_array().unwrap().len(), 5);
+    assert!(
+        json["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec explain")
+    );
+
+    std::fs::write(dir.join("broken.yaml"), "openapi: [").unwrap();
+    let output = crabspec(
+        &dir,
+        &["generate", "broken.yaml", "-o", "api", "--format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let json = stdout_json(&output);
+    assert_eq!(json["status"], "error");
+    assert_eq!(json["error"]["kind"], "invalid-input");
+
+    // Both would write to stdout.
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--report",
+            "-",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout_json(&output)["error"]["kind"], "usage");
+    // clap's own errors, as JSON when asked for.
+    let output = crabspec(&dir, &["generate", "--bogus", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout_json(&output)["error"]["kind"], "usage");
+}
+
+#[test]
+fn explain_describes_codes_and_lists_them_for_unknown_ones() {
+    let dir = scratch("explain");
+    let output = crabspec(&dir, &["explain", "external-ref", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["code"]["code"], "external-ref");
+    assert!(!json["code"]["fix"].as_str().unwrap().is_empty());
+    assert_eq!(json["code"]["fails_strict"], true);
+
+    let output = crabspec(&dir, &["explain", "module-dependency"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("doesn't fail --strict") && text.contains("Example:"),
+        "{text}"
+    );
+
+    let output = crabspec(&dir, &["explain", "no-such-code"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("available: allof-overlap"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = crabspec(&dir, &["explain", "--format", "json"]);
+    let json = stdout_json(&output);
+    assert!(json["codes"].as_array().unwrap().len() > 30);
+}
+
+#[test]
+fn operations_lists_filters_and_reports_handlers() {
+    let dir = scratch("operations");
+    assert!(generate(&dir).status.success());
+    assert!(
+        crabspec(&dir, &["scaffold", SPEC, "-o", "handlers"])
+            .status
+            .success()
+    );
+    let output = crabspec(
+        &dir,
+        &[
+            "operations",
+            "api",
+            "--handlers",
+            "handlers",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    let ops = json["operations"].as_array().unwrap();
+    assert!(ops.len() > 5);
+    assert!(ops.iter().all(|op| op["handler"] == "stub"), "{ops:?}");
+    let me = ops.iter().find(|op| op["operation_id"] == "me").unwrap();
+    assert_eq!(me["method"], "GET");
+    assert_eq!(me["file"], "server/default.rs");
+    assert_eq!(me["request_type"], "MeRequest");
+    assert!(json["next"][0].as_str().unwrap().contains("stubs"));
+
+    // Drop `feed` from the impl: missing, and the next step is scaffold.
+    let path = dir.join("handlers/default.rs");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let start = text.find("    /// `GET /feed`").unwrap();
+    let end = start + text[start..].find("\n    }\n").unwrap() + "\n    }\n".len();
+    std::fs::write(&path, format!("{}{}", &text[..start], &text[end..])).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "operations",
+            "api",
+            "--operation",
+            "feed",
+            "--handlers",
+            "handlers",
+            "--format",
+            "json",
+        ],
+    );
+    let json = stdout_json(&output);
+    assert_eq!(json["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(json["operations"][0]["handler"], "missing");
+    assert!(
+        json["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec scaffold")
+    );
+
+    // Unknown filters name what exists.
+    let output = crabspec(&dir, &["operations", SPEC, "--tag", "nope"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("tags: default"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(&dir, &["operations", SPEC]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("DefaultApi::me"));
+}
+
+/// The skill's golden path on a fixture: generate, scaffold, find what's left, check, change
+/// the spec, see it stale, regenerate, scaffold the new method, look up a warning. (Compiling
+/// generated code with handlers is covered by tests/fixtures.rs.)
+#[test]
+fn the_skills_golden_path() {
+    let dir = scratch("golden-path");
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/petstore.yaml");
+    std::fs::copy(spec, dir.join("openapi.yaml")).unwrap();
+    let run = |args: &[&str]| crabspec(&dir, args);
+    let ok = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        output
+    };
+
+    assert!(String::from_utf8_lossy(&ok(&["--version"]).stdout).starts_with("crabspec "));
+    ok(&["generate", "openapi.yaml", "-o", "src/api", "--module"]);
+    ok(&["scaffold", "openapi.yaml", "-o", "src/handlers"]);
+    let json = stdout_json(&ok(&[
+        "operations",
+        "src/api",
+        "--handlers",
+        "src/handlers",
+        "--format",
+        "json",
+    ]));
+    let ops = json["operations"].as_array().unwrap();
+    assert!(ops.iter().all(|op| op["handler"] == "stub"));
+    let json = stdout_json(&ok(&["check", "src/api", "--format", "json"]));
+    assert_eq!(json["status"], "ok");
+
+    // The spec gains an operation: stale until regenerated, then scaffold names the method.
+    let text = std::fs::read_to_string(dir.join("openapi.yaml")).unwrap();
+    let changed = text.replacen(
+        "paths:\n",
+        "paths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        '204': {description: pong}\n",
+        1,
+    );
+    assert_ne!(changed, text);
+    std::fs::write(dir.join("openapi.yaml"), changed).unwrap();
+    let output = run(&["check", "src/api", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stdout_json(&output)["next"][0]
+            .as_str()
+            .unwrap()
+            .contains("crabspec generate -o src/api")
+    );
+    ok(&["generate", "-o", "src/api"]);
+    ok(&["check", "src/api"]);
+    let json = stdout_json(&ok(&[
+        "scaffold",
+        "openapi.yaml",
+        "-o",
+        "src/handlers",
+        "--format",
+        "json",
+    ]));
+    let missing = &json["missing_handlers"];
+    assert!(missing.to_string().contains("\"ping\""), "{missing}");
+    assert!(json["next"][0].as_str().unwrap().contains("no handler"));
+
+    let json = stdout_json(&ok(&["explain", "union-untagged", "--format", "json"]));
+    assert!(
+        json["code"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("discriminator")
+    );
+}
+
+#[test]
+fn skill_install_is_idempotent_and_keeps_edits() {
+    let dir = scratch("skill");
+    let output = crabspec(&dir, &["skill", "install", "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["files"]["created"].as_array().unwrap().len(), 8);
+    for root in [".claude/skills/crabspec", ".agents/skills/crabspec"] {
+        let skill = std::fs::read_to_string(dir.join(root).join("SKILL.md")).unwrap();
+        assert!(skill.starts_with("---\nname: crabspec\n"));
+        assert!(skill.contains(&format!(
+            "crabspec-version: \"{}\"",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert!(dir.join(root).join("references/diagnostics.md").exists());
+    }
+
+    // Again: nothing to do.
+    let json = stdout_json(&crabspec(&dir, &["skill", "install", "--format", "json"]));
+    assert_eq!(json["files"]["unchanged"].as_array().unwrap().len(), 8);
+    assert!(json["next"].as_array().unwrap().is_empty());
+
+    // An edited file is kept, an outdated untouched one is updated, `--force` overwrites.
+    let edited = dir.join(".claude/skills/crabspec/SKILL.md");
+    std::fs::write(&edited, "my notes\n").unwrap();
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["skill", "install", "--claude", "--format", "json"],
+    ));
+    assert_eq!(
+        json["files"]["skipped"],
+        serde_json::json!([".claude/skills/crabspec/SKILL.md"])
+    );
+    assert!(json["next"][0].as_str().unwrap().contains("--force"));
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my notes\n");
+    let output = crabspec(&dir, &["skill", "install", "--claude", "--force"]);
+    assert!(output.status.success());
+    assert!(
+        std::fs::read_to_string(&edited)
+            .unwrap()
+            .contains("name: crabspec")
+    );
+
+    // A file from an older install, unedited since (its hash is in the record): updated.
+    let agents = dir.join(".agents/skills/crabspec");
+    let older = "---\nname: crabspec\n---\nolder\n";
+    std::fs::write(agents.join("SKILL.md"), older).unwrap();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in older.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let record_path = agents.join(".crabspec-skill.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record_path).unwrap()).unwrap();
+    record["files"]["SKILL.md"] = serde_json::json!(format!("{h:016x}"));
+    std::fs::write(&record_path, record.to_string()).unwrap();
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["skill", "install", "--agents", "--format", "json"],
+    ));
+    assert_eq!(
+        json["files"]["changed"],
+        serde_json::json!([".agents/skills/crabspec/SKILL.md"])
+    );
+
+    // A file the record doesn't know (not written by crabspec) is never overwritten.
+    let custom = dir.join("custom");
+    std::fs::create_dir_all(custom.join("crabspec")).unwrap();
+    std::fs::write(custom.join("crabspec/SKILL.md"), "theirs\n").unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--dir", "custom"]);
+    assert!(output.status.success());
+    assert_eq!(
+        std::fs::read_to_string(custom.join("crabspec/SKILL.md")).unwrap(),
+        "theirs\n"
+    );
+    assert!(custom.join("crabspec/references/cli.md").exists());
+
+    let output = crabspec(&dir, &["skill", "print"]);
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("---\nname: crabspec\n"));
+}
+
+/// No JSON output names an absolute path, however the paths were given: files are relative
+/// to the directory written into, hints to the working directory.
+#[test]
+fn json_output_never_shows_absolute_paths() {
+    let dir = scratch("json-relative");
+    let real = std::fs::canonicalize(&dir).unwrap();
+    let spec = dir.join("openapi.yaml");
+    std::fs::copy(SPEC, &spec).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures.join("todos.yaml"), dir.join("todos.yaml")).unwrap();
+    std::fs::copy(
+        fixtures.join("todos.handlers.yaml"),
+        dir.join("crabspec.handlers.yaml"),
+    )
+    .unwrap();
+    let (spec, api, handlers, skills, manifest) = (
+        spec.to_str().unwrap().to_string(),
+        dir.join("api").to_str().unwrap().to_string(),
+        dir.join("handlers").to_str().unwrap().to_string(),
+        dir.join("skills").to_str().unwrap().to_string(),
+        dir.join("crabspec.handlers.yaml")
+            .to_str()
+            .unwrap()
+            .to_string(),
+    );
+    let runs: Vec<Vec<&str>> = vec![
+        vec!["generate", &spec, "-o", &api, "--module", "--dry-run"],
+        vec!["generate", &spec, "-o", &api, "--module"],
+        vec!["generate", "-o", &api],
+        vec!["check", &api],
+        vec!["scaffold", &spec, "-o", &handlers, "--dry-run"],
+        vec!["scaffold", &spec, "-o", &handlers],
+        vec!["scaffold", &spec, "-o", &handlers],
+        vec!["operations", &api, "--handlers", &handlers],
+        vec!["operations", &spec, "--operation", "me"],
+        vec!["handlers", "--manifest", &manifest, "--dry-run"],
+        vec!["handlers", "--manifest", &manifest],
+        vec!["handlers", "--manifest", &manifest, "--check"],
+        vec!["explain", "external-ref"],
+        vec!["skill", "install", "--dir", &skills],
+    ];
+    // Something to report in `next` and `missing_handlers`: a stale file and a missing method.
+    for (i, args) in runs.iter().enumerate() {
+        if i == 3 {
+            std::fs::write(dir.join("api/rt.rs"), "// @generated by crabspec.\n").unwrap();
+        }
+        if i == 6 {
+            let path = dir.join("handlers/default.rs");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let start = text.find("    /// `GET /feed`").unwrap();
+            let end = start + text[start..].find("\n    }\n").unwrap() + "\n    }\n".len();
+            std::fs::write(&path, format!("{}{}", &text[..start], &text[end..])).unwrap();
+        }
+        let mut args = args.clone();
+        args.extend(["--format", "json"]);
+        let output = crabspec(Path::new("/"), &args);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let json = stdout_json(&output);
+        assert_ne!(json["status"], "error", "{args:?}: {text}");
+        for absolute in [dir.to_str().unwrap(), real.to_str().unwrap()] {
+            assert!(
+                !text.contains(absolute),
+                "{args:?} shows {absolute}: {text}"
+            );
+        }
+        if i == 3 {
+            assert_eq!(json["status"], "stale");
+            assert_eq!(json["files"]["changed"], serde_json::json!(["rt.rs"]));
+        }
+        if i == 6 {
+            assert_eq!(json["missing_handlers"][0]["file"], "default.rs");
+        }
+    }
+}
+
+#[test]
+fn help_and_version_stay_json() {
+    let dir = scratch("json-help");
+    for args in [
+        vec!["generate", "--format", "json", "--help"],
+        vec!["explain", "--help", "--format", "json"],
+        vec!["--version", "--format", "json"],
+    ] {
+        let output = crabspec(&dir, &args);
+        assert!(output.status.success(), "{args:?}");
+        let json = stdout_json(&output);
+        assert_eq!(json["status"], "ok");
+        assert!(
+            json["help"].as_str().unwrap().contains("crabspec"),
+            "{json}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_install_never_writes_through_symlinks() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("skill-symlink");
+    let outside = scratch("skill-symlink-outside");
+
+    // A symlinked `.claude`: refused, nothing written outside.
+    symlink(&outside, dir.join(".claude")).unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--claude"]);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert!(stderr(&output).contains("symlink"), "{}", stderr(&output));
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+
+    // A symlinked `skills/crabspec` under `.agents`, and with `--dir`: refused too.
+    std::fs::create_dir_all(dir.join(".agents/skills")).unwrap();
+    symlink(&outside, dir.join(".agents/skills/crabspec")).unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--agents"]);
+    assert_eq!(output.status.code(), Some(4));
+    std::fs::create_dir_all(dir.join("custom")).unwrap();
+    symlink(&outside, dir.join("custom/crabspec")).unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--dir", "custom"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+
+    // A symlinked state file: refused; with `--force`, replaced, never truncated.
+    let target = outside.join("precious.json");
+    std::fs::write(&target, "keep me\n").unwrap();
+    std::fs::create_dir_all(dir.join("plain/crabspec")).unwrap();
+    let record = dir.join("plain/crabspec/.crabspec-skill.json");
+    symlink(&target, &record).unwrap();
+    let output = crabspec(&dir, &["skill", "install", "--dir", "plain"]);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me\n");
+    let output = crabspec(&dir, &["skill", "install", "--dir", "plain", "--force"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me\n");
+    assert!(
+        !std::fs::symlink_metadata(&record)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+fn module_dependency_lines(json: &serde_json::Value) -> Vec<String> {
+    json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "module-dependency")
+        .map(|d| d["message"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Module mode names exactly the dependencies missing from the enclosing crate.
+#[test]
+fn module_dependencies_are_only_the_missing_ones() {
+    let dir = scratch("module-deps");
+    let generate = |dir: &Path| {
+        let output = crabspec(
+            dir,
+            &[
+                "generate", SPEC, "-o", "src/api", "--module", "--client", "--format", "json",
+            ],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        stdout_json(&output)
+    };
+
+    // No Cargo.toml: every dependency, base ones included.
+    let json = generate(&dir);
+    let all = module_dependency_lines(&json);
+    for name in [
+        "axum",
+        "serde",
+        "serde_json",
+        "serde_path_to_error",
+        "reqwest",
+    ] {
+        assert!(
+            all.iter().any(|m| m.contains(&format!("`{name}`"))),
+            "{name}: {all:?}"
+        );
+    }
+    let agents = std::fs::read_to_string(dir.join("src/api/AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("rejects them automatically with 400"),
+        "{agents}"
+    );
+
+    // A crate with some: only the rest, and serde without `derive` counts as missing.
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8.4\"\nserde = \"1.0\"\nreqwest = { version = \"0.13.1\", default-features = false }\n\n[dev-dependencies]\nserde_json = \"1\"\n",
+    )
+    .unwrap();
+    let json = generate(&dir);
+    let missing = module_dependency_lines(&json);
+    assert_eq!(missing.len(), 3, "{missing:?}");
+    assert!(
+        missing[0].contains("`serde` with the `derive` feature"),
+        "{missing:?}"
+    );
+    assert!(
+        missing[1].contains("serde_json = \"1\"") && missing[2].contains("serde_path_to_error")
+    );
+    let next = json["next"].to_string();
+    assert!(
+        next.contains("add to [dependencies] in Cargo.toml"),
+        "{next}"
+    );
+    assert!(next.contains("tokio"), "{next}");
+
+    // Everything there, some through the workspace: nothing reported, by generate or check.
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\".\"]\n\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\n\n[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8\"\nserde = { workspace = true }\nserde_json.workspace = true\nserde-path-to-error = \"0.1.16\"\nreqwest = \"0.13\"\ntokio = { version = \"1\", features = [\"full\"] }\n",
+    )
+    .unwrap();
+    let json = generate(&dir);
+    assert!(module_dependency_lines(&json).is_empty(), "{json}");
+    assert!(!json["next"].to_string().contains("Cargo.toml"), "{json}");
+    let output = crabspec(&dir, &["check", "src/api"]);
+    assert!(output.status.success());
+    assert!(!stderr(&output).contains("module-dependency") && !stderr(&output).contains("add `"));
+}
+
+/// Human dry-run output lists paths relative to the output directory, and never `//`.
+#[test]
+fn human_dry_run_paths_are_short() {
+    let dir = scratch("dry-run-human");
+    let out = dir.join("api");
+    let output = crabspec(
+        Path::new("/"),
+        &[
+            "generate",
+            SPEC,
+            "-o",
+            out.to_str().unwrap(),
+            "--module",
+            "--dry-run",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let err = stderr(&output);
+    let line = err.lines().find(|l| l.starts_with("dry run in")).unwrap();
+    assert!(line.contains("would create rt.rs, "), "{line}");
+    assert!(!err.contains("//"), "{err}");
+    let summary = line.split_once(": ").unwrap().1;
+    assert!(!summary.contains(dir.to_str().unwrap()), "{summary}");
 }
