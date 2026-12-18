@@ -18,7 +18,7 @@ Inside your crate, generate a module from the spec:
 crabspec generate openapi.yaml -o src/api --module
 ```
 
-Add the module and the dependencies the generated code uses:
+Add the module and the dependencies the generated code uses (crabspec reads your `Cargo.toml` and names any that are missing):
 
 ```rust
 // src/lib.rs (or main.rs)

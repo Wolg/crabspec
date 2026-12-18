@@ -18,7 +18,7 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `enum-value-unmatchable` | other | An enum value its own `pattern` rejects | Fix the value or the pattern. |
 | `external-ref` | ignored-constraint, lost-type, skipped-operation, other | A remote `$ref`, which crabspec never fetches | Download the document next to the spec and `$ref` it by relative path (local files are followed), or bundle the spec first (`redocly bundle`). |
 | `head-response-body` | other | A HEAD response declaring a body | Remove `content` from the HEAD operation's responses (keep the headers). |
-| `module-dependency` | other | A dependency to add to your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]`. Nothing to change in the spec. |
+| `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
 | `oneof-ambiguous` | ignored-constraint | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |

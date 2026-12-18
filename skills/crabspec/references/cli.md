@@ -23,6 +23,7 @@ crabspec skill print
 - `explain`: a diagnostic code's cause, fix and example; without a code, the list.
 - `skill install`: writes this skill to `.claude/skills/crabspec/` and `.agents/skills/crabspec/` (or only one with `--claude`/`--agents`; under your home with `--user`; into `DIR/crabspec/` with `--dir`). Files edited since installation are kept unless `--force`.
 - `--format-types`: `chrono` or `time`, `uuid`, `ip`, `bytes` (comma-separated).
+- `--module`: `module-dependency` warnings name only the dependencies missing from the enclosing crate's `Cargo.toml` (serde must have `derive`), with the line to add.
 
 ## Examples
 

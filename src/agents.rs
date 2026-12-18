@@ -100,6 +100,10 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
             w,
             "- Methods are `async fn(&self, ctx, request)`: `request` is typed and already checked against the spec's constraints; `ctx.auth` is the caller, `ctx.parts` the raw request. Return a `*Response` constructor (`ReadResponse::ok(body)`); for failures the spec doesn't describe, return `Err(..)` (`?` works with `type Error = rt::Error`: a 500 without details). Optional fields with a spec `default` stay `Option`; `<field>_or_default()` returns the default."
         );
+        let _ = writeln!(
+            w,
+            "- Requests that break the spec never reach your handler: crabspec rejects them automatically with 400 (malformed, unparsable), 413 (too large), 415 (wrong content type), 422 (constraint violations) or 401/403 (security), even where the spec declares no such response. `router_with_problems(app, renderer)` renders these in your own format."
+        );
         if secured {
             let _ = writeln!(
                 w,
@@ -108,7 +112,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
         }
         let _ = writeln!(
             w,
-            "- Serve with `router(Arc::new(app))`, a plain `axum::Router`; `router_with_problems(app, renderer)` renders rejections (400/401/403/413/415/422) in your own format. Business rules, and anything under \"Not enforced\" below, are yours.\n"
+            "- Serve with `router(Arc::new(app))`, a plain `axum::Router`. Business rules, and anything under \"Not enforced\" below, are yours.\n"
         );
     }
     let typed = crate::typed::used(api);

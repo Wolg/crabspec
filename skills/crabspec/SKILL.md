@@ -55,7 +55,7 @@ Without `--module` it writes a whole crate with its own `Cargo.toml`. Add `--cli
 crabspec generate -o src/api
 ```
 
-Add `pub mod api;` to the crate root. In module mode, crabspec prints the dependencies to add (`module-dependency` warnings); add them to `Cargo.toml`.
+Add `pub mod api;` to the crate root. In module mode, crabspec compares the enclosing crate's `Cargo.toml` with what the generated code needs (axum, serde with `derive`, serde_json, serde_path_to_error, and regex, reqwest or format-types crates when used) and names only the missing ones, one `module-dependency` warning each with the exact line, plus a `next` hint; add them. No warning means nothing is missing.
 
 ### 4. Scaffold the handlers
 
@@ -76,7 +76,7 @@ crabspec operations src/api --operation createPet
 
 `handler` is `implemented`, `stub`, `missing` or `unknown`. It says a method exists, not that it is correct.
 
-In each method, `request` is typed and already validated against the spec's constraints. Return a variant of the operation's `*Response` enum (`ReadResponse::ok(body)`); only the spec's declared responses exist. For failures the spec doesn't describe, return `Err(..)` (with `type Error = rt::Error`, `?` works and answers 500). The generated `AGENTS.md` in `src/api` explains the rest; read it.
+Requests that break the spec never reach a handler: crabspec rejects them automatically with 400 (malformed), 415 (wrong content type), 422 (constraint violations) or 401/403 (security), even where the spec declares no such response; `router_with_problems` renders them in your own format. So in each method, `request` is typed and already valid; don't re-validate it. Return a variant of the operation's `*Response` enum (`ReadResponse::ok(body)`); only the spec's declared responses exist. For failures the spec doesn't describe, return `Err(..)` (with `type Error = rt::Error`, `?` works and answers 500). The generated `AGENTS.md` in `src/api` explains the rest; read it.
 
 ### 6. Build and test
 

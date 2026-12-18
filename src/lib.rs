@@ -108,6 +108,9 @@ pub struct Output {
     /// What couldn't be carried from the spec into the generated code, in a deterministic
     /// order: found while lowering first, then by walking the document, then build notes.
     pub diagnostics: Vec<Diagnostic>,
+    /// The crates the generated code needs (in a whole crate, its `Cargo.toml` has them; in
+    /// module mode, each is also a `module-dependency` diagnostic).
+    pub dependencies: Vec<Dependency>,
 }
 
 /// Lowers a parsed spec into the IR.
@@ -328,37 +331,12 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let needs_regex = uses_patterns(&api);
     let (agents_md, claude_md) = agents::files(&api, options);
     let mut warnings = api.warnings;
+    let required = required_dependencies(needs_regex, options, &dependencies, &format_arg);
     if options.module_only {
         files.push(("mod.rs".to_string(), format!("{HEADER}{mod_body}")));
-        if needs_regex {
-            warnings.push(crate::diagnostics::Diagnostic::new(
-                "module-dependency",
-                crate::diagnostics::Impact::Other,
-                "the spec uses `pattern`: add `regex = \"1\"` to your Cargo.toml".to_string(),
-            ));
-        }
-        if options.client_only {
-            warnings.push(crate::diagnostics::Diagnostic::new("module-dependency", crate::diagnostics::Impact::Other, format!(
-                "`--client-only` uses reqwest, http and bytes: add `{CLIENT_DEPENDENCY}`, `{}` and `{}` to your Cargo.toml",
-                CLIENT_ONLY_DEPENDENCIES[0], CLIENT_ONLY_DEPENDENCIES[1]
-            )));
-        } else if options.client {
-            warnings.push(crate::diagnostics::Diagnostic::new(
-                "module-dependency",
-                crate::diagnostics::Impact::Other,
-                format!("`--client` uses reqwest: add `{CLIENT_DEPENDENCY}` to your Cargo.toml"),
-            ));
-        }
-        for line in &dependencies {
-            warnings.push(crate::diagnostics::Diagnostic::new(
-                "module-dependency",
-                crate::diagnostics::Impact::Other,
-                format!(
-                    "`--format-types {format_arg}` uses `{}`: add `{line}` to your Cargo.toml",
-                    line.split(' ').next().unwrap_or_default()
-                ),
-            ));
-        }
+        // Without a Cargo.toml to compare with, every dependency is named; the CLI keeps only
+        // those missing from the enclosing crate.
+        warnings.extend(required.iter().map(|d| d.diagnostic(false)));
     } else {
         for (path, _) in files.iter_mut() {
             *path = format!("src/{path}");
@@ -367,10 +345,7 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
             "src/lib.rs".to_string(),
             format!("{module_doc}{HEADER}{mod_body}"),
         ));
-        files.push((
-            "Cargo.toml".to_string(),
-            cargo_toml(needs_regex, options, &dependencies),
-        ));
+        files.push(("Cargo.toml".to_string(), cargo_toml(options, &required)));
     }
     files.push(("AGENTS.md".to_string(), agents_md));
     files.push(("CLAUDE.md".to_string(), claude_md));
@@ -378,7 +353,126 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
         files,
         warnings: warnings.iter().map(|d| d.message.clone()).collect(),
         diagnostics: warnings,
+        dependencies: required,
     })
+}
+
+/// A crate the generated code needs in `[dependencies]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Dependency {
+    /// The crate's name, as the code `use`s it.
+    pub name: &'static str,
+    /// The line to add to `[dependencies]`.
+    pub line: String,
+    /// Features the code needs (`derive` for serde).
+    pub features: Vec<&'static str>,
+    /// What needs it.
+    pub reason: String,
+}
+
+impl Dependency {
+    fn new(name: &'static str, line: impl Into<String>, reason: impl Into<String>) -> Self {
+        Dependency {
+            name,
+            line: line.into(),
+            features: Vec::new(),
+            reason: reason.into(),
+        }
+    }
+
+    /// The `module-dependency` diagnostic saying to add it; `lacks_features`: the crate is
+    /// there, without the features the code needs.
+    pub fn diagnostic(&self, lacks_features: bool) -> Diagnostic {
+        let message = if lacks_features {
+            format!(
+                "{} needs `{}` with the {} feature: make its line `{}` in your Cargo.toml",
+                self.reason,
+                self.name,
+                self.features
+                    .iter()
+                    .map(|f| format!("`{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                self.line
+            )
+        } else {
+            format!(
+                "{} uses `{}`: add `{}` to your Cargo.toml",
+                self.reason, self.name, self.line
+            )
+        };
+        crate::diagnostics::Diagnostic::new(
+            "module-dependency",
+            crate::diagnostics::Impact::Other,
+            message,
+        )
+    }
+}
+
+/// Every crate the generated code needs, in `Cargo.toml` order.
+fn required_dependencies(
+    needs_regex: bool,
+    options: &Options,
+    format_dependencies: &[&str],
+    format_arg: &str,
+) -> Vec<Dependency> {
+    let code = if options.client_only {
+        "the generated client"
+    } else {
+        "the generated server"
+    };
+    let mut out = Vec::new();
+    if !options.client_only {
+        out.push(Dependency::new("axum", "axum = \"0.8\"", code));
+    }
+    let mut serde = Dependency::new(
+        "serde",
+        "serde = { version = \"1\", features = [\"derive\"] }",
+        code,
+    );
+    serde.features.push("derive");
+    out.push(serde);
+    out.push(Dependency::new("serde_json", "serde_json = \"1\"", code));
+    out.push(Dependency::new(
+        "serde_path_to_error",
+        "serde_path_to_error = \"0.1\"",
+        code,
+    ));
+    if needs_regex {
+        out.push(Dependency::new(
+            "regex",
+            "regex = \"1\"",
+            "the spec's `pattern` checks",
+        ));
+    }
+    if options.client || options.client_only {
+        let flag = if options.client_only {
+            "`--client-only`"
+        } else {
+            "`--client`"
+        };
+        out.push(Dependency::new("reqwest", CLIENT_DEPENDENCY, flag));
+    }
+    if options.client_only {
+        for (name, line) in ["http", "bytes"].into_iter().zip(CLIENT_ONLY_DEPENDENCIES) {
+            out.push(Dependency::new(name, line, "`--client-only`"));
+        }
+    }
+    for line in format_dependencies {
+        let name = line.split(' ').next().unwrap_or_default();
+        // The crates `--format-types` can add (see `TypedFormat::dependency`).
+        let name = ["chrono", "time", "uuid"]
+            .into_iter()
+            .find(|n| *n == name)
+            .unwrap_or("format-types");
+        out.push(Dependency::new(
+            name,
+            *line,
+            format!("`--format-types {format_arg}`"),
+        ));
+    }
+    out
 }
 
 /// One operation, as `crabspec operations` lists it: where it lives in the generated code.
@@ -568,22 +662,11 @@ fn format_tokens(tokens: TokenStream) -> Result<String> {
     Ok(prettyplease::unparse(&file))
 }
 
-fn cargo_toml(needs_regex: bool, options: &Options, dependencies: &[&str]) -> String {
-    let mut regex = if needs_regex { "regex = \"1\"\n" } else { "" }.to_string();
-    if options.client || options.client_only {
-        regex.push_str(CLIENT_DEPENDENCY);
-        regex.push('\n');
-    }
-    if options.client_only {
-        for line in CLIENT_ONLY_DEPENDENCIES {
-            regex.push_str(line);
-            regex.push('\n');
-        }
-    }
-    for line in dependencies {
-        regex.push_str(line);
-        regex.push('\n');
-    }
+fn cargo_toml(options: &Options, dependencies: &[Dependency]) -> String {
+    let lines: String = dependencies
+        .iter()
+        .map(|d| format!("{}\n", d.line))
+        .collect();
     format!(
         r#"# @generated by crabspec. Regeneration overwrites this file; remove this line to keep your edits.
 [package]
@@ -592,16 +675,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-{axum}serde = {{ version = "1", features = ["derive"] }}
-serde_json = "1"
-serde_path_to_error = "0.1"
-{regex}"#,
+{lines}"#,
         name = options.crate_name,
-        axum = if options.client_only {
-            ""
-        } else {
-            "axum = \"0.8\"\n"
-        },
     )
 }
 

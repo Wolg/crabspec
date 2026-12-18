@@ -610,6 +610,11 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
             client_only: settings.client_only,
         },
     )?;
+    let mut output = output;
+    if settings.module {
+        let hints = module_dependencies(&mut output, &out, settings.client_only, args.check);
+        outcome.next.extend(hints);
+    }
     let mut generated = output.files;
     generated.push((manifest::FILE.to_string(), recorded.render()));
     let base = if settings.module {
@@ -664,19 +669,6 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
     let plan = Plan::new(&out, &generated, leftovers, args.check)?;
     let sets = plan.sets(&out);
     let given = plan.sets(Path::new(""));
-    // New files (a first run, `--client` added) are when new dependencies appear.
-    if !args.check
-        && !sets.created.is_empty()
-        && output
-            .diagnostics
-            .iter()
-            .any(|d| d.code == "module-dependency")
-    {
-        outcome.next.push(
-            "add the dependencies named by the `module-dependency` warnings to your Cargo.toml"
-                .into(),
-        );
-    }
     if args.check {
         if sets.is_stale() {
             outcome.exit = Exit::Stale;
@@ -753,6 +745,55 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
     }
     outcome.files = Some(sets);
     Ok(outcome)
+}
+
+/// Module mode: keeps the `module-dependency` diagnostics only for the crates (or features)
+/// missing from the enclosing crate's `Cargo.toml` (all of them without one), and returns the
+/// `next` hints: the lines to add, and tokio to serve the router.
+fn module_dependencies(
+    output: &mut crabspec::Output,
+    out: &Path,
+    client_only: bool,
+    check: bool,
+) -> Vec<String> {
+    let krate = cli::cargo::enclosing_crate(out);
+    output.diagnostics.retain(|d| d.code != "module-dependency");
+    let mut lines = Vec::new();
+    for dep in &output.dependencies {
+        let lacks = match krate.as_ref().map(|k| k.features(dep.name)) {
+            Some(Some(features)) => {
+                if dep.features.iter().all(|f| features.iter().any(|g| g == f)) {
+                    continue;
+                }
+                true
+            }
+            _ => false,
+        };
+        output.diagnostics.push(dep.diagnostic(lacks));
+        lines.push(format!("`{}`", dep.line));
+    }
+    output.warnings = output
+        .diagnostics
+        .iter()
+        .map(|d| d.message.clone())
+        .collect();
+    let target = krate
+        .as_ref()
+        .map(|k| paths::shown(&k.manifest))
+        .unwrap_or_else(|| "your Cargo.toml".into());
+    let mut hints = Vec::new();
+    if !lines.is_empty() {
+        hints.push(format!(
+            "add to [dependencies] in {target}: {}",
+            lines.join(", ")
+        ));
+    }
+    if !check && !client_only && krate.as_ref().is_none_or(|k| !k.has("tokio")) {
+        hints.push(format!(
+            "to serve the router from a binary, add `tokio = {{ version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }}` to {target}"
+        ));
+    }
+    hints
 }
 
 /// The `--format-types` the code in `base` was generated with, from the comment crabspec

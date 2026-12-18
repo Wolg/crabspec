@@ -142,9 +142,9 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo {
         code: "module-dependency",
         impacts: OTHER,
-        title: "A dependency to add to your Cargo.toml (`--module`)",
-        cause: "In module mode crabspec can't edit your Cargo.toml; the generated code needs the crate named in the message (`regex` for patterns, `reqwest` for the client, the `--format-types` crates).",
-        fix: "Add the line from the message to your crate's `[dependencies]`. Nothing to change in the spec.",
+        title: "A dependency missing from your Cargo.toml (`--module`)",
+        cause: "In module mode crabspec doesn't edit your Cargo.toml. It reads the enclosing crate's (following `workspace = true`) and reports each crate the generated code needs that isn't there: axum, serde (with the `derive` feature), serde_json, serde_path_to_error, and regex, reqwest, http, bytes or the `--format-types` crates when used. Versions aren't compared. Without a Cargo.toml, every one is reported.",
+        fix: "Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec.",
         example: "[dependencies]\nregex = \"1\"",
     },
     CodeInfo {

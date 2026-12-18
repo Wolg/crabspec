@@ -29,7 +29,8 @@ Exit codes: 0 ok, 1 stale, 3 rejected by `--strict`, 4 invalid spec. Add `--form
 
 - Handlers go in your own files outside this directory (usually `src/handlers/`, written once by `crabspec scaffold <spec> -o src/handlers`): one `impl <Tag>Api for App` per tag. Stubs answer `501 Not Implemented` until filled in; a missing method is a compile error.
 - Methods are `async fn(&self, ctx, request)`: `request` is typed and already checked against the spec's constraints; `ctx.auth` is the caller, `ctx.parts` the raw request. Return a `*Response` constructor (`ReadResponse::ok(body)`); for failures the spec doesn't describe, return `Err(..)` (`?` works with `type Error = rt::Error`: a 500 without details). Optional fields with a spec `default` stay `Option`; `<field>_or_default()` returns the default.
-- Serve with `router(Arc::new(app))`, a plain `axum::Router`; `router_with_problems(app, renderer)` renders rejections (400/401/403/413/415/422) in your own format. Business rules, and anything under "Not enforced" below, are yours.
+- Requests that break the spec never reach your handler: crabspec rejects them automatically with 400 (malformed, unparsable), 413 (too large), 415 (wrong content type), 422 (constraint violations) or 401/403 (security), even where the spec declares no such response. `router_with_problems(app, renderer)` renders these in your own format.
+- Serve with `router(Arc::new(app))`, a plain `axum::Router`. Business rules, and anything under "Not enforced" below, are yours.
 
 ## Operations
 

@@ -1234,3 +1234,86 @@ fn skill_install_never_writes_through_symlinks() {
             .is_symlink()
     );
 }
+
+fn module_dependency_lines(json: &serde_json::Value) -> Vec<String> {
+    json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "module-dependency")
+        .map(|d| d["message"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Module mode names exactly the dependencies missing from the enclosing crate.
+#[test]
+fn module_dependencies_are_only_the_missing_ones() {
+    let dir = scratch("module-deps");
+    let generate = |dir: &Path| {
+        let output = crabspec(
+            dir,
+            &[
+                "generate", SPEC, "-o", "src/api", "--module", "--client", "--format", "json",
+            ],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        stdout_json(&output)
+    };
+
+    // No Cargo.toml: every dependency, base ones included.
+    let json = generate(&dir);
+    let all = module_dependency_lines(&json);
+    for name in [
+        "axum",
+        "serde",
+        "serde_json",
+        "serde_path_to_error",
+        "reqwest",
+    ] {
+        assert!(
+            all.iter().any(|m| m.contains(&format!("`{name}`"))),
+            "{name}: {all:?}"
+        );
+    }
+    let agents = std::fs::read_to_string(dir.join("src/api/AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("rejects them automatically with 400"),
+        "{agents}"
+    );
+
+    // A crate with some: only the rest, and serde without `derive` counts as missing.
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8.4\"\nserde = \"1.0\"\nreqwest = { version = \"0.13.1\", default-features = false }\n\n[dev-dependencies]\nserde_json = \"1\"\n",
+    )
+    .unwrap();
+    let json = generate(&dir);
+    let missing = module_dependency_lines(&json);
+    assert_eq!(missing.len(), 3, "{missing:?}");
+    assert!(
+        missing[0].contains("`serde` with the `derive` feature"),
+        "{missing:?}"
+    );
+    assert!(
+        missing[1].contains("serde_json = \"1\"") && missing[2].contains("serde_path_to_error")
+    );
+    let next = json["next"].to_string();
+    assert!(
+        next.contains("add to [dependencies] in Cargo.toml"),
+        "{next}"
+    );
+    assert!(next.contains("tokio"), "{next}");
+
+    // Everything there, some through the workspace: nothing reported, by generate or check.
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\".\"]\n\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n\n[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\naxum = \"0.8\"\nserde = { workspace = true }\nserde_json.workspace = true\nserde-path-to-error = \"0.1.16\"\nreqwest = \"0.13\"\ntokio = { version = \"1\", features = [\"full\"] }\n",
+    )
+    .unwrap();
+    let json = generate(&dir);
+    assert!(module_dependency_lines(&json).is_empty(), "{json}");
+    assert!(!json["next"].to_string().contains("Cargo.toml"), "{json}");
+    let output = crabspec(&dir, &["check", "src/api"]);
+    assert!(output.status.success());
+    assert!(!stderr(&output).contains("module-dependency") && !stderr(&output).contains("add `"));
+}
