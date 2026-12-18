@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — Unreleased
+## 0.5.0 — 2026-12-18
 
 ### Added
 - Specs split across files: `$ref`s to other local files (YAML or JSON, relative to the file that contains them, at any depth, cycles included) are followed by `generate` (and `--check`), `scaffold` and `handlers`, with the same result as bundling the spec into one file first. Schemas, parameters, responses, request bodies and headers from other files become components named after their pointer's last segment or, for a whole-file `$ref`, the file's stem; a name already taken gets a number (`Pet2`) but keeps its own name as its implicit discriminator value. A root component that is only a `$ref` to another file (`Pet: {$ref: pet.yaml}`) gets that node's content under its own name. Bare discriminator mapping values in another file name that file's schemas. Path items are inlined. Every command that reads the spec prints the other files it read (`$ref`s can point outside its directory); absolute paths are shown as `<absolute path>/name.yaml`, never in full. Remote `$ref`s are never fetched. See [Recipes](docs/recipes.md#specs-split-across-files).
