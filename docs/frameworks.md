@@ -55,6 +55,8 @@ Details:
 - CORS preflight requests are answered by Laravel's CORS middleware, before routing.
 - Add `tower = { version = "0.5", features = ["util"] }` for `oneshot`.
 
+Porting a Laravel API? [Porting a Laravel API to Rust](laravel.md) covers the spec, validation rules, Laravel-shaped errors (`rt::LaravelRenderer`), forms and uploads, and checking parity.
+
 [`examples/laravel`](../examples/laravel) is a complete Todo app, tested through Laravel's own test client in crabspec's CI. [`examples/paymenter`](../examples/paymenter) ports a real Laravel project: the admin API of the Paymenter billing panel, from the spec Paymenter generates from its code every night.
 
 ## Other frameworks

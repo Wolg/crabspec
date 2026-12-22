@@ -275,6 +275,10 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
             let place = format!("{} body", op.type_prefix);
             check(&mut body.constraints, &place, &mut dropped);
         }
+        for response in &mut op.responses {
+            let place = format!("{} {} response", op.type_prefix, response.variant);
+            check(&mut response.constraints, &place, &mut dropped);
+        }
     }
     const SHOWN: usize = 10;
     for (_, (mut diagnostic, places)) in dropped {

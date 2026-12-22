@@ -7,7 +7,7 @@ crabspec is **v0.5 and experimental**. Expect breaking changes. A spec that brea
 - **Swagger 2.0**: convert it to OpenAPI 3 first ([how](recipes.md#swagger-20-specs)).
 
 - **Other request bodies**: XML, plain text and other media types arrive as raw `Bytes` (when the spec lists only them) or are answered with `415` beside a JSON, form or multipart body (`media-type-ignored`). Form and multipart bodies are typed, but read whole, up to axum's `DefaultBodyLimit`: uploads aren't streamed.
-- **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body`.
+- **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body` (axum's `Sse` builds an event stream); the events' data isn't typed from the spec. The client reads events as they arrive, and other bodies whole.
 
 ## Mapped loosely
 
@@ -32,7 +32,7 @@ crabspec is **v0.5 and experimental**. Expect breaking changes. A spec that brea
 
 - **Remote `$ref`s** (`https://...`) aren't fetched, and a `$ref` to a missing file or to a place missing from a document is treated as any JSON. `$ref`s to other local files are followed (see [Specs split across files](recipes.md#specs-split-across-files)); bundle a spec with remote `$ref`s first.
 - **Callbacks and webhooks** generate nothing.
-- **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`/`maxProperties` and others (the full list is in [Command line](cli.md#diagnostics)).
+- **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties` and others (the full list is in [Command line](cli.md#diagnostics)); `minProperties`, `maxProperties` and `dependentRequired` work on objects, not next to `oneOf`/`anyOf`.
 
 Each of these is a warning since 0.3.1.
 

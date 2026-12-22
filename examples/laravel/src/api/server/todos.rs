@@ -25,7 +25,7 @@ impl ListResponse {
 impl IntoResponse for ListResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -67,6 +67,7 @@ impl IntoResponse for CreateResponse {
                 let mut response = rt::json_checked(
                     StatusCode::CREATED,
                     &body,
+                    None,
                     |_, _| {},
                 );
                 if let Some(v) = &location {
@@ -103,9 +104,9 @@ impl ReadResponse {
 impl IntoResponse for ReadResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
         }
     }
@@ -138,7 +139,7 @@ impl IntoResponse for DeleteResponse {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
         }
     }
@@ -171,9 +172,9 @@ impl UpdateResponse {
 impl IntoResponse for UpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
         }
     }

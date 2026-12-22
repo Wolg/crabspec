@@ -45,12 +45,17 @@ impl CreditsIndexResponse {
 impl IntoResponse for CreditsIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -88,12 +93,17 @@ impl CreditsStoreResponse {
 impl IntoResponse for CreditsStoreResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -139,15 +149,20 @@ impl CreditsShowResponse {
 impl IntoResponse for CreditsShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -193,15 +208,20 @@ impl CreditsUpdateResponse {
 impl IntoResponse for CreditsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -247,13 +267,18 @@ impl IntoResponse for CreditsDestroyResponse {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }

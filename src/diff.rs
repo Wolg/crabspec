@@ -408,6 +408,24 @@ impl<'a> Differ<'a> {
                                 "the security alternative {requirement} was removed or changed"
                             ),
                         );
+                        continue;
+                    }
+                    // The same names, but a scheme may now read another header or cookie.
+                    for name in requirement.as_object().into_iter().flat_map(Map::keys) {
+                        let pointer = format!("/components/securitySchemes/{}", escape(name));
+                        let (was, now) = (
+                            self.old.pointer(&pointer).map(|s| resolve(self.old, s)),
+                            self.new.pointer(&pointer).map(|s| resolve(self.new, s)),
+                        );
+                        if was != now {
+                            self.push(
+                                true,
+                                "security-scheme-changed",
+                                op,
+                                pointer,
+                                format!("the security scheme `{name}` changed"),
+                            );
+                        }
                     }
                 }
             }
@@ -643,8 +661,8 @@ impl<'a> Differ<'a> {
         {
             return;
         }
-        let (old, old_null) = strip_null(&flatten(self.old, resolve(self.old, old)));
-        let (new, new_null) = strip_null(&flatten(self.new, resolve(self.new, new)));
+        let (old, old_null) = strip_null(&flatten(self.old, &with_siblings(self.old, old)));
+        let (new, new_null) = strip_null(&flatten(self.new, &with_siblings(self.new, new)));
         let request = side == Side::Request;
         // A change is breaking when a request narrows or a response widens.
         let narrows = |breaking_if_request: bool| {
@@ -778,10 +796,28 @@ impl<'a> Differ<'a> {
                 continue;
             }
             let (on, nn) = (ov.and_then(Value::as_f64), nv.and_then(Value::as_f64));
+            // Divisors: the multiples of `o` are all multiples of `n` when `o / n` is whole.
+            if key == "multipleOf"
+                && let (Some(o), Some(n)) = (on, nn)
+            {
+                let within = |a: f64, b: f64| b != 0.0 && (a / b).fract() == 0.0;
+                let breaking = if request {
+                    !within(o, n)
+                } else {
+                    !within(n, o)
+                };
+                self.push(
+                    breaking,
+                    "constraint-changed",
+                    op,
+                    nptr.clone(),
+                    format!("{at}: `multipleOf` changed from {o} to {n}"),
+                );
+                continue;
+            }
             let stricter = match (on, nn) {
                 (None, Some(_)) => true,
                 (Some(_), None) => false,
-                (Some(o), Some(n)) if key == "multipleOf" => o == 0.0 || (n / o).fract() != 0.0,
                 (Some(o), Some(n)) => {
                     if higher_stricter {
                         n > o
@@ -828,9 +864,17 @@ impl<'a> Differ<'a> {
                 );
             }
         }
-        if !old.get("uniqueItems").is_some_and(|v| v == true)
-            && new.get("uniqueItems").is_some_and(|v| v == true)
-        {
+        let unique = |s: &Value| s.get("uniqueItems").is_some_and(|v| v == true);
+        if unique(&old) && !unique(&new) {
+            self.push(
+                !request,
+                "constraint-changed",
+                op,
+                nptr.clone(),
+                format!("{at}: items no longer have to be unique"),
+            );
+        }
+        if !unique(&old) && unique(&new) {
             self.push(
                 request,
                 "constraint-changed",
@@ -959,6 +1003,31 @@ impl<'a> Differ<'a> {
                 format!("{at} {what} properties beyond those listed"),
             );
         }
+        // Extra properties allowed with any value, then only with a schema's (or the reverse).
+        let any_extra = |s: &Value| {
+            matches!(
+                s.get("additionalProperties"),
+                None | Some(Value::Bool(true))
+            )
+        };
+        let typed_extra = |s: &Value| s.get("additionalProperties").is_some_and(Value::is_object);
+        if any_extra(&old) && typed_extra(&new) {
+            self.push(
+                request,
+                "additional-properties-changed",
+                op,
+                nptr.clone(),
+                format!("{at}: properties beyond those listed now need a schema"),
+            );
+        } else if typed_extra(&old) && any_extra(&new) {
+            self.push(
+                !request,
+                "additional-properties-changed",
+                op,
+                nptr.clone(),
+                format!("{at}: properties beyond those listed may now hold any value"),
+            );
+        }
         // Items and map values.
         for key in ["items", "additionalProperties"] {
             if let (Some(os), Some(ns)) = (old.get(key), new.get(key))
@@ -1062,18 +1131,47 @@ impl<'a> Differ<'a> {
     }
 }
 
+/// What a `$ref` points to, with the keywords written beside it (OpenAPI 3.1) on top.
+fn with_siblings(doc: &Value, v: &Value) -> Value {
+    let target = resolve(doc, v);
+    match v.as_object() {
+        Some(map) if get_ref(v).is_some() && map.len() > 1 => {
+            let mut out = target.as_object().cloned().unwrap_or_default();
+            for (k, value) in map {
+                if k != "$ref" {
+                    out.insert(k.clone(), value.clone());
+                }
+            }
+            Value::Object(out)
+        }
+        _ => target.clone(),
+    }
+}
+
 /// `allOf` members merged into one schema: properties, `required`, closedness and the
 /// constraints of every member (the later member's keyword wins where both have one).
 fn flatten(doc: &Value, schema: &Value) -> Value {
-    fn walk(doc: &Value, schema: &Value, out: &mut Map<String, Value>, depth: usize) {
+    fn walk(
+        doc: &Value,
+        schema: &Value,
+        out: &mut Map<String, Value>,
+        depth: usize,
+        seen: &mut HashSet<String>,
+    ) {
         if depth > 16 {
+            return;
+        }
+        // Each referenced schema is merged once: repeats and cycles add nothing more.
+        if let Some(target) = get_ref(schema).and_then(ref_pointer)
+            && !seen.insert(target.to_string())
+        {
             return;
         }
         let schema = resolve(doc, schema);
         let Value::Object(map) = schema else { return };
         if let Some(Value::Array(members)) = map.get("allOf") {
             for member in members {
-                walk(doc, member, out, depth + 1);
+                walk(doc, member, out, depth + 1, seen);
             }
         }
         for (key, value) in map {
@@ -1111,7 +1209,7 @@ fn flatten(doc: &Value, schema: &Value) -> Value {
         return schema.clone();
     }
     let mut out = Map::new();
-    walk(doc, schema, &mut out, 0);
+    walk(doc, schema, &mut out, 0, &mut HashSet::new());
     Value::Object(out)
 }
 
@@ -1285,6 +1383,60 @@ components:
         );
         // Breaking changes come first.
         assert!(found.iter().position(|c| !c.0) > found.iter().rposition(|c| c.0));
+    }
+
+    #[test]
+    fn divisors_siblings_maps_and_schemes() {
+        let spec = |body: &str, scheme: &str| {
+            format!(
+                "openapi: 3.1.0\ninfo: {{title: t, version: '1'}}\npaths:\n  /x:\n    post:\n      security: [{{key: []}}]\n      requestBody:\n        content:\n          application/json:\n            schema: {body}\n      responses:\n        '204': {{description: ok}}\ncomponents:\n  securitySchemes:\n    key: {{type: apiKey, in: header, name: {scheme}}}\n  schemas:\n    Name: {{type: string}}\n"
+            )
+        };
+        let found = |a: &str, b: &str| changes(&spec(a, "X-Key"), &spec(b, "X-Key"));
+        // Multiples of 4 are multiples of 2, not the reverse.
+        assert!(
+            found(
+                "{type: integer, multipleOf: 2}",
+                "{type: integer, multipleOf: 4}"
+            )[0]
+            .0
+        );
+        assert!(
+            !found(
+                "{type: integer, multipleOf: 4}",
+                "{type: integer, multipleOf: 2}"
+            )[0]
+            .0
+        );
+        // Keywords beside a `$ref` count.
+        let tighter = found(
+            "{$ref: '#/components/schemas/Name', maxLength: 20}",
+            "{$ref: '#/components/schemas/Name', maxLength: 10}",
+        );
+        assert!(tighter.len() == 1 && tighter[0].0, "{tighter:?}");
+        // Extra properties that now need a schema.
+        assert!(
+            found(
+                "{type: object}",
+                "{type: object, additionalProperties: {type: string}}"
+            )
+            .iter()
+            .any(|c| c.0 && c.1 == "additional-properties-changed")
+        );
+        // The same scheme name reading another header.
+        let moved = changes(
+            &spec("{type: string}", "X-Key"),
+            &spec("{type: string}", "X-Token"),
+        );
+        assert!(
+            moved
+                .iter()
+                .any(|c| c.0 && c.1 == "security-scheme-changed"),
+            "{moved:?}"
+        );
+        // Self-references in `allOf` end quickly.
+        let looping = "{allOf: [{$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}]}";
+        assert!(found(looping, looping).is_empty());
     }
 
     #[test]

@@ -56,19 +56,29 @@ impl IntoResponse for NotificationsSendResponse {
         match self {
             Self::Accepted => rt::empty(StatusCode::ACCEPTED),
             Self::BadRequest(body) => {
-                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, None, |_, _| {})
             }
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::Conflict(body) => {
-                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+                rt::json_checked(StatusCode::CONFLICT, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::InternalServerError(body) => {
-                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
         }
     }

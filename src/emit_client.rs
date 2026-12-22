@@ -41,6 +41,7 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
         "with_transport",
         "with_max_response_size",
         "send",
+        "open",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -268,10 +269,12 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
         },
     )];
     for (group, name, _, ops) in &tags {
-        let names: HashSet<String> = ops.iter().map(|op| method_ident(op).to_string()).collect();
-        let methods = ops
+        let mut names: HashSet<String> =
+            ops.iter().map(|op| method_ident(op).to_string()).collect();
+        let methods: Vec<TokenStream> = ops
             .iter()
-            .map(|op| operation(op, &api.models, &schemes, &names));
+            .map(|op| operation(op, &api.models, &schemes, &mut names))
+            .collect();
         let types = ops
             .iter()
             .filter(|_| client_only)
@@ -330,7 +333,7 @@ fn operation(
     op: &Operation,
     models: &Models,
     schemes: &[&SecurityScheme],
-    siblings: &HashSet<String>,
+    taken: &mut HashSet<String>,
 ) -> TokenStream {
     let method = method_ident(op);
     let request = request_name(op);
@@ -419,11 +422,8 @@ fn operation(
                 && matches!(r.status, Status::Code(200..=299) | Status::Range(2))
         })
         .then(|| {
-            // `list_events` may be another operation's method: then `list_event_stream`.
-            let mut events = format_ident!("{}_events", method);
-            if siblings.contains(&events.to_string()) {
-                events = format_ident!("{}_event_stream", method);
-            }
+            // `list_events` may be another operation's method: then `list_events2`.
+            let events = format_ident!("{}", unique(&format!("{method}_events"), taken));
             let doc = doc_attr(&Some(format!(
                 "`{} {}`, read as server-sent events as they arrive. A status other than 2xx is a [`ClientError::UnexpectedStatus`].",
                 op.http_method.to_uppercase(),

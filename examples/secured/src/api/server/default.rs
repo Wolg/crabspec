@@ -63,11 +63,12 @@ impl MeResponse {
 impl IntoResponse for MeResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::Unauthorized { body, www_authenticate } => {
                 let mut response = rt::json_checked(
                     StatusCode::UNAUTHORIZED,
                     &body,
+                    None,
                     |_, _| {},
                 );
                 if let Some(v) = &www_authenticate {
@@ -96,7 +97,7 @@ impl AdminStatsResponse {
 impl IntoResponse for AdminStatsResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -118,7 +119,7 @@ impl FeedResponse {
 impl IntoResponse for FeedResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -143,7 +144,7 @@ impl UploadResponse {
 impl IntoResponse for UploadResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -165,7 +166,7 @@ impl PartnerResponse {
 impl IntoResponse for PartnerResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -209,7 +210,7 @@ impl ComboResponse {
 impl IntoResponse for ComboResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
         }
     }
 }
@@ -383,11 +384,12 @@ impl GetProfileResponse {
 impl IntoResponse for GetProfileResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::Unauthorized { body, www_authenticate } => {
                 let mut response = rt::json_checked(
                     StatusCode::UNAUTHORIZED,
                     &body,
+                    None,
                     |_, _| {},
                 );
                 if let Some(v) = &www_authenticate {
@@ -451,14 +453,15 @@ impl UpdateProfileResponse {
 impl IntoResponse for UpdateProfileResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::BadRequest(body) => {
-                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, None, |_, _| {})
             }
             Self::Unauthorized { body, www_authenticate } => {
                 let mut response = rt::json_checked(
                     StatusCode::UNAUTHORIZED,
                     &body,
+                    None,
                     |_, _| {},
                 );
                 if let Some(v) = &www_authenticate {
@@ -467,7 +470,12 @@ impl IntoResponse for UpdateProfileResponse {
                 response
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
         }
     }

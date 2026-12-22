@@ -47,12 +47,17 @@ impl ServicesIndexResponse {
 impl IntoResponse for ServicesIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -90,12 +95,17 @@ impl ServicesStoreResponse {
 impl IntoResponse for ServicesStoreResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -141,15 +151,20 @@ impl ServicesShowResponse {
 impl IntoResponse for ServicesShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -195,15 +210,20 @@ impl ServicesUpdateResponse {
 impl IntoResponse for ServicesUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }
@@ -249,13 +269,18 @@ impl IntoResponse for ServicesDestroyResponse {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
             Self::NotFound(body) => {
-                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
             Self::UnprocessableEntity(body) => {
-                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
             Self::Forbidden(body) => {
-                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
             }
         }
     }

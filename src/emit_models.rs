@@ -195,6 +195,7 @@ pub fn all_constraints(api: &Api) -> Vec<&Constraints> {
     for op in &api.operations {
         out.extend(op.params.iter().map(|p| &p.constraints));
         out.extend(op.body.iter().map(|b| &b.constraints));
+        out.extend(op.responses.iter().map(|r| &r.constraints));
     }
     out
 }

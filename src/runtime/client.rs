@@ -141,6 +141,13 @@ impl EventStream {
             if self.done {
                 return Ok(None);
             }
+            // The event being read: what is left of its line, and its data so far.
+            if self.buffer.len() + self.data.len() > self.limit {
+                self.done = true;
+                self.buffer = Vec::new();
+                self.data = String::new();
+                return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
+            }
             match self.body.chunk().await? {
                 Some(chunk) => {
                     let mut chunk = &chunk[..];
@@ -154,9 +161,6 @@ impl EventStream {
                         if self.buffer.starts_with(&[0xEF, 0xBB, 0xBF]) {
                             self.buffer.drain(..3);
                         }
-                    }
-                    if self.buffer.len() + self.data.len() > self.limit {
-                        return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
                     }
                 }
                 None => self.done = true,
@@ -183,7 +187,8 @@ impl EventStream {
 
     /// Processes one line; an event when the line is blank and one is complete.
     fn line(&mut self, line: Vec<u8>) -> Result<Option<Event>, ClientError> {
-        let line = String::from_utf8(line).map_err(|_| ClientError::Decode { status: self.status, message: "an event isn't UTF-8".into(), body: Bytes::new() })?;
+        // Invalid UTF-8 becomes U+FFFD, as browsers decode event streams.
+        let line = String::from_utf8_lossy(&line).into_owned();
         if line.is_empty() {
             let event = std::mem::take(&mut self.event);
             if !self.has_data {

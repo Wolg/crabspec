@@ -458,27 +458,42 @@ pub(crate) fn is_display(ty: &Ty, models: &Models) -> bool {
     }
 }
 
+/// A closure checking a response body's root constraints, for `rt::json_checked`.
+fn response_check(ty: &Ty, c: &Constraints, models: &Models) -> TokenStream {
+    match root_checks(ty, c, models) {
+        Some((checks, _)) if !checks.is_empty() => {
+            let ty = ty_tokens(ty, &models_prefix());
+            quote!(|v: &#ty, __errors: &mut Vec<rt::ValidationError>| {
+                let p = rt::Path::Root("response");
+                #checks
+            })
+        }
+        _ => quote!(|_, _| {}),
+    }
+}
+
 fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
     let name = ident(&r.variant);
     let status = status_expr(r);
     let guard = status_guard(op, r);
     let build = match &r.body {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
-            // Typed formats (`--format-types`) are written through `rt::Wire`.
-            Some(wire) => quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body))),
+            // Typed formats (`--format-types`) are written through `rt::Wire`; their root
+            // constraints (`minItems`, ...) are checked when the router validates responses.
+            Some(wire) => {
+                let check = response_check(ty, &r.constraints, models);
+                quote!({
+                    rt::check_response(&body, None, #check);
+                    rt::json(#status, &rt::Ser::<#wire>::new(&body))
+                })
+            }
             // Checked against the schema when the router validates responses.
             None => {
-                let check = match root_checks(ty, &r.constraints, models) {
-                    Some((checks, _)) if !checks.is_empty() => {
-                        let ty = ty_tokens(ty, &models_prefix());
-                        quote!(|v: &#ty, __errors: &mut Vec<rt::ValidationError>| {
-                            let p = rt::Path::Root("response");
-                            #checks
-                        })
-                    }
-                    _ => quote!(|_, _| {}),
-                };
-                quote!(rt::json_checked(#status, &body, #check))
+                let check = response_check(ty, &r.constraints, models);
+                let plan = root_checks(ty, &r.constraints, models)
+                    .and_then(|(_, plan)| plan)
+                    .map_or_else(|| quote!(None), |plan| quote!(Some(#plan)));
+                quote!(rt::json_checked(#status, &body, #plan, #check))
             }
         },
         Some(BodyKind::Raw(media)) => quote!(rt::raw(#status, #media, body)),

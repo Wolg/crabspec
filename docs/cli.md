@@ -111,7 +111,7 @@ Argument errors are reported in the same shape when `--format json` is among the
 | Code | Meaning |
 |---|---|
 | 0 | Success; with `--check`, up to date. |
-| 1 | `--check`: the generated code is stale. |
+| 1 | `--check`: the generated code is stale. `diff`: a change is breaking. |
 | 2 | Usage: unknown or conflicting options, options that contradict `crabspec.json`, `--report -` with `--format json`, an unknown diagnostic code (`explain`). |
 | 3 | `--strict`: a diagnostic weakens the contract; nothing was written. |
 | 4 | Invalid input: the spec or a manifest can't be read or parsed, no spec and no `crabspec.json`, or a hand-edited file in the way. |
@@ -212,6 +212,27 @@ Lists operations, one line each: method, path, operationId, trait method, genera
 | `--operation <ID>` | Only this operation (operationId or Rust method name), with its details: request and response types, security schemes. An unknown id exits 2 and lists the ids. |
 | `--handlers <DIR>` | Look for each operation's method in `impl <Trait> for ...` blocks in the Rust files under `DIR` (your handlers): `implemented`, `stub` (still the scaffold's `501 Not Implemented`), `missing`, or `unknown` (behind `cfg`, or a file that doesn't parse). A method that exists isn't necessarily correct: `cargo build` and your tests say that. |
 | `--format <FORMAT>` | `json`: `operations: [{operation_id, method, path, tag, trait, rust_method, file, request_type, response_type, security, anonymous, summary, handler}]`. |
+
+## `crabspec diff`
+
+```
+crabspec diff <OLD> <NEW> [--format <FORMAT>]
+```
+
+Compares two versions of a spec and lists what changed, breaking changes first. A change is **breaking** when a client or server built from the old spec can stop working:
+
+- a request the old spec allowed is now rejected: an operation, media type or security alternative removed; a new required parameter, body or property; an optional one made required; a narrower type; a tighter constraint (`maxLength` lowered, `minimum` raised, a `pattern` or `enum` added, enum values removed); authentication added;
+- a response can now hold what the old spec ruled out: a wider type, a property no longer required (or removed while required), a new enum value, a new property on a closed object, a required response header that may be missing.
+
+The rest (added operations and optional parameters, looser requests, narrower responses, new responses) is compatible. Schemas are compared through `$ref`s, with `allOf` merged, and recursive schemas end; union variants are matched by `$ref` name, else by position. Path parameters are matched by position, so renaming one (`/pets/{id}` to `/pets/{petId}`) changes nothing. A change crabspec can't judge precisely (a `oneOf` added to a schema, a pattern replaced by another) is reported as breaking, saying so.
+
+```
+breaking: GET /pets: query parameter `status` is now required [parameter-required]
+compatible: POST /notifications: `POST /notifications` was added [operation-added]
+2 change(s): 1 breaking, 1 compatible
+```
+
+Exits 1 when a change is breaking, so it can gate CI (`crabspec diff main.yaml openapi.yaml`). With `--format json`, `changes` lists each one (`breaking`, `code`, `operation`, `pointer` in the new spec or, for something removed, the old one, `message`), with `breaking` and `compatible` counts; `status` is `breaking` instead of `stale`.
 
 ## `crabspec skill`
 
