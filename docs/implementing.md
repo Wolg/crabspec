@@ -65,7 +65,7 @@ A form or multipart body is read into the same struct as JSON. Text becomes what
 
 - **Arrays**: repeated keys (`tags=a&tags=b`), PHP's `tags[]=a&tags[]=b`, or indexes (`visits[0][day]=1`). A scalar property sent twice is rejected rather than picking one.
 - **Objects**: brackets, as PHP and Laravel write them (`owner[name]=Ann`), nested up to 32 levels. In multipart, an object or array may also be one `application/json` part (the OpenAPI default for them).
-- **Files**: a property typed `format: binary` (or, in OpenAPI 3.1, `contentMediaType` without `contentEncoding`) is an `rt::Upload` with the part's `bytes`, and its `filename` and `content_type` when the client sent them. Arrays of them take repeated file parts. A file field sent as a plain text part (`curl -F file=hello`) is a file without a filename.
+- **Files**: a property typed `format: binary` (or, in OpenAPI 3.1, `contentMediaType` without `contentEncoding`, other than JSON or `text/*`) is an `rt::Upload` with the part's `bytes`, and its `filename` and `content_type` when the client sent them. Arrays of them take repeated file parts. A file field sent as a plain text part (`curl -F file=hello`) is a file without a filename. A binary property with `minLength`, `maxLength` or a `pattern` stays a checked `String`: those rules are about text.
 
 ```rust
 async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, Self::Error> {
@@ -78,7 +78,7 @@ async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse,
 
 The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
 
-Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does; JSON-only operations don't, because crabspec requires their `Content-Type`.
+Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does. A JSON body can't be sent cross-site without a preflight, because crabspec requires its `Content-Type`; a request without a body (a `GET`, a `DELETE`, or an optional body left out) can, as always, so cookie-authenticated operations that change state without a body need protection too.
 
 ### Object query parameters
 

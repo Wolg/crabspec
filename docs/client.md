@@ -66,8 +66,8 @@ Every parameter is written the way the generated server reads it, so a request t
 | Headers | As text; arrays comma-separated. |
 | Cookies | One `Cookie` header, `name=value` pairs, values as they are. |
 | JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. An operation that takes JSON and a form is called with JSON. |
-| Forms | For an operation that takes `application/x-www-form-urlencoded` and not JSON: properties as fields, arrays as repeated fields, nested objects with brackets (`owner[name]=Ann`, `visits[0][day]=1`), `null` left out. |
-| Multipart | For an operation that takes only `multipart/form-data`: a part per property, an `rt::Upload` as a file part (its `filename`, else the property's name, and its `content_type`, else `application/octet-stream`), arrays as repeated parts, objects as `application/json` parts. Build a file with `rt::Upload::new(bytes).with_filename("a.png").with_content_type("image/png")`. |
+| Forms | For an operation that takes `application/x-www-form-urlencoded` and not JSON: properties as fields, arrays as repeated fields, nested objects with brackets (`owner[name]=Ann`, `visits[0][day]=1`), an empty object as `{}`, `null` as an empty field (which the server reads as `null` where allowed). An empty array sends nothing: the server reads a required array left out as empty. |
+| Multipart | For an operation that takes only `multipart/form-data`: a part per property, an `rt::Upload` as a file part (its `filename`, else the property's name, and its `content_type`, else `application/octet-stream`), arrays as repeated parts, objects as `application/json` parts, `null` as an empty part. Build a file with `rt::Upload::new(bytes).with_filename("a.png").with_content_type("image/png")`. |
 | Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). |
 
 HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.

@@ -503,8 +503,11 @@ impl<'a> Differ<'a> {
                                 .iter()
                                 .find(|(_, c)| std::ptr::eq(*c, ncontent))
                                 .map_or(media.as_str(), |(m, _)| m.as_str());
-                            if let (Some(os), Some(ns)) =
-                                (content.get("schema"), ncontent.get("schema"))
+                            if let (os, ns) = (
+                                content.get("schema").unwrap_or(&ANY),
+                                ncontent.get("schema").unwrap_or(&ANY),
+                            ) && (content.get("schema").is_some()
+                                || ncontent.get("schema").is_some())
                             {
                                 self.schema(
                                     op,
@@ -588,8 +591,11 @@ impl<'a> Differ<'a> {
                         format!("the `{status}` response is no longer `{media}`"),
                     ),
                     Some((nmedia, ncontent)) => {
-                        if let (Some(os), Some(ns)) =
-                            (content.get("schema"), ncontent.get("schema"))
+                        if let (os, ns) = (
+                            content.get("schema").unwrap_or(&ANY),
+                            ncontent.get("schema").unwrap_or(&ANY),
+                        ) && (content.get("schema").is_some()
+                            || ncontent.get("schema").is_some())
                         {
                             self.schema(
                                 op,
@@ -655,14 +661,22 @@ impl<'a> Differ<'a> {
             resolved_ptr(self.old, old, optr),
             resolved_ptr(self.new, new, nptr),
         );
-        if !self
-            .seen
-            .insert((optr.clone(), nptr.clone(), side == Side::Request))
-        {
+        // Keywords beside a `$ref` make it another schema than the target alone.
+        let siblings = |v: &Value| match v.as_object() {
+            Some(map) if get_ref(v).is_some() && map.len() > 1 => {
+                Value::Object(map.clone()).to_string()
+            }
+            _ => String::new(),
+        };
+        if !self.seen.insert((
+            format!("{optr}{}", siblings(old)),
+            format!("{nptr}{}", siblings(new)),
+            side == Side::Request,
+        )) {
             return;
         }
-        let (old, old_null) = strip_null(&flatten(self.old, &with_siblings(self.old, old)));
-        let (new, new_null) = strip_null(&flatten(self.new, &with_siblings(self.new, new)));
+        let (old, old_null) = normalized(self.old, old);
+        let (new, new_null) = normalized(self.new, new);
         let request = side == Side::Request;
         // A change is breaking when a request narrows or a response widens.
         let narrows = |breaking_if_request: bool| {
@@ -800,7 +814,10 @@ impl<'a> Differ<'a> {
             if key == "multipleOf"
                 && let (Some(o), Some(n)) = (on, nn)
             {
-                let within = |a: f64, b: f64| b != 0.0 && (a / b).fract() == 0.0;
+                let within = |a: f64, b: f64| {
+                    let q = a / b;
+                    b != 0.0 && (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0)
+                };
                 let breaking = if request {
                     !within(o, n)
                 } else {
@@ -1028,6 +1045,58 @@ impl<'a> Differ<'a> {
                 format!("{at}: properties beyond those listed may now hold any value"),
             );
         }
+        // Items now constrained (or no longer).
+        match (old.get("items").is_some(), new.get("items").is_some()) {
+            (false, true) if types(&new).iter().any(|t| t == "array") => self.push(
+                request,
+                "items-changed",
+                op,
+                nptr.clone(),
+                format!("{at}: items now have a schema"),
+            ),
+            (true, false) => self.push(
+                !request,
+                "items-changed",
+                op,
+                nptr.clone(),
+                format!("{at}: items no longer have a schema"),
+            ),
+            _ => {}
+        }
+        // `dependentRequired`: keys needed when another is present.
+        let dependencies = |s: &Value| -> Vec<(String, String)> {
+            s.get("dependentRequired")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .flat_map(|(k, list)| {
+                    list.as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(move |r| (k.clone(), r.to_string()))
+                })
+                .collect()
+        };
+        let (od, nd) = (dependencies(&old), dependencies(&new));
+        for (key, needed) in nd.iter().filter(|d| !od.contains(d)) {
+            self.push(
+                request,
+                "dependency-added",
+                op,
+                nptr.clone(),
+                format!("{at}: `{needed}` is now required when `{key}` is present"),
+            );
+        }
+        for (key, needed) in od.iter().filter(|d| !nd.contains(d)) {
+            self.push(
+                !request,
+                "dependency-removed",
+                op,
+                nptr.clone(),
+                format!("{at}: `{needed}` is no longer required when `{key}` is present"),
+            );
+        }
         // Items and map values.
         for key in ["items", "additionalProperties"] {
             if let (Some(os), Some(ns)) = (old.get(key), new.get(key))
@@ -1097,18 +1166,29 @@ impl<'a> Differ<'a> {
                             ),
                         }
                     }
+                    // A `oneOf` rejects a value two variants accept: a new variant that overlaps
+                    // another can reject requests that were valid.
+                    let overlap = (key == "oneOf")
+                        .then(|| crate::overlap::oneof_ambiguity(self.new, nv))
+                        .flatten();
                     for (j, nvariant) in nv.iter().enumerate() {
                         if !matched.contains(&j) {
                             let label = format!(
                                 "{at}: `{key}` variant {}",
                                 name_of(nvariant).unwrap_or_else(|| (j + 1).to_string())
                             );
+                            let overlaps = overlap.is_some_and(|(a, b, _)| a == j || b == j);
+                            let note = if overlaps && request {
+                                " (it can match the same values as another variant, which `oneOf` then rejects)"
+                            } else {
+                                ""
+                            };
                             self.push(
-                                !request,
+                                !request || overlaps,
                                 "variant-added",
                                 op,
                                 format!("{nptr}/{key}/{j}"),
-                                format!("{label} was added"),
+                                format!("{label} was added{note}"),
                             );
                         }
                     }
@@ -1130,6 +1210,24 @@ impl<'a> Differ<'a> {
         }
     }
 }
+
+/// A schema with its `$ref`s followed (also one left once `null` is taken out of a union),
+/// `allOf` merged, and `null` taken out: whether it allows `null`.
+fn normalized(doc: &Value, v: &Value) -> (Value, bool) {
+    let (mut schema, mut nullable) = strip_null(&flatten(doc, &with_siblings(doc, v)));
+    for _ in 0..4 {
+        if get_ref(&schema).is_none() {
+            break;
+        }
+        let (next, null) = strip_null(&flatten(doc, &with_siblings(doc, &schema)));
+        schema = next;
+        nullable |= null;
+    }
+    (schema, nullable)
+}
+
+/// The schema of a media type without one: anything.
+const ANY: Value = Value::Bool(true);
 
 /// What a `$ref` points to, with the keywords written beside it (OpenAPI 3.1) on top.
 fn with_siblings(doc: &Value, v: &Value) -> Value {

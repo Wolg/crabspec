@@ -148,7 +148,17 @@ impl EventStream {
                 self.data = String::new();
                 return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
             }
-            match self.body.chunk().await? {
+            let chunk = match self.body.chunk().await {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    // The stream ends with the error: nothing half-read is kept.
+                    self.done = true;
+                    self.buffer = Vec::new();
+                    self.data = String::new();
+                    return Err(error);
+                }
+            };
+            match chunk {
                 Some(chunk) => {
                     let mut chunk = &chunk[..];
                     if self.after_cr && chunk.first() == Some(&b'\n') {
@@ -213,6 +223,13 @@ impl EventStream {
                 self.data.push_str(value);
                 self.data.push('\n');
                 self.has_data = true;
+                // One event's data, however it arrived, is bounded by the limit.
+                if self.data.len() > self.limit {
+                    self.done = true;
+                    self.buffer = Vec::new();
+                    self.data = String::new();
+                    return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
+                }
             }
             "id" if !value.contains('\0') => self.id = Some(value.to_string()),
             "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => self.retry = value.parse().ok(),
