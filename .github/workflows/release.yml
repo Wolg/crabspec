@@ -3,9 +3,13 @@ name: Release binaries
 # On a version tag, builds crabspec for each platform and attaches the archives (and their
 # SHA-256 sums) to the GitHub release of that tag, creating it as a draft if it doesn't exist
 # yet. `mise use github:Wolg/crabspec` and `cargo binstall crabspec` install from them.
+# Pull requests that change this workflow run the build, packaging and a smoke check of each
+# archive, without uploading.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
   workflow_dispatch:
     inputs:
       tag:
@@ -15,9 +19,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-test') || github.ref_name }}
 
 jobs:
   build:
@@ -35,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || env.TAG }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -62,7 +70,15 @@ jobs:
           if command -v sha256sum > /dev/null; then sha256sum "$archive" > "$archive.sha256"; else shasum -a 256 "$archive" > "$archive.sha256"; fi
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
 
+      - name: Check the archive
+        shell: bash
+        run: |
+          mkdir check && cd check
+          if [[ "$ARCHIVE" == *.zip ]]; then 7z x "../$ARCHIVE" > /dev/null; else tar xzf "../$ARCHIVE"; fi
+          "./crabspec-${TAG}-${{ matrix.target }}/crabspec" --version
+
       - name: Upload
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
