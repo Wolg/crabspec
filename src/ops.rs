@@ -575,6 +575,7 @@ fn lower_responses(
         };
         let variant = unique(&status_variant(key), &mut variants);
 
+        let mut constraints = Constraints::default();
         let body = response
             .get("content")
             .and_then(Value::as_object)
@@ -587,7 +588,8 @@ fn lower_responses(
                     // operation happens to use it first.
                     let name = component_name(&resp_ptr, "/components/responses/")
                         .unwrap_or_else(|| format!("{type_prefix}{variant}Body"));
-                    let (ty, _, _) = l.ty_of(&schema, &ptr, &name, Dir::Read);
+                    let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Read);
+                    constraints = c;
                     BodyKind::Json(ty)
                 } else {
                     BodyKind::Raw(media.clone())
@@ -648,6 +650,7 @@ fn lower_responses(
             variant,
             status,
             body,
+            constraints,
             headers,
             doc: str_field(response, "description").map(str::to_string),
         });
@@ -661,6 +664,7 @@ fn lower_responses(
             variant: "Other".into(),
             status: Status::Default,
             body: Some(BodyKind::Raw("*/*".into())),
+            constraints: Constraints::default(),
             headers: Vec::new(),
             doc: Some("The spec describes no responses: any status, any body.".into()),
         });

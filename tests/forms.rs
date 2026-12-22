@@ -201,6 +201,23 @@ async fn a_form_only_operation_reads_booleans_and_escapes() {
     assert_eq!(send(FORM, "", "/login").await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+#[tokio::test]
+async fn responses_are_checked_when_the_renderer_asks() {
+    let request = || Request::post("/login").header("content-type", FORM).body(Body::from("username=a-much-much-longer-name&password=p")).unwrap();
+    // Off by default: the handler's answer goes out as it is.
+    let response = router(Arc::new(App)).oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let checked = router_with_problems(Arc::new(App), rt::ValidateResponses(rt::DefaultRenderer));
+    let response = checked.clone().oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["errors"][0]["path"], "response.user", "{body}");
+    // A valid answer passes.
+    let ok = Request::post("/login").header("content-type", FORM).body(Body::from("username=a&password=p")).unwrap();
+    assert_eq!(checked.oneshot(ok).await.unwrap().status(), StatusCode::OK);
+}
+
 const MULTIPART: &str = "multipart/form-data; boundary=----b0undary";
 
 #[tokio::test]

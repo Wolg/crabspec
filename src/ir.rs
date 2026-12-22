@@ -668,6 +668,8 @@ pub struct Response {
     pub variant: String,
     pub status: Status,
     pub body: Option<BodyKind>,
+    /// Constraints on the body's root, checked when response validation is on.
+    pub constraints: Constraints,
     pub headers: Vec<ResponseHeader>,
     pub doc: Option<String>,
 }

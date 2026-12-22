@@ -45,7 +45,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  user: {type: string}
+                  user: {type: string, maxLength: 20}
                   remember: {type: boolean}
   /uploads:
     post:

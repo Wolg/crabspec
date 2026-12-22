@@ -466,7 +466,20 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
             // Typed formats (`--format-types`) are written through `rt::Wire`.
             Some(wire) => quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body))),
-            None => quote!(rt::json(#status, &body)),
+            // Checked against the schema when the router validates responses.
+            None => {
+                let check = match root_checks(ty, &r.constraints, models) {
+                    Some((checks, _)) if !checks.is_empty() => {
+                        let ty = ty_tokens(ty, &models_prefix());
+                        quote!(|v: &#ty, __errors: &mut Vec<rt::ValidationError>| {
+                            let p = rt::Path::Root("response");
+                            #checks
+                        })
+                    }
+                    _ => quote!(|_, _| {}),
+                };
+                quote!(rt::json_checked(#status, &body, #check))
+            }
         },
         Some(BodyKind::Raw(media)) => quote!(rt::raw(#status, #media, body)),
         None => quote!(rt::empty(#status)),
@@ -951,7 +964,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
                 let ctx = rt::Ctx::new(auth, parts);
                 let extra_headers = ctx.response_headers();
                 let response = match <S as #group>::#method(service, ctx, request).await {
-                    Ok(response) => response.into_response(),
+                    Ok(response) => rt::checked_response(problems, || response.into_response()),
                     Err(error) => error.into_response(),
                 };
                 rt::with_extra_headers(response, &extra_headers)
