@@ -55,14 +55,20 @@ impl IntoResponse for NotificationsSendResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Accepted => rt::empty(StatusCode::ACCEPTED),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -105,7 +111,7 @@ pub(super) async fn handle_notifications_send<
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as NotificationsApi>::send(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

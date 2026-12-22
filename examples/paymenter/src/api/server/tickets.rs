@@ -48,11 +48,13 @@ impl TicketsIndexResponse {
 impl IntoResponse for TicketsIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -89,11 +91,13 @@ impl TicketsStoreResponse {
 impl IntoResponse for TicketsStoreResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -138,12 +142,16 @@ impl TicketsShowResponse {
 impl IntoResponse for TicketsShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -188,12 +196,16 @@ impl TicketsUpdateResponse {
 impl IntoResponse for TicketsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -237,11 +249,15 @@ impl IntoResponse for TicketsDestroyResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -329,7 +345,7 @@ pub(super) async fn handle_tickets_index<S: TicketsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TicketsApi>::index(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -471,7 +487,7 @@ pub(super) async fn handle_tickets_store<S: TicketsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TicketsApi>::store(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -573,7 +589,7 @@ pub(super) async fn handle_tickets_show<S: TicketsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TicketsApi>::show(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -679,7 +695,7 @@ pub(super) async fn handle_tickets_update<S: TicketsApi, P: rt::ProblemRenderer>
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TicketsApi>::update(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -779,7 +795,7 @@ pub(super) async fn handle_tickets_destroy<S: TicketsApi, P: rt::ProblemRenderer
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TicketsApi>::destroy(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

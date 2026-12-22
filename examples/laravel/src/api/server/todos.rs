@@ -25,7 +25,7 @@ impl ListResponse {
 impl IntoResponse for ListResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -64,7 +64,11 @@ impl IntoResponse for CreateResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Created { body, location } => {
-                let mut response = rt::json(StatusCode::CREATED, &body);
+                let mut response = rt::json_checked(
+                    StatusCode::CREATED,
+                    &body,
+                    |_, _| {},
+                );
                 if let Some(v) = &location {
                     rt::set_header(&mut response, "location", v);
                 }
@@ -99,8 +103,10 @@ impl ReadResponse {
 impl IntoResponse for ReadResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
         }
     }
 }
@@ -131,7 +137,9 @@ impl IntoResponse for DeleteResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
         }
     }
 }
@@ -163,8 +171,10 @@ impl UpdateResponse {
 impl IntoResponse for UpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
         }
     }
 }
@@ -242,7 +252,7 @@ pub(super) async fn handle_list<S: TodosApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TodosApi>::list(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -293,7 +303,7 @@ pub(super) async fn handle_create<S: TodosApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TodosApi>::create(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -342,7 +352,7 @@ pub(super) async fn handle_read<S: TodosApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TodosApi>::read(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -398,7 +408,7 @@ pub(super) async fn handle_delete<S: TodosApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TodosApi>::delete(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -458,7 +468,7 @@ pub(super) async fn handle_update<S: TodosApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as TodosApi>::update(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

@@ -3,7 +3,8 @@
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`],
+//! [`ValidateResponses`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -1983,6 +1984,8 @@ pub enum ProblemKind {
     BodyMismatch,
     /// `422`: the body parsed but breaks the spec's constraints.
     InvalidBody,
+    /// `500`: a handler's response body breaks the spec (only with [`ValidateResponses`]).
+    InvalidResponse,
 }
 
 impl Problem {
@@ -2057,6 +2060,70 @@ fn add_challenges(response: &mut Response, challenges: &[&str]) {
 /// already), nor a `500` from a failing `Security` method.
 pub trait ProblemRenderer: Send + Sync + 'static {
     fn render(&self, problem: Problem) -> Response;
+
+    /// Whether handlers' JSON response bodies are checked against the spec before they are
+    /// sent; one that fails is replaced by a `500` [`ProblemKind::InvalidResponse`]. Off by
+    /// default: wrap the renderer in [`ValidateResponses`] (in tests, or in staging).
+    fn validate_responses(&self) -> bool {
+        false
+    }
+}
+
+/// Turns on response validation for a renderer: `router_with_problems(app,
+/// rt::ValidateResponses(rt::DefaultRenderer))`. A handler's JSON body that breaks the spec
+/// (a missing required field can't happen in Rust, but a `maxLength`, a `pattern` or an
+/// `enum` in a string can) is answered with a `500` listing what is wrong, rendered by `R`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateResponses<R>(pub R);
+
+impl<R: ProblemRenderer> ProblemRenderer for ValidateResponses<R> {
+    fn render(&self, problem: Problem) -> Response {
+        self.0.render(problem)
+    }
+
+    fn validate_responses(&self) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// While a response is built with validation on: the errors found in its body.
+    static RESPONSE_ERRORS: std::cell::RefCell<Option<Vec<ValidationError>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds a handler's response, checking its JSON body when the renderer asks for it.
+#[doc(hidden)]
+pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -> Response) -> Response {
+    if !renderer.validate_responses() {
+        return build();
+    }
+    let previous = RESPONSE_ERRORS.with(|e| e.borrow_mut().replace(Vec::new()));
+    let response = build();
+    let errors = RESPONSE_ERRORS.with(|e| std::mem::replace(&mut *e.borrow_mut(), previous)).unwrap_or_default();
+    if errors.is_empty() {
+        return response;
+    }
+    let mut problem = Problem::new(ProblemKind::InvalidResponse, StatusCode::INTERNAL_SERVER_ERROR, "response body failed validation");
+    problem.errors = errors;
+    reject(renderer, problem)
+}
+
+/// A JSON response, its body checked when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let before = errors.len();
+            check(body, errors);
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
+    json(status, body)
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
@@ -3364,6 +3431,8 @@ pub enum FormShape {
     /// Properties: name, shape, and whether it is required. A required array left out is
     /// empty (a form can't send an empty array, as with unchecked checkboxes).
     Object(&'static [(&'static str, &'static FormShape, bool)]),
+    /// An object with typed `additionalProperties`: its properties, then the other keys' shape.
+    ObjectWith(&'static [(&'static str, &'static FormShape, bool)], &'static FormShape),
 }
 
 /// The media types a structured body is accepted in, besides JSON.
@@ -3735,7 +3804,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
         }
         (shape, FormNode::Branch(children, _)) => {
             let mut object = serde_json::Map::new();
-            if let FormShape::Object(fields) = shape {
+            if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
                 for (name, field, required) in fields.iter() {
                     if *required && matches!(field, FormShape::Array(_) | FormShape::Nullable(FormShape::Array(_))) && !children.iter().any(|(k, _)| k == name) {
                         object.insert(name.to_string(), Value::Array(Vec::new()));
@@ -3745,6 +3814,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
             for (key, node) in children {
                 let inner = match shape {
                     FormShape::Object(fields) => fields.iter().find(|(name, _, _)| *name == key).map_or(&FormShape::Any, |(_, s, _)| *s),
+                    FormShape::ObjectWith(fields, other) => fields.iter().find(|(name, _, _)| *name == key).map_or(*other, |(_, s, _)| *s),
                     FormShape::Map(inner) => *inner,
                     _ => &FormShape::Any,
                 };
@@ -3811,7 +3881,7 @@ fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mu
             _ => Value::String(text),
         },
         // An object or array sent as one value is JSON (the default for multipart).
-        FormShape::Object(_) | FormShape::Map(_) | FormShape::Array(_) => match serde_json::from_str::<Value>(&text) {
+        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) | FormShape::Array(_) => match serde_json::from_str::<Value>(&text) {
             Ok(value @ (Value::Object(_) | Value::Array(_))) => value,
             _ => Value::String(text),
         },

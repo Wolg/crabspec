@@ -74,7 +74,7 @@ fn forms_and_multipart_reach_handlers_typed() {
         "forms",
         false,
         SERVER,
-        "tokio = { version = \"1\", features = [\"macros\", \"rt\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n",
+        "tokio = { version = \"1\", features = [\"macros\", \"rt\", \"net\", \"time\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\nfutures-util = \"0.3\"\n",
     );
 }
 
@@ -111,6 +111,28 @@ impl DefaultApi for App {
     async fn login(&self, _: Ctx, request: LoginRequest) -> Result<LoginResponse, rt::Error> {
         let body = request.body;
         Ok(LoginResponse::ok(LoginOkBody { user: Some(format!("{}:{}:{}", body.username, body.password, body.scopes.join(","))), remember: body.remember }))
+    }
+
+    async fn events(&self, _: Ctx, request: EventsRequest) -> Result<EventsResponse, rt::Error> {
+        use axum::response::IntoResponse;
+        use axum::response::sse::{Event, Sse};
+        use futures_util::StreamExt;
+        let topic = request.topic.unwrap_or_default();
+        if topic == "missing" {
+            return Ok(EventsResponse::not_found());
+        }
+        let events = vec![
+            Ok::<_, std::convert::Infallible>(Event::default().event("greeting").data(format!("hello {topic}"))),
+            Ok(Event::default().id("2").data("{\"n\": 1}")),
+        ];
+        // `forever` keeps the stream open: only a client that streams sees the events.
+        let stream = futures_util::stream::iter(events);
+        let body = if topic == "forever" {
+            Sse::new(stream.chain(futures_util::stream::pending())).into_response().into_body()
+        } else {
+            Sse::new(stream).into_response().into_body()
+        };
+        Ok(EventsResponse::ok(body))
     }
 
     async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, rt::Error> {
@@ -337,6 +359,39 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(back, pet);
 }
 
+#[tokio::test]
+async fn server_sent_events_arrive_one_by_one() {
+    // In process, the default `Transport::open` reads the whole body first.
+    let mut events = client().default().events_events(EventsRequest { topic: Some("cats".into()) }).await.unwrap();
+    let first = events.next_event().await.unwrap().unwrap();
+    assert_eq!((first.event.as_str(), first.data.as_str(), first.id.as_deref()), ("greeting", "hello cats", None));
+    let second = events.next_event().await.unwrap().unwrap();
+    assert_eq!((second.event.as_str(), second.id.as_deref()), ("message", Some("2")));
+    #[derive(serde::Deserialize)]
+    struct N { n: i64 }
+    assert_eq!(second.json::<N>().unwrap().n, 1);
+    assert!(events.next_event().await.unwrap().is_none());
+    // Another status is an error with its body.
+    let missing = client().default().events_events(EventsRequest { topic: Some("missing".into()) }).await;
+    assert!(matches!(missing, Err(ClientError::UnexpectedStatus { status, .. }) if status == 404));
+}
+
+#[tokio::test]
+async fn reqwest_streams_events_from_a_stream_that_stays_open() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router(Arc::new(App))).await.unwrap() });
+    let client = Client::new(format!("http://{address}"));
+    let mut events = client.default().events_events(EventsRequest { topic: Some("forever".into()) }).await.unwrap();
+    let read = async {
+        let first = events.next_event().await.unwrap().unwrap();
+        let second = events.next_event().await.unwrap().unwrap();
+        (first.data, second.data)
+    };
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("events arrive before the stream ends");
+    assert_eq!((first.as_str(), second.as_str()), ("hello forever", "{\"n\": 1}"));
+}
+
 #[test]
 fn a_file_outside_multipart_is_text() {
     let json = serde_json::to_string(&Upload::new(b"hi".to_vec()).with_filename("x")).unwrap();
@@ -367,6 +422,46 @@ fn client(seen: Arc<Mutex<Option<Request<Bytes>>>>) -> Client<impl Transport> {
         },
         "http://localhost/",
     )
+}
+
+/// Answers with `BODY`, one byte per chunk, as a streaming transport would.
+struct Trickle;
+
+const BODY: &[u8] = b"\xEF\xBB\xBF: a comment\r\nretry: 1500\r\nevent: first\rdata: one\r\ndata:two\r\n\r\nid: 7\ndata: {\"x\": 1}\n\nevent: ignored\n\ndata: cut off";
+
+struct Bytewise(usize);
+
+impl ChunkSource for Bytewise {
+    fn next_chunk(&mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<Bytes>, ClientError>> + Send + '_>> {
+        Box::pin(async move {
+            let i = self.0;
+            self.0 += 1;
+            Ok(BODY.get(i).map(|b| Bytes::copy_from_slice(&[*b])))
+        })
+    }
+}
+
+impl Transport for Trickle {
+    async fn send(&self, _: Request<Bytes>) -> Result<Response<Bytes>, ClientError> {
+        unreachable!("events are opened")
+    }
+
+    async fn open(&self, request: Request<Bytes>) -> Result<Response<ByteStream>, ClientError> {
+        assert_eq!(request.headers()["accept"], "text/event-stream");
+        Ok(Response::builder().status(200).header("content-type", "text/event-stream; charset=utf-8").body(ByteStream::chunks(Bytewise(0))).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn events_parse_across_chunks_and_line_ends() {
+    let client = Client::with_transport(Trickle, "http://localhost/");
+    let mut events = client.default().events_events(EventsRequest { topic: None }).await.unwrap();
+    let first = events.next_event().await.unwrap().unwrap();
+    assert_eq!(first, Event { event: "first".into(), data: "one\ntwo".into(), id: None, retry: Some(1500) });
+    let second = events.next_event().await.unwrap().unwrap();
+    assert_eq!((second.event.as_str(), second.data.as_str(), second.id.as_deref()), ("message", "{\"x\": 1}", Some("7")));
+    // An event without data isn't one; an unfinished event at the end is dropped.
+    assert!(events.next_event().await.unwrap().is_none());
 }
 
 #[tokio::test]

@@ -47,6 +47,19 @@ paths:
                 properties:
                   user: {type: string, maxLength: 20}
                   remember: {type: boolean}
+  /events:
+    get:
+      operationId: events
+      parameters:
+        - {name: topic, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Server-sent events.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        "404":
+          description: No such topic.
   /uploads:
     post:
       operationId: upload

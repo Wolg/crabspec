@@ -45,11 +45,13 @@ impl CategoriesIndexResponse {
 impl IntoResponse for CategoriesIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -94,12 +96,16 @@ impl CategoriesShowResponse {
 impl IntoResponse for CategoriesShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, |_, _| {})
+            }
         }
     }
 }
@@ -163,7 +169,7 @@ pub(super) async fn handle_categories_index<S: CategoriesApi, P: rt::ProblemRend
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CategoriesApi>::index(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -301,7 +307,7 @@ pub(super) async fn handle_categories_show<S: CategoriesApi, P: rt::ProblemRende
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CategoriesApi>::show(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

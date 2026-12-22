@@ -246,6 +246,14 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
                 #(#setters)*
                 #(#accessors)*
 
+                /// Sends `call` and reads its response as server-sent events.
+                async fn open(&self, call: Call) -> Result<EventStream, ClientError> {
+                    let mut request = call.build(&self.base_url)?;
+                    request.extensions_mut().insert(ResponseLimit(self.max_response_size));
+                    let response = self.transport.open(request).await?;
+                    open_events(response, self.max_response_size).await
+                }
+
                 async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
                     let mut request = call.build(&self.base_url)?;
                     let limit = self.max_response_size;
@@ -260,7 +268,10 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
         },
     )];
     for (group, name, _, ops) in &tags {
-        let methods = ops.iter().map(|op| operation(op, &api.models, &schemes));
+        let names: HashSet<String> = ops.iter().map(|op| method_ident(op).to_string()).collect();
+        let methods = ops
+            .iter()
+            .map(|op| operation(op, &api.models, &schemes, &names));
         let types = ops
             .iter()
             .filter(|_| client_only)
@@ -315,7 +326,12 @@ fn is_query_object(p: &Param, models: &Models) -> bool {
         }
 }
 
-fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> TokenStream {
+fn operation(
+    op: &Operation,
+    models: &Models,
+    schemes: &[&SecurityScheme],
+    siblings: &HashSet<String>,
+) -> TokenStream {
     let method = method_ident(op);
     let request = request_name(op);
     let response = response_name(op);
@@ -392,6 +408,40 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
     let arms = response_arms(op, models);
     let mutable =
         (!op.params.is_empty() || op.body.is_some() || !auth.is_empty()).then(|| quote!(mut));
+    let params: Vec<TokenStream> = params.collect();
+    // An operation that answers with server-sent events also gets `<method>_events`, which
+    // reads them as they arrive.
+    let events = op
+        .responses
+        .iter()
+        .any(|r| {
+            matches!(&r.body, Some(BodyKind::Raw(media)) if media.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/event-stream"))
+                && matches!(r.status, Status::Code(200..=299) | Status::Range(2))
+        })
+        .then(|| {
+            // `list_events` may be another operation's method: then `list_event_stream`.
+            let mut events = format_ident!("{}_events", method);
+            if siblings.contains(&events.to_string()) {
+                events = format_ident!("{}_event_stream", method);
+            }
+            let doc = doc_attr(&Some(format!(
+                "`{} {}`, read as server-sent events as they arrive. A status other than 2xx is a [`ClientError::UnexpectedStatus`].",
+                op.http_method.to_uppercase(),
+                op.path
+            )));
+            quote! {
+                #doc
+                pub async fn #events(&self, request: #request) -> Result<EventStream, ClientError> {
+                    #unused
+                    let mut call = Call::new(Method::#http_method, #path);
+                    #(#params)*
+                    #body
+                    #auth
+                    call.raw_header("accept", "text/event-stream")?;
+                    self.client.open(call).await
+                }
+            }
+        });
     quote! {
         #doc
         pub async fn #method(&self, request: #request) -> Result<#response, ClientError> {
@@ -403,6 +453,8 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
             let response = self.client.send(call).await?;
             #arms
         }
+
+        #events
     }
 }
 

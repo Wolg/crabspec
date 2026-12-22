@@ -63,9 +63,13 @@ impl MeResponse {
 impl IntoResponse for MeResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
             Self::Unauthorized { body, www_authenticate } => {
-                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                let mut response = rt::json_checked(
+                    StatusCode::UNAUTHORIZED,
+                    &body,
+                    |_, _| {},
+                );
                 if let Some(v) = &www_authenticate {
                     rt::set_header(&mut response, "www-authenticate", v);
                 }
@@ -92,7 +96,7 @@ impl AdminStatsResponse {
 impl IntoResponse for AdminStatsResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -114,7 +118,7 @@ impl FeedResponse {
 impl IntoResponse for FeedResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -139,7 +143,7 @@ impl UploadResponse {
 impl IntoResponse for UploadResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -161,7 +165,7 @@ impl PartnerResponse {
 impl IntoResponse for PartnerResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -205,7 +209,7 @@ impl ComboResponse {
 impl IntoResponse for ComboResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
         }
     }
 }
@@ -379,9 +383,13 @@ impl GetProfileResponse {
 impl IntoResponse for GetProfileResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
             Self::Unauthorized { body, www_authenticate } => {
-                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                let mut response = rt::json_checked(
+                    StatusCode::UNAUTHORIZED,
+                    &body,
+                    |_, _| {},
+                );
                 if let Some(v) = &www_authenticate {
                     rt::set_header(&mut response, "www-authenticate", v);
                 }
@@ -443,17 +451,23 @@ impl UpdateProfileResponse {
 impl IntoResponse for UpdateProfileResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
             Self::Unauthorized { body, www_authenticate } => {
-                let mut response = rt::json(StatusCode::UNAUTHORIZED, &body);
+                let mut response = rt::json_checked(
+                    StatusCode::UNAUTHORIZED,
+                    &body,
+                    |_, _| {},
+                );
                 if let Some(v) = &www_authenticate {
                     rt::set_header(&mut response, "www-authenticate", v);
                 }
                 response
             }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
         }
     }
@@ -611,7 +625,7 @@ pub(super) async fn handle_health<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::health(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -645,7 +659,7 @@ pub(super) async fn handle_me<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::me(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -714,7 +728,7 @@ pub(super) async fn handle_admin_stats<S: DefaultApi, P: rt::ProblemRenderer>(
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::admin_stats(service, ctx, request).await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -783,7 +797,7 @@ pub(super) async fn handle_feed<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::feed(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -869,7 +883,7 @@ pub(super) async fn handle_upload<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::upload(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1015,7 +1029,7 @@ pub(super) async fn handle_partner<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::partner(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1109,7 +1123,7 @@ pub(super) async fn handle_tls_only<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::tls_only(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1154,7 +1168,7 @@ pub(super) async fn handle_combo<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::combo(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1246,7 +1260,7 @@ pub(super) async fn handle_self_<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::self_(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1323,7 +1337,7 @@ pub(super) async fn handle_authenticate_feed<S: DefaultApi, P: rt::ProblemRender
         let response = match <S as DefaultApi>::authenticate_feed(service, ctx, request)
             .await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1393,7 +1407,7 @@ pub(super) async fn handle_build_me<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::build_me(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1470,7 +1484,7 @@ pub(super) async fn handle_partial_undeclared<S: DefaultApi, P: rt::ProblemRende
         let response = match <S as DefaultApi>::partial_undeclared(service, ctx, request)
             .await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1526,7 +1540,7 @@ pub(super) async fn handle_cookie_optional<S: DefaultApi, P: rt::ProblemRenderer
         let response = match <S as DefaultApi>::cookie_optional(service, ctx, request)
             .await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1601,7 +1615,7 @@ pub(super) async fn handle_reports<S: DefaultApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::reports(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1693,7 +1707,7 @@ pub(super) async fn handle_get_profile<S: DefaultApi, P: rt::ProblemRenderer>(
         let extra_headers = ctx.response_headers();
         let response = match <S as DefaultApi>::get_profile(service, ctx, request).await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -1774,7 +1788,7 @@ pub(super) async fn handle_update_profile<S: DefaultApi, P: rt::ProblemRenderer>
         let response = match <S as DefaultApi>::update_profile(service, ctx, request)
             .await
         {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

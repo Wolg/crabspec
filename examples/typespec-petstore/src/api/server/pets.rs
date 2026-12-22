@@ -75,20 +75,26 @@ impl IntoResponse for PetsListResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Ok { body, x_total_count } => {
-                let mut response = rt::json(StatusCode::OK, &body);
+                let mut response = rt::json_checked(StatusCode::OK, &body, |_, _| {});
                 if let Some(v) = &x_total_count {
                     rt::set_header(&mut response, "x-total-count", v);
                 }
                 response
             }
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -149,21 +155,31 @@ impl IntoResponse for PetsCreateResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Created { body, location } => {
-                let mut response = rt::json(StatusCode::CREATED, &body);
+                let mut response = rt::json_checked(
+                    StatusCode::CREATED,
+                    &body,
+                    |_, _| {},
+                );
                 {
                     let v = &location;
                     rt::set_header(&mut response, "location", v);
                 }
                 response
             }
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -219,15 +235,21 @@ impl PetsSearchResponse {
 impl IntoResponse for PetsSearchResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -294,7 +316,7 @@ impl IntoResponse for PetsReadResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Ok { body, etag } => {
-                let mut response = rt::json(StatusCode::OK, &body);
+                let mut response = rt::json_checked(StatusCode::OK, &body, |_, _| {});
                 {
                     let v = &etag;
                     rt::set_header(&mut response, "etag", v);
@@ -302,14 +324,20 @@ impl IntoResponse for PetsReadResponse {
                 response
             }
             Self::NotModified => rt::empty(StatusCode::NOT_MODIFIED),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -365,14 +393,20 @@ impl IntoResponse for PetsDeleteResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -429,15 +463,21 @@ impl PetsUpdateResponse {
 impl IntoResponse for PetsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, |_, _| {}),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -495,14 +535,20 @@ impl IntoResponse for PetsUploadPhotoResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::BadRequest(body) => rt::json(StatusCode::BAD_REQUEST, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::Conflict(body) => rt::json(StatusCode::CONFLICT, &body),
+            Self::BadRequest(body) => {
+                rt::json_checked(StatusCode::BAD_REQUEST, &body, |_, _| {})
+            }
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, |_, _| {})
+            }
+            Self::Conflict(body) => {
+                rt::json_checked(StatusCode::CONFLICT, &body, |_, _| {})
+            }
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(StatusCode::UNPROCESSABLE_ENTITY, &body, |_, _| {})
             }
             Self::InternalServerError(body) => {
-                rt::json(StatusCode::INTERNAL_SERVER_ERROR, &body)
+                rt::json_checked(StatusCode::INTERNAL_SERVER_ERROR, &body, |_, _| {})
             }
         }
     }
@@ -585,7 +631,7 @@ pub(super) async fn handle_pets_list<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::list(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -685,7 +731,7 @@ pub(super) async fn handle_pets_create<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::create(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -725,7 +771,7 @@ pub(super) async fn handle_pets_search<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::search(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -774,7 +820,7 @@ pub(super) async fn handle_pets_read<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::read(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -835,7 +881,7 @@ pub(super) async fn handle_pets_delete<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::delete(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -889,7 +935,7 @@ pub(super) async fn handle_pets_update<S: PetsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::update(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -947,7 +993,7 @@ pub(super) async fn handle_pets_upload_photo<S: PetsApi, P: rt::ProblemRenderer>
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as PetsApi>::upload_photo(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

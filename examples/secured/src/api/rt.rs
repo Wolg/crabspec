@@ -3,7 +3,8 @@
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`],
+//! [`ValidateResponses`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -1983,6 +1984,8 @@ pub enum ProblemKind {
     BodyMismatch,
     /// `422`: the body parsed but breaks the spec's constraints.
     InvalidBody,
+    /// `500`: a handler's response body breaks the spec (only with [`ValidateResponses`]).
+    InvalidResponse,
 }
 
 impl Problem {
@@ -2057,6 +2060,70 @@ fn add_challenges(response: &mut Response, challenges: &[&str]) {
 /// already), nor a `500` from a failing `Security` method.
 pub trait ProblemRenderer: Send + Sync + 'static {
     fn render(&self, problem: Problem) -> Response;
+
+    /// Whether handlers' JSON response bodies are checked against the spec before they are
+    /// sent; one that fails is replaced by a `500` [`ProblemKind::InvalidResponse`]. Off by
+    /// default: wrap the renderer in [`ValidateResponses`] (in tests, or in staging).
+    fn validate_responses(&self) -> bool {
+        false
+    }
+}
+
+/// Turns on response validation for a renderer: `router_with_problems(app,
+/// rt::ValidateResponses(rt::DefaultRenderer))`. A handler's JSON body that breaks the spec
+/// (a missing required field can't happen in Rust, but a `maxLength`, a `pattern` or an
+/// `enum` in a string can) is answered with a `500` listing what is wrong, rendered by `R`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateResponses<R>(pub R);
+
+impl<R: ProblemRenderer> ProblemRenderer for ValidateResponses<R> {
+    fn render(&self, problem: Problem) -> Response {
+        self.0.render(problem)
+    }
+
+    fn validate_responses(&self) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// While a response is built with validation on: the errors found in its body.
+    static RESPONSE_ERRORS: std::cell::RefCell<Option<Vec<ValidationError>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds a handler's response, checking its JSON body when the renderer asks for it.
+#[doc(hidden)]
+pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -> Response) -> Response {
+    if !renderer.validate_responses() {
+        return build();
+    }
+    let previous = RESPONSE_ERRORS.with(|e| e.borrow_mut().replace(Vec::new()));
+    let response = build();
+    let errors = RESPONSE_ERRORS.with(|e| std::mem::replace(&mut *e.borrow_mut(), previous)).unwrap_or_default();
+    if errors.is_empty() {
+        return response;
+    }
+    let mut problem = Problem::new(ProblemKind::InvalidResponse, StatusCode::INTERNAL_SERVER_ERROR, "response body failed validation");
+    problem.errors = errors;
+    reject(renderer, problem)
+}
+
+/// A JSON response, its body checked when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let before = errors.len();
+            check(body, errors);
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
+    json(status, body)
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
