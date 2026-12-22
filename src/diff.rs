@@ -508,6 +508,8 @@ impl<'a> Differ<'a> {
                                 ncontent.get("schema").unwrap_or(&ANY),
                             ) && (content.get("schema").is_some()
                                 || ncontent.get("schema").is_some())
+                                // A raw body (CSV, images) is bytes whatever its schema says.
+                                && media_kind(media) != "other"
                             {
                                 self.schema(
                                     op,
@@ -596,6 +598,8 @@ impl<'a> Differ<'a> {
                             ncontent.get("schema").unwrap_or(&ANY),
                         ) && (content.get("schema").is_some()
                             || ncontent.get("schema").is_some())
+                            // A raw body (CSV, images) is bytes whatever its schema says.
+                            && media_kind(media) != "other"
                         {
                             self.schema(
                                 op,
@@ -1222,6 +1226,21 @@ fn normalized(doc: &Value, v: &Value) -> (Value, bool) {
         let (next, null) = strip_null(&flatten(doc, &with_siblings(doc, &schema)));
         schema = next;
         nullable |= null;
+    }
+    // OpenAPI 3.0's `minimum: 0, exclusiveMinimum: true` is 3.1's `exclusiveMinimum: 0`.
+    if let Value::Object(map) = &mut schema {
+        for (bound, exclusive) in [
+            ("minimum", "exclusiveMinimum"),
+            ("maximum", "exclusiveMaximum"),
+        ] {
+            if map.get(exclusive) == Some(&Value::Bool(true))
+                && let Some(value) = map.remove(bound)
+            {
+                map.insert(exclusive.to_string(), value);
+            } else if map.get(exclusive) == Some(&Value::Bool(false)) {
+                map.remove(exclusive);
+            }
+        }
     }
     (schema, nullable)
 }
