@@ -5,10 +5,10 @@ Full reference: https://crabspec.wolg.dev/docs/cli. Every command accepts `--for
 ## Commands
 
 ```text
-crabspec generate [SPEC] -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--check | --dry-run] [--strict] [--report <PATH>] [--format <FORMAT>]
-crabspec check [DIR] [--strict] [--report <PATH>] [--format <FORMAT>]
-crabspec scaffold <SPEC> -o <OUT> [--api <PATH>] [--handlers <MANIFEST>] [--dry-run] [--format <FORMAT>]
-crabspec handlers [SPEC] [--manifest <MANIFEST>] [--check | --dry-run] [--format <FORMAT>]
+crabspec generate [SPEC] -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--tag <TAG>]... [--operation <ID>]... [--check | --dry-run] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
+crabspec check [DIR] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
+crabspec scaffold <SPEC | DIR> -o <OUT> [--api <PATH>] [--handlers <MANIFEST>] [--tag <TAG>]... [--operation <ID>]... [--dry-run] [--format <FORMAT>]
+crabspec handlers [SPEC] [--manifest <MANIFEST>] [--tag <TAG>]... [--operation <ID>]... [--check | --dry-run] [--format <FORMAT>]
 crabspec operations <SOURCE> [--tag <TAG>] [--operation <ID>] [--handlers <DIR>] [--format <FORMAT>]
 crabspec explain [CODE] [--format <FORMAT>]
 crabspec skill install [--claude] [--agents] [--user] [--force] [--dry-run] [--format <FORMAT>]
@@ -18,7 +18,9 @@ crabspec skill print
 
 - `generate`: without `SPEC`, uses the spec and options in `OUT/crabspec.json`; flags that contradict it exit 2. `--check` exits 1 when stale; `--dry-run` reports what would change.
 - `check`: `generate --check -o DIR` with the recorded options. `DIR` defaults to `.`.
-- `scaffold`: creates handler files that don't exist; lists methods missing from existing ones.
+- `scaffold`: creates handler files that don't exist; lists methods missing from existing ones. Given the generated directory, it scaffolds the operations that directory was generated with.
+- `--tag`/`--operation` (repeatable): generate only those operations and the schemas they use. Recorded in `crabspec.json`, so `check`, `generate -o`, `operations DIR` and `scaffold DIR` follow it. Unknown names exit 2 and list the valid ones.
+- `--baseline FILE`: a file written by `--report`. With `--strict`, only diagnostics not in it fail (matched by code, impact, file, pointer and message). Don't add entries to a baseline to make `--strict` pass unless the user agrees: fix the spec instead.
 - `operations`: `SOURCE` is a spec or a generated directory. `--handlers` reports `implemented`, `stub`, `missing` or `unknown` per operation.
 - `explain`: a diagnostic code's cause, fix and example; without a code, the list.
 - `skill install`: writes this skill to `.claude/skills/crabspec/` and `.agents/skills/crabspec/` (or only one with `--claude`/`--agents`; under your home with `--user`; into `DIR/crabspec/` with `--dir`). Files edited since installation are kept unless `--force`.

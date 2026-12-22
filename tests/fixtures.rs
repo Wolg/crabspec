@@ -25,9 +25,13 @@ fn generate_and_check(fixture: &str) {
 fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) {
     // Loaded like the CLI does: `$ref`s to other files are followed.
     let spec = crabspec::Spec::load(spec_path).unwrap();
+    generate_and_check_spec(fixture, &spec, format_types);
+}
+
+fn generate_and_check_spec(fixture: &str, spec: &crabspec::Spec, format_types: &str) {
     let crate_name = fixture.replace('-', "_");
     let output = crabspec::generate_spec(
-        &spec,
+        spec,
         &crabspec::Options {
             crate_name,
             module_only: false,
@@ -51,7 +55,7 @@ fn generate_and_check_file(fixture: &str, spec_path: &Path, format_types: &str) 
     }
     // The scaffold must compile against the generated code too, for every spec shape.
     let handlers = crabspec::scaffold_spec(
-        &spec,
+        spec,
         &crabspec::ScaffoldOptions {
             api_path: "crate".into(),
             handlers: None,
@@ -118,6 +122,20 @@ fn petstore_compiles() {
 #[test]
 fn torture_compiles() {
     generate_and_check("torture");
+}
+
+/// Part of a spec (`--tag`, `--operation`) compiles with its scaffold: every schema the
+/// selected operations need is kept.
+#[test]
+fn a_selection_compiles() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut spec = crabspec::Spec::load(&root.join("tests/fixtures/torture.yaml")).unwrap();
+    spec.select(&crabspec::Selection {
+        tags: vec!["pets".into()],
+        operations: vec!["search".into()],
+    })
+    .unwrap();
+    generate_and_check_spec("torture-selected", &spec, "");
 }
 
 #[test]

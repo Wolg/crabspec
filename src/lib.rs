@@ -21,6 +21,7 @@ mod registry;
 mod rt_formats;
 mod scaffold;
 mod security;
+mod select;
 mod shape;
 mod spec;
 mod typed;
@@ -34,6 +35,7 @@ pub use ir::{DateCrate, FormatTypes};
 use proc_macro2::TokenStream;
 pub use registry::{CodeInfo, diagnostic_code, diagnostic_codes, diagnostics_table};
 pub use scaffold::{ScaffoldFile, ScaffoldOptions};
+pub use select::Selection;
 use serde_json::Value;
 
 /// The runtime support copied into every generated crate: validation and serde helpers for
@@ -176,70 +178,125 @@ fn lower_parts(
 /// a positive number can't be satisfied sensibly (JSON Schema requires it to be > 0): it is
 /// dropped with a warning too.
 fn drop_unsupported_constraints(api: &mut ir::Api) {
-    fn check(
-        c: &mut ir::Constraints,
-        warned: &mut std::collections::BTreeSet<String>,
-        warnings: &mut Vec<crate::diagnostics::Diagnostic>,
+    /// Each dropped constraint once, in the order first found, with the places that use it
+    /// (`Pet.name`): the message changes when another place uses it, so a `--baseline` that
+    /// accepted it doesn't accept the new place too.
+    type Dropped = indexmap::IndexMap<String, (crate::diagnostics::Diagnostic, Vec<String>)>;
+    fn note(
+        dropped: &mut Dropped,
+        key: String,
+        place: &str,
+        diagnostic: impl FnOnce() -> crate::diagnostics::Diagnostic,
     ) {
+        let entry = dropped
+            .entry(key)
+            .or_insert_with(|| (diagnostic(), Vec::new()));
+        if !entry.1.iter().any(|p| p == place) {
+            entry.1.push(place.to_string());
+        }
+    }
+    fn check(c: &mut ir::Constraints, place: &str, dropped: &mut Dropped) {
         c.patterns.retain(|pattern| match ecma::translate(pattern) {
             Ok(_) => true,
             Err(reason) => {
-                if warned.insert(pattern.clone()) {
-                    warnings.push(crate::diagnostics::Diagnostic::new("pattern-unsupported", crate::diagnostics::Impact::IgnoredConstraint, format!("pattern `{pattern}` can't be checked in Rust ({reason}); it is not enforced")));
-                }
+                note(dropped, pattern.clone(), place, || crate::diagnostics::Diagnostic::new("pattern-unsupported", crate::diagnostics::Impact::IgnoredConstraint, format!("pattern `{pattern}` can't be checked in Rust ({reason}); it is not enforced")));
                 false
             }
         });
         c.multiple_of.retain(|d| {
             let divisor = d.value;
             let ok = divisor.is_finite() && divisor > 0.0 && d.exact.is_none_or(|n| n > 0);
-            if !ok && warned.insert(format!("multipleOf {divisor}")) {
-                let shown = if divisor.is_nan() {
-                    "a non-number".to_string()
-                } else {
-                    divisor.to_string()
-                };
-                warnings.push(crate::diagnostics::Diagnostic::new(
-                    "multiple-of-invalid",
-                    crate::diagnostics::Impact::IgnoredConstraint,
-                    format!("`multipleOf: {shown}` isn't a positive number; it is not enforced"),
-                ));
+            if !ok {
+                note(dropped, format!("multipleOf {divisor}"), place, || {
+                    let shown = if divisor.is_nan() {
+                        "a non-number".to_string()
+                    } else {
+                        divisor.to_string()
+                    };
+                    crate::diagnostics::Diagnostic::new(
+                        "multiple-of-invalid",
+                        crate::diagnostics::Impact::IgnoredConstraint,
+                        format!(
+                            "`multipleOf: {shown}` isn't a positive number; it is not enforced"
+                        ),
+                    )
+                });
             }
             ok
         });
         if let Some(items) = &mut c.items {
-            check(items, warned, warnings);
+            check(items, &format!("{place}[]"), dropped);
         }
     }
-    let mut warned = std::collections::BTreeSet::new();
-    let mut warnings = std::mem::take(&mut api.warnings);
-    for model in api.models.values_mut() {
+    let mut dropped = Dropped::new();
+    for (name, model) in api.models.iter_mut() {
         match &mut model.kind {
             ir::ModelKind::Struct {
                 fields,
                 additional_constraints,
                 ..
             } => {
-                fields
-                    .iter_mut()
-                    .for_each(|f| check(&mut f.constraints, &mut warned, &mut warnings));
-                check(additional_constraints, &mut warned, &mut warnings);
+                for f in fields.iter_mut() {
+                    check(
+                        &mut f.constraints,
+                        &format!("{name}.{}", f.wire),
+                        &mut dropped,
+                    );
+                }
+                check(additional_constraints, &format!("{name}.*"), &mut dropped);
             }
-            ir::ModelKind::Untagged { variants } => variants
-                .iter_mut()
-                .for_each(|v| check(&mut v.constraints, &mut warned, &mut warnings)),
+            ir::ModelKind::Untagged { variants } => {
+                for v in variants.iter_mut() {
+                    check(
+                        &mut v.constraints,
+                        &format!("{name}::{}", v.ident),
+                        &mut dropped,
+                    );
+                }
+            }
             _ => {}
         }
     }
     for op in &mut api.operations {
-        op.params
-            .iter_mut()
-            .for_each(|p| check(&mut p.constraints, &mut warned, &mut warnings));
+        for p in op.params.iter_mut() {
+            let location = match p.location {
+                ir::ParamLocation::Path => "path",
+                ir::ParamLocation::Query => "query",
+                ir::ParamLocation::Header => "header",
+                ir::ParamLocation::Cookie => "cookie",
+            };
+            let place = format!("{} {location} parameter `{}`", op.type_prefix, p.wire);
+            check(&mut p.constraints, &place, &mut dropped);
+        }
         if let Some(body) = &mut op.body {
-            check(&mut body.constraints, &mut warned, &mut warnings);
+            let place = format!("{} body", op.type_prefix);
+            check(&mut body.constraints, &place, &mut dropped);
         }
     }
-    api.warnings = warnings;
+    const SHOWN: usize = 10;
+    for (_, (mut diagnostic, places)) in dropped {
+        let mut list = places
+            .iter()
+            .take(SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if places.len() > SHOWN {
+            // The rest by a hash, so the message still changes when one of them does.
+            let hash = places.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, place| {
+                place
+                    .bytes()
+                    .chain([0])
+                    .fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+            });
+            list.push_str(&format!(
+                " and {} more, set {hash:016x}",
+                places.len() - SHOWN
+            ));
+        }
+        diagnostic.message.push_str(&format!(" (in {list})"));
+        api.warnings.push(diagnostic);
+    }
 }
 
 /// Whether generated code needs the `regex` crate.
@@ -690,6 +747,33 @@ mod tests {
             .into_iter()
             .map(|d| (d.code, d.pointer))
             .collect()
+    }
+
+    /// A dropped pattern is reported once, naming the places that use it, so a baseline that
+    /// accepted it doesn't accept a new place.
+    #[test]
+    fn dropped_constraints_count_their_places() {
+        let spec = |places: usize| {
+            let fields: String = (0..places)
+                .map(|i| format!("          f{i}: {{ type: string, pattern: '(?=a)a' }}\n"))
+                .collect();
+            format!(
+                "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths: {{}}\ncomponents:\n  schemas:\n    S:\n      type: object\n      properties:\n{fields}"
+            )
+        };
+        let message = |places| {
+            let api = super::lower(&super::spec::load(&spec(places)).unwrap());
+            let found: Vec<String> = api
+                .warnings
+                .iter()
+                .filter(|d| d.code == "pattern-unsupported")
+                .map(|d| d.message.clone())
+                .collect();
+            assert_eq!(found.len(), 1, "{found:?}");
+            found[0].clone()
+        };
+        assert!(message(1).ends_with("(in S.f0)"), "{}", message(1));
+        assert!(message(2).ends_with("(in S.f0, S.f1)"), "{}", message(2));
     }
 
     #[test]

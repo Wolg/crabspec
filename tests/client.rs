@@ -334,6 +334,11 @@ impl ItemsApi for App {
             "missing" => GetItemResponse::not_found(error("no such item")),
             "teapot" => GetItemResponse::client_error(StatusCode::IM_A_TEAPOT, error("short and stout")),
             "boom" => GetItemResponse::other(StatusCode::BAD_GATEWAY, error("upstream")),
+            // Statuses that belong to another response: a client would misread them.
+            "default-as-ok" => GetItemResponse::other(StatusCode::OK, error("shadow")),
+            "default-as-range" => GetItemResponse::other(StatusCode::IM_A_TEAPOT, error("shadow")),
+            "range-as-exact" => GetItemResponse::client_error(StatusCode::NOT_FOUND, error("shadow")),
+            "range-outside" => GetItemResponse::client_error(StatusCode::OK, error("shadow")),
             _ => GetItemResponse::ok(
                 Echo {
                     id: request.item_id,
@@ -519,6 +524,17 @@ async fn statuses_codes_ranges_and_default() {
             assert_eq!(body.message, "upstream");
         }
         other => panic!("{other:?}"),
+    }
+    // Exact codes win over ranges, and ranges over `default`, on both sides: a handler that
+    // picks another response's status sends an empty 500 instead of a body the client misreads.
+    for id in ["default-as-ok", "default-as-range", "range-as-exact", "range-outside"] {
+        match client.items().get_item(get(id)).await {
+            Err(ClientError::Decode { status, body, .. }) => {
+                assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{id}");
+                assert!(body.is_empty(), "{id}");
+            }
+            other => panic!("{id}: {other:?}"),
+        }
     }
     // A 501 the operation doesn't declare, with the body kept.
     match client.items().unexpected(UnexpectedRequest { call: Some("c".into()), response: None }).await {

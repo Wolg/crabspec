@@ -42,6 +42,9 @@ enum Command {
         /// Write the diagnostics as JSON to this file (`-` for stdout).
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
+        /// Accepted diagnostics (a `--report` file): `--strict` fails only on others.
+        #[arg(long, value_name = "PATH")]
+        baseline: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
@@ -49,7 +52,8 @@ enum Command {
     /// `impl Security` that rejects everything until written, and an AGENTS.md. Existing
     /// files are never overwritten; for those, the methods the spec added are listed instead.
     Scaffold {
-        /// OpenAPI document (YAML or JSON), the same one passed to `crabspec generate`.
+        /// OpenAPI document (YAML or JSON), the same one passed to `crabspec generate`; or the
+        /// generated directory (one with a `crabspec.json`), for its spec and `--tag`s.
         spec: PathBuf,
         /// Output directory, e.g. `src/handlers`.
         #[arg(short, long)]
@@ -61,6 +65,8 @@ enum Command {
         /// generator get a one-line delegate to the generated function instead of a stub.
         #[arg(long, value_name = "MANIFEST")]
         handlers: Option<PathBuf>,
+        #[command(flatten)]
+        select: SelectArgs,
         /// Report what would be created and which methods are missing; write nothing.
         #[arg(long)]
         dry_run: bool,
@@ -106,6 +112,10 @@ enum Command {
         /// The handlers manifest.
         #[arg(long, default_value = "crabspec.handlers.yaml")]
         manifest: PathBuf,
+        /// Only the operations of these tags or ids, as given to `generate`: the manifest's
+        /// other operations are skipped.
+        #[command(flatten)]
+        select: SelectArgs,
         /// Fail instead of writing if the generated files differ from what is on disk (for CI).
         #[arg(long)]
         check: bool,
@@ -148,6 +158,28 @@ enum SkillCommand {
     Print,
 }
 
+/// `--tag` and `--operation`: generate part of the spec.
+#[derive(clap::Args, Clone, Default)]
+struct SelectArgs {
+    /// Only operations with this tag (repeatable; case ignored), and the schemas they use.
+    /// Recorded in `crabspec.json`.
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// Only this operation, by operationId or Rust method name (repeatable). Combines with
+    /// `--tag`: an operation either picks is generated.
+    #[arg(long = "operation", value_name = "ID")]
+    operations: Vec<String>,
+}
+
+impl SelectArgs {
+    fn selection(&self) -> crabspec::Selection {
+        crabspec::Selection {
+            tags: self.tags.clone(),
+            operations: self.operations.clone(),
+        }
+    }
+}
+
 #[derive(clap::Args)]
 struct GenerateArgs {
     /// OpenAPI document (YAML or JSON). TypeSpec users: point this at `tsp compile` output.
@@ -183,6 +215,8 @@ struct GenerateArgs {
     /// `reqwest`, `http` and `bytes` instead.
     #[arg(long, conflicts_with = "client")]
     client_only: bool,
+    #[command(flatten)]
+    select: SelectArgs,
     /// Fail (exit 3), writing nothing, if any diagnostic weakens the contract (an ignored
     /// constraint, a lost type, valid input rejected or a skipped operation).
     #[arg(long)]
@@ -191,6 +225,10 @@ struct GenerateArgs {
     /// this file (`-` for stdout). Written even when `--strict` or `--check` fails.
     #[arg(long, value_name = "PATH")]
     report: Option<PathBuf>,
+    /// Diagnostics you have accepted: a file `--report` wrote. With `--strict`, only
+    /// diagnostics not in it fail (the same code, impact, file, pointer and message, once each).
+    #[arg(long, value_name = "PATH")]
+    baseline: Option<PathBuf>,
     /// `human` (default) or `json`: one versioned JSON object on stdout.
     #[arg(long, value_enum, default_value_t = Format::Human)]
     format: Format,
@@ -290,10 +328,34 @@ fn mode(check: bool, dry_run: bool) -> &'static str {
     }
 }
 
+/// Cuts `spec` down to `selection`, returning the operation ids it left out, which a handlers
+/// manifest for the whole spec may name.
+fn select_spec(
+    spec: &mut crabspec::Spec,
+    selection: &crabspec::Selection,
+) -> Res<BTreeSet<String>> {
+    if selection.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let all = crabspec::operations_spec(spec);
+    spec.select(selection)
+        .map_err(|e| usage(format!("{e:#}")))?;
+    let kept: BTreeSet<String> = crabspec::operations_spec(spec)
+        .into_iter()
+        .map(|op| op.operation_id)
+        .collect();
+    Ok(all
+        .into_iter()
+        .map(|op| op.operation_id)
+        .filter(|id| !kept.contains(id))
+        .collect())
+}
+
 /// `crabspec handlers`: runs every generator first, so nothing is written unless all succeed.
 fn handlers(
     spec: Option<PathBuf>,
     manifest_path: &Path,
+    select: SelectArgs,
     check: bool,
     dry_run: bool,
     format: Format,
@@ -301,7 +363,7 @@ fn handlers(
     let human = format == Format::Human;
     let mut outcome = Outcome::new("handlers");
     outcome.mode = Some(mode(check, dry_run));
-    let manifest = read_handlers_manifest(manifest_path)?;
+    let mut manifest = read_handlers_manifest(manifest_path)?;
     let base = manifest_path.parent().unwrap_or(Path::new(""));
     let spec = match (spec, &manifest.spec) {
         (Some(spec), _) => spec,
@@ -313,7 +375,9 @@ fn handlers(
             )));
         }
     };
-    let spec = load_spec(&spec, format, &mut outcome)?;
+    let mut spec = load_spec(&spec, format, &mut outcome)?;
+    let left_out = select_spec(&mut spec, &select.selection())?;
+    manifest.forget_operations(|id| left_out.contains(id));
     let outputs = crabspec::handlers_spec(&spec, &manifest).or_invalid()?;
     let mut plans = Vec::new();
     for output in &outputs {
@@ -433,6 +497,7 @@ struct Settings {
     format_types: crabspec::FormatTypes,
     client: bool,
     client_only: bool,
+    selection: crabspec::Selection,
 }
 
 /// Flags given with a `crabspec.json`-driven run must agree with it.
@@ -446,6 +511,10 @@ fn manifest_conflicts(args: &GenerateArgs, recorded: &Recorded) -> Res<()> {
     }
     if args.client_only && !recorded.client_only {
         conflicts.push("--client-only".into());
+    }
+    let selection = args.select.selection();
+    if !selection.is_empty() && selection != recorded.selection() {
+        conflicts.push(manifest::selection_flags(&selection).trim().to_string());
     }
     if let Some(name) = &args.name
         && recorded.name.as_ref() != Some(name)
@@ -495,7 +564,7 @@ fn default_crate_name(out: &Path) -> String {
 
 /// The commands written into the generated AGENTS.md: relative to the project root, never
 /// absolute.
-fn agents_commands(out: &Path, spec: &Path, flags: &str) -> Option<String> {
+fn agents_commands(out: &Path, spec: &Path, flags: &str, selected: bool) -> Option<String> {
     let anchor = Anchor::for_dir(out);
     let out_arg = anchor.arg(out)?;
     let mut lines = vec![
@@ -511,6 +580,11 @@ fn agents_commands(out: &Path, spec: &Path, flags: &str) -> Option<String> {
     lines.push(format!(
         "crabspec operations {out_arg} [--tag <tag>] [--handlers <dir>]  # where each operation is"
     ));
+    if selected {
+        lines.push(format!(
+            "crabspec scaffold {out_arg} -o <handlers dir>  # stubs for just the operations generated here (part of the spec)"
+        ));
+    }
     lines.push("crabspec explain <code>  # what a warning means, how to fix the spec".into());
     lines.push("cargo build && cargo test".into());
     Some(lines.join("\n"))
@@ -537,6 +611,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                 format_types: args.format_types.unwrap_or_default(),
                 client: args.client,
                 client_only: args.client_only,
+                selection: args.select.selection(),
             },
             false,
         ),
@@ -552,6 +627,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                     format_types,
                     client: recorded.client,
                     client_only: recorded.client_only,
+                    selection: recorded.selection(),
                 },
                 true,
             )
@@ -565,7 +641,15 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
             )));
         }
     };
-    let loaded = load_spec(&spec_path, format, &mut outcome)?;
+    let baseline = args
+        .baseline
+        .as_deref()
+        .map(cli::baseline::Baseline::read)
+        .transpose()?;
+    let mut loaded = load_spec(&spec_path, format, &mut outcome)?;
+    loaded
+        .select(&settings.selection)
+        .map_err(|e| usage(format!("{e:#}")))?;
     let crate_name = settings
         .name
         .clone()
@@ -587,6 +671,8 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         format_types: format_arg.clone(),
         client: settings.client,
         client_only: settings.client_only,
+        tags: settings.selection.tags.clone(),
+        operations: settings.selection.operations.clone(),
     };
     // For `next` hints: relative to the working directory, never absolute.
     let regenerate = if from_manifest {
@@ -604,7 +690,12 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         &crabspec::Options {
             crate_name,
             module_only: settings.module,
-            command: agents_commands(&out, &spec_path, &recorded.flags()),
+            command: agents_commands(
+                &out,
+                &spec_path,
+                &recorded.flags(),
+                !settings.selection.is_empty(),
+            ),
             format_types: settings.format_types,
             client: settings.client,
             client_only: settings.client_only,
@@ -624,16 +715,47 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
     };
     files::legacy_conflicts(&base).or_invalid()?;
     let leftovers = files::stale_files(&out, &base, &generated)?;
-    if human {
-        for diagnostic in &output.diagnostics {
-            eprintln!("warning: {}", diagnostic.message);
-        }
-    }
     outcome.diagnostics = output
         .diagnostics
         .iter()
         .map(crabspec::Diagnostic::to_json)
         .collect();
+    let accepted = match &baseline {
+        Some(baseline) => {
+            let comparison = baseline.compare(&outcome.diagnostics);
+            for (json, accepted) in outcome.diagnostics.iter_mut().zip(&comparison.accepted) {
+                json["baselined"] = serde_json::json!(accepted);
+            }
+            let count = comparison.accepted.iter().filter(|a| **a).count();
+            outcome.data.insert(
+                "baseline".into(),
+                serde_json::json!({
+                    "accepted": count,
+                    "new": comparison.accepted.len() - count,
+                    "resolved": comparison.resolved,
+                }),
+            );
+            if comparison.resolved > 0 {
+                outcome.next.push(format!(
+                    "{} baseline entr{} no longer occur (fixed, or changed): re-record the baseline with `--report <file>`",
+                    comparison.resolved,
+                    if comparison.resolved == 1 { "y" } else { "ies" }
+                ));
+            }
+            comparison.accepted
+        }
+        None => vec![false; output.diagnostics.len()],
+    };
+    if human {
+        for (diagnostic, accepted) in output.diagnostics.iter().zip(&accepted) {
+            let label = if *accepted {
+                "warning (baselined)"
+            } else {
+                "warning"
+            };
+            eprintln!("{label}: {}", diagnostic.message);
+        }
+    }
     if let Some(report) = &args.report {
         let json = crabspec::report_json(&output.diagnostics);
         if report.as_os_str() == "-" {
@@ -643,15 +765,19 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                 .map_err(|e| anyhow::anyhow!("writing {}: {e}", report.display()))?;
         }
     }
+    // Contract losses the baseline doesn't accept.
     let losses: Vec<&crabspec::Diagnostic> = output
         .diagnostics
         .iter()
-        .filter(|d| d.impact.is_contract_loss())
+        .zip(&accepted)
+        .filter(|(d, accepted)| d.impact.is_contract_loss() && !**accepted)
+        .map(|(d, _)| d)
         .collect();
     if !losses.is_empty() {
         let codes: BTreeSet<&str> = losses.iter().map(|d| d.code).collect();
+        let new = if baseline.is_some() { " new" } else { "" };
         outcome.next.push(format!(
-            "{} diagnostic(s) weaken the contract ({}): see `crabspec explain <code>`, then fix the spec, not the generated code",
+            "{}{new} diagnostic(s) weaken the contract ({}): see `crabspec explain <code>`, then fix the spec, not the generated code",
             losses.len(),
             codes.into_iter().collect::<Vec<_>>().join(", ")
         ));
@@ -660,8 +786,9 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         outcome.exit = Exit::Rejected;
         if human {
             eprintln!(
-                "error: --strict: {} diagnostic(s) weaken the contract; nothing was written",
-                losses.len()
+                "error: --strict: {} {}diagnostic(s) weaken the contract; nothing was written",
+                losses.len(),
+                if baseline.is_some() { "new " } else { "" }
             );
         }
         return Ok(outcome);
@@ -818,18 +945,51 @@ fn scaffold(
     out: PathBuf,
     api: String,
     handlers: Option<PathBuf>,
+    select: SelectArgs,
     dry_run: bool,
     format: Format,
 ) -> Res<Outcome> {
     let human = format == Format::Human;
     let mut outcome = Outcome::new("scaffold");
     outcome.mode = Some(mode(false, dry_run));
-    let loaded = load_spec(&spec, format, &mut outcome)?;
+    let given = select.selection();
+    // A generated directory: its spec, and the operations it was generated with.
+    let (spec_path, selection) = if spec.is_dir() {
+        let Some(recorded) = manifest::read(&spec).or_invalid()? else {
+            return Err(invalid(format!(
+                "{} has no {}: pass the spec, or a directory `crabspec generate` wrote",
+                spec.display(),
+                manifest::FILE
+            )));
+        };
+        if !given.is_empty() && given != recorded.selection() {
+            return Err(usage(format!(
+                "`{}` contradicts {}, which records{}; pass the spec instead to scaffold other operations",
+                manifest::selection_flags(&given).trim(),
+                spec.join(manifest::FILE).display(),
+                match manifest::selection_flags(&recorded.selection()) {
+                    flags if flags.is_empty() => " every operation".to_string(),
+                    flags => format!(" `{}`", flags.trim()),
+                }
+            )));
+        }
+        (spec.join(&recorded.spec), recorded.selection())
+    } else {
+        (spec.clone(), given)
+    };
+    let mut loaded = load_spec(&spec_path, format, &mut outcome)?;
+    // Operations a selection leaves out, for the handlers manifest.
+    let left_out = select_spec(&mut loaded, &selection)?;
     let anchor = Anchor::for_dir(&out);
     let mut command = match (anchor.arg(&spec), anchor.arg(&out)) {
         (Some(spec), Some(out)) => Some(format!("crabspec scaffold {spec} -o {out}")),
         _ => None,
     };
+    if !spec.is_dir()
+        && let Some(command) = &mut command
+    {
+        command.push_str(&manifest::selection_flags(&selection));
+    }
     if api != "crate::api"
         && let Some(command) = &mut command
     {
@@ -838,7 +998,8 @@ fn scaffold(
     let manifest = match &handlers {
         Some(path) => {
             command = command.and_then(|c| Some(format!("{c} --handlers {}", anchor.arg(path)?)));
-            let manifest = read_handlers_manifest(path)?;
+            let mut manifest = read_handlers_manifest(path)?;
+            manifest.forget_operations(|id| left_out.contains(id));
             let base = path.parent().unwrap_or(Path::new(""));
             for (name, generator_out) in manifest.outputs() {
                 let (a, b) = (
@@ -954,6 +1115,7 @@ fn run(command: Command) -> Res<Outcome> {
             dir,
             strict,
             report,
+            baseline,
             format,
         } => {
             let mut outcome = generate(GenerateArgs {
@@ -965,9 +1127,11 @@ fn run(command: Command) -> Res<Outcome> {
                 dry_run: false,
                 format_types: None,
                 client: false,
+                select: SelectArgs::default(),
                 client_only: false,
                 strict,
                 report,
+                baseline,
                 format,
             })?;
             outcome.command = "check";
@@ -976,18 +1140,20 @@ fn run(command: Command) -> Res<Outcome> {
         Command::Handlers {
             spec,
             manifest,
+            select,
             check,
             dry_run,
             format,
-        } => handlers(spec, &manifest, check, dry_run, format),
+        } => handlers(spec, &manifest, select, check, dry_run, format),
         Command::Scaffold {
             spec,
             out,
             api,
             handlers,
+            select,
             dry_run,
             format,
-        } => scaffold(spec, out, api, handlers, dry_run, format),
+        } => scaffold(spec, out, api, handlers, select, dry_run, format),
         Command::Explain { code, format } => cli::query::explain(code, format),
         Command::Skill { action } => match action {
             SkillCommand::Install {

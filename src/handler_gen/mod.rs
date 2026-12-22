@@ -338,6 +338,12 @@ impl Manifest {
         })
     }
 
+    /// Forgets the operations `drop` picks: those a `--tag`/`--operation` selection leaves
+    /// out, so they aren't reported as missing from the spec.
+    pub fn forget_operations(&mut self, drop: impl Fn(&str) -> bool) {
+        self.operations.retain(|id, _| !drop(id));
+    }
+
     /// `(name, out)` of every generator, in manifest order.
     pub fn outputs(&self) -> Vec<(String, String)> {
         self.generators

@@ -184,7 +184,7 @@ pub(crate) fn op_types(op: &Operation, raw_body: &TokenStream) -> TokenStream {
 /// `impl IntoResponse` for `op`'s response enum.
 fn into_response(op: &Operation, models: &Models) -> TokenStream {
     let response = response_name(op);
-    let arms = op.responses.iter().map(|r| response_arm(r, models));
+    let arms = op.responses.iter().map(|r| response_arm(op, r, models));
     quote! {
         impl IntoResponse for #response {
             fn into_response(self) -> Response {
@@ -368,9 +368,15 @@ fn response_variant(r: &Response, raw_body: &TokenStream) -> TokenStream {
     match r.status {
         Status::Code(code) => doc = format!("`{code}` {doc}"),
         Status::Range(class) => {
-            doc = format!("`{class}XX` {doc} (the status must be in this range, or a 500 is sent)")
+            doc = format!(
+                "`{class}XX` {doc} (the status must be in this range and not one another response declares, or an empty 500 is sent)"
+            )
         }
-        Status::Default => doc = format!("Any other status. {doc}"),
+        Status::Default => {
+            doc = format!(
+                "Any other status. {doc} (a status another response declares sends an empty 500)"
+            )
+        }
     }
     let doc = doc_attr(&Some(doc));
     let fixed = matches!(r.status, Status::Code(_));
@@ -407,8 +413,35 @@ fn status_expr(r: &Response) -> TokenStream {
         Status::Code(code) => {
             quote!(StatusCode::from_u16(#code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
         }
-        Status::Range(class) => quote!(rt::in_class(status, #class)),
-        Status::Default => quote!(status),
+        // Checked by `status_guard`, which rebinds `status`.
+        Status::Range(_) | Status::Default => quote!(status),
+    }
+}
+
+/// For a range or `default` response: `let Some(status) = ... else { return 500 };`, so the
+/// status sent is one a client reads back as this response. Exact codes win over ranges, and
+/// ranges over `default`, the order clients match in.
+fn status_guard(op: &Operation, r: &Response) -> TokenStream {
+    let class = match r.status {
+        Status::Code(_) => return quote!(),
+        Status::Range(class) => class,
+        Status::Default => 0,
+    };
+    let exact = op.responses.iter().filter_map(|other| match other.status {
+        Status::Code(code) => Some(proc_macro2::Literal::u16_unsuffixed(code)),
+        _ => None,
+    });
+    let ranges = op.responses.iter().filter_map(|other| match other.status {
+        Status::Range(c) if r.status == Status::Default => {
+            Some(proc_macro2::Literal::u16_unsuffixed(c))
+        }
+        _ => None,
+    });
+    let class = proc_macro2::Literal::u16_unsuffixed(class);
+    quote! {
+        let Some(status) = rt::declared_status(status, #class, &[#(#exact),*], &[#(#ranges),*]) else {
+            return rt::empty(StatusCode::INTERNAL_SERVER_ERROR);
+        };
     }
 }
 
@@ -425,9 +458,10 @@ pub(crate) fn is_display(ty: &Ty, models: &Models) -> bool {
     }
 }
 
-fn response_arm(r: &Response, models: &Models) -> TokenStream {
+fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
     let name = ident(&r.variant);
     let status = status_expr(r);
+    let guard = status_guard(op, r);
     let build = match &r.body {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
             // Typed formats (`--format-types`) are written through `rt::Wire`.
@@ -480,11 +514,15 @@ fn response_arm(r: &Response, models: &Models) -> TokenStream {
             quote!(if let Some(v) = &#var { rt::set_header(&mut response, #wire, #value); })
         }
     });
-    if r.headers.is_empty() {
+    if r.headers.is_empty() && fixed {
         return quote!(Self::#name { #status_bind #body_bind } => #build,);
+    }
+    if r.headers.is_empty() {
+        return quote!(Self::#name { #status_bind #body_bind } => { #guard #build });
     }
     quote! {
         Self::#name { #status_bind #body_bind #(#header_binds,)* } => {
+            #guard
             let mut response = #build;
             #(#sets)*
             response

@@ -1,5 +1,6 @@
 //! The command line's building blocks: file plans, `crabspec.json`, portable paths, output.
 
+pub mod baseline;
 pub mod cargo;
 pub mod files;
 pub mod manifest;
