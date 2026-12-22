@@ -178,7 +178,7 @@ pub fn get_ref(schema: &Value) -> Option<&str> {
     schema.get("$ref").and_then(Value::as_str)
 }
 
-fn is_null_schema(schema: &Value) -> bool {
+pub fn is_null_schema(schema: &Value) -> bool {
     schema.get("type").and_then(Value::as_str) == Some("null")
         || schema
             .get("enum")

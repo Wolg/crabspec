@@ -281,6 +281,11 @@ components:
       properties:
         v:
           oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: [integer, "null"]}]
+    RefOrNull:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: "null"}]
     # Key rules, checked on the keys as sent.
     Patch:
       type: object

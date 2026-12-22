@@ -44,13 +44,29 @@ fn receive_webhooks(doc: &mut Value) -> Result<()> {
         return Ok(());
     };
     let root = doc.as_object_mut().expect("an object");
+    let resolve = |item: Value, doc: &Map<String, Value>| -> Value {
+        match item
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|r| r.strip_prefix('#'))
+        {
+            Some(pointer) => Value::Object(doc.clone())
+                .pointer(pointer)
+                .cloned()
+                .unwrap_or(item),
+            None => item,
+        }
+    };
+    let snapshot = root.clone();
     let paths = root
         .entry("paths")
         .or_insert_with(|| Value::Object(Map::new()));
     let Value::Object(paths) = paths else {
         bail!("`paths` is not an object");
     };
-    for (name, mut item) in webhooks {
+    for (name, item) in webhooks {
+        // A `$ref`'d path item is copied in, so its operations can be tagged.
+        let mut item = resolve(item, &snapshot);
         let segment: String = name
             .chars()
             .map(|c| {

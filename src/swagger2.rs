@@ -58,6 +58,11 @@ pub fn convert(doc: &mut Value) {
     if !request_bodies.is_empty() {
         components.insert("requestBodies".into(), Value::Object(request_bodies));
     }
+    let shared_responses = root
+        .get("responses")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     if let Some(responses) = root.remove("responses").and_then(into_map) {
         let responses: Map<String, Value> = responses
             .into_iter()
@@ -123,24 +128,53 @@ pub fn convert(doc: &mut Value) {
                     continue;
                 }
                 let Value::Object(op) = op else { continue };
-                let consumes = op
-                    .remove("consumes")
-                    .map(|c| media_list(Some(&c)))
-                    .unwrap_or_else(|| global_consumes.clone());
-                let produces = op
-                    .remove("produces")
-                    .map(|p| media_list(Some(&p)))
-                    .unwrap_or_else(|| global_produces.clone());
+                let own_consumes = op.remove("consumes").map(|c| media_list(Some(&c)));
+                let own_produces = op.remove("produces").map(|p| media_list(Some(&p)));
+                // Shared bodies and responses were converted with the global media types.
+                let shared_media_differ =
+                    own_consumes.as_ref().is_some_and(|c| *c != global_consumes);
+                let responses_differ = own_produces.as_ref().is_some_and(|p| *p != global_produces);
+                let consumes = own_consumes.unwrap_or_else(|| global_consumes.clone());
+                let produces = own_produces.unwrap_or_else(|| global_produces.clone());
                 let own: Vec<Value> = op
                     .get("parameters")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let (mut body, rest) = split_body(&own, &global_params);
-                // The path item's body parameters apply unless the operation has its own.
-                if body.is_empty() {
-                    body = shared_body.clone();
+                let (own_body, rest) = split_body(&own, &global_params);
+                // The path item's body and form parameters apply, unless the operation redefines
+                // them (a body parameter, or a form field of the same name).
+                let name_of = |b: &BodyParam| -> (Option<String>, Option<String>) {
+                    let p = match b {
+                        BodyParam::Inline(p) => Some(p),
+                        BodyParam::Ref(name) => global_params.get(name),
+                    };
+                    let field = |k: &str| {
+                        p.and_then(|p| p.get(k))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    };
+                    (field("in"), field("name"))
+                };
+                let own_has_body = own_body
+                    .iter()
+                    .any(|b| name_of(b).0.as_deref() == Some("body"));
+                let mut body: Vec<BodyParam> = if own_has_body {
+                    Vec::new()
+                } else {
+                    shared_body
+                        .iter()
+                        .filter(|s| !own_body.iter().any(|o| name_of(o) == name_of(s)))
+                        .cloned()
+                        .collect()
+                };
+                if own_has_body
+                    || body.iter().any(|b| name_of(b).0.as_deref() == Some("body"))
+                        && !own_body.is_empty()
+                {
+                    body.clear();
                 }
+                body.extend(own_body);
                 if rest.is_empty() {
                     op.remove("parameters");
                 } else {
@@ -149,8 +183,9 @@ pub fn convert(doc: &mut Value) {
                 op.remove("schemes");
                 if !body.is_empty() {
                     let body = match body.as_slice() {
-                        // A shared body parameter by reference stays a reference.
-                        [BodyParam::Ref(name)] => {
+                        // A shared body parameter by reference stays a reference, unless the
+                        // operation's `consumes` differs from the one it was converted with.
+                        [BodyParam::Ref(name)] if !shared_media_differ => {
                             json!({"$ref": format!("#/components/requestBodies/{name}")})
                         }
                         _ => {
@@ -170,7 +205,16 @@ pub fn convert(doc: &mut Value) {
                 }
                 if let Some(Value::Object(responses)) = op.get_mut("responses") {
                     for r in responses.values_mut() {
-                        *r = response(std::mem::take(r), &produces);
+                        // A shared response under another `produces`: inlined with this one's.
+                        let shared = r
+                            .get("$ref")
+                            .and_then(Value::as_str)
+                            .and_then(|p| p.strip_prefix("#/responses/"))
+                            .and_then(|n| shared_responses.get(n));
+                        *r = match shared {
+                            Some(shared) if responses_differ => response(shared.clone(), &produces),
+                            _ => response(std::mem::take(r), &produces),
+                        };
                     }
                 }
             }
@@ -601,6 +645,43 @@ mod tests {
         assert_eq!(pet["discriminator"], json!({"propertyName": "kind"}));
         assert_eq!(pet["properties"]["tag"]["nullable"], true);
         assert!(doc.get("definitions").is_none() && doc.get("swagger").is_none());
+    }
+
+    #[test]
+    fn operation_media_types_and_inherited_form_fields() {
+        let mut doc = serde_yaml_ng_like(
+            r##"{
+            "swagger": "2.0", "info": {"title": "t", "version": "1"},
+            "consumes": ["application/json"], "produces": ["application/json"],
+            "parameters": {"body": {"name": "body", "in": "body", "schema": {"type": "object"}}},
+            "responses": {"Gone": {"description": "gone", "schema": {"type": "string"}}},
+            "paths": {
+                "/xml": {"post": {"consumes": ["application/xml"], "produces": ["application/xml"],
+                    "parameters": [{"$ref": "#/parameters/body"}], "responses": {"410": {"$ref": "#/responses/Gone"}}}},
+                "/form": {
+                    "parameters": [{"name": "token", "in": "formData", "type": "string", "required": true}],
+                    "post": {"consumes": ["application/x-www-form-urlencoded"],
+                        "parameters": [{"name": "note", "in": "formData", "type": "string"}], "responses": {"204": {"description": "ok"}}}}
+            }
+        }"##,
+        );
+        convert(&mut doc);
+        let xml = &doc["paths"]["/xml"]["post"];
+        assert!(
+            xml["requestBody"]["content"]["application/xml"].is_object(),
+            "{xml}"
+        );
+        assert!(
+            xml["responses"]["410"]["content"]["application/xml"].is_object(),
+            "{xml}"
+        );
+        let form = &doc["paths"]["/form"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"]
+            ["schema"];
+        assert!(
+            form["properties"]["token"].is_object() && form["properties"]["note"].is_object(),
+            "{form}"
+        );
+        assert_eq!(form["required"], json!(["token"]));
     }
 
     fn serde_yaml_ng_like(text: &str) -> Value {

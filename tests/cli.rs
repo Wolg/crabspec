@@ -1648,5 +1648,5 @@ fn webhooks_are_generated_to_receive_and_recorded() {
         &dir,
         &["operations", "hooks", "--format", "json"],
     ));
-    assert_eq!(json["operations"].as_array().unwrap().len(), 2, "{json}");
+    assert_eq!(json["operations"].as_array().unwrap().len(), 3, "{json}");
 }

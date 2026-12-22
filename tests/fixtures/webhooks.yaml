@@ -29,6 +29,8 @@ webhooks:
             schema: {$ref: "#/components/schemas/PaymentEvent"}
       responses:
         "204": {description: Received.}
+  dispute:
+    $ref: "#/components/pathItems/Dispute"
   refund:
     post:
       requestBody:
@@ -43,6 +45,12 @@ webhooks:
       responses:
         "200": {description: Received.}
 components:
+  pathItems:
+    Dispute:
+      post:
+        operationId: disputeOpened
+        responses:
+          "204": {description: Received.}
   schemas:
     Payment:
       type: object

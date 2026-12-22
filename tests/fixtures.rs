@@ -174,7 +174,10 @@ fn webhook_receivers_compile() {
         .into_iter()
         .map(|o| format!("{} {}", o.method, o.path))
         .collect();
-    assert_eq!(ops, ["POST /payment.succeeded", "POST /refund"]);
+    assert_eq!(
+        ops,
+        ["POST /payment.succeeded", "POST /dispute", "POST /refund"]
+    );
     generate_and_check_spec("webhooks", &spec, "");
 }
 
@@ -747,6 +750,8 @@ fn all_of_intersects_redefined_properties() {
     assert_eq!(rejected_shape::<TwoNullable>(r#"{"v": null}"#).0, 422);
     assert!(body::<RefNullable>(r#"{"v": "a"}"#).is_ok());
     assert_eq!(rejected_shape::<RefNullable>(r#"{"v": null}"#).0, 422);
+    assert!(body::<RefOrNull>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<RefOrNull>(r#"{"v": null}"#).0, 422);
     assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
     assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
     assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");

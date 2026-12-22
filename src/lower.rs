@@ -834,6 +834,7 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let (s, mut nullable) = strip_null(schema);
+        let mut null_rejected = false;
         // `null` that two `oneOf` members accept, a `$ref`'d one included, matches both: the
         // `oneOf` rejects it.
         if nullable
@@ -846,10 +847,13 @@ impl<'a> Lowerer<'a> {
         {
             let accepting = members
                 .iter()
-                .filter(|m| strip_null(m).1 || self.ref_nullable(m, 0))
+                .filter(|m| {
+                    crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, 0)
+                })
                 .count();
             if accepting >= 2 {
                 nullable = false;
+                null_rejected = true;
             }
         }
         let constraints = self.full_constraints(&s, &mut Vec::new());
@@ -861,7 +865,8 @@ impl<'a> Lowerer<'a> {
             // Nullability and constraints declared on the referenced schema apply here too
             // (e.g. `MaybeText: {type: [string, "null"]}` or `PositiveInt: {minimum: 1}`).
             // (Its constraints were merged in by `full_constraints`.)
-            nullable |= strip_null(self.resolve(&target)).1;
+            // (Unless a `oneOf` around it rejects `null`, matched by two of its members.)
+            nullable |= !null_rejected && strip_null(self.resolve(&target)).1;
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,
