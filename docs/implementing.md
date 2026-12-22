@@ -76,6 +76,8 @@ async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse,
 }
 ```
 
+**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, by name (the root element's name doesn't matter), repeated elements are arrays, as are the children of one wrapping element (`<tags><tag>a</tag></tags>`), text is read as the schema's types, and `xsi:nil="true"` is `null`. The `xml` object of the spec (renames, prefixes) isn't read. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
+
 The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
 
 Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does. A JSON body can't be sent cross-site without a preflight, because crabspec requires its `Content-Type`; a request without a body (a `GET`, a `DELETE`, or an optional body left out) can, as always, so cookie-authenticated operations that change state without a body need protection too.

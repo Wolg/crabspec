@@ -172,7 +172,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 - **Requests checked before your code runs:**
   - Path, query (arrays as repeated keys or comma-separated, per `explode`), header and cookie parameters are parsed into typed fields, with defaults applied.
   - Object query parameters: `deepObject` (`?filter[status]=paid&filter[user_id]=3`) and form-style objects become typed structs or maps, validated like bodies.
-  - Form (`application/x-www-form-urlencoded`) and `multipart/form-data` bodies are typed and validated like JSON, PHP-style `tags[]=a&owner[name]=Ann` keys included; `format: binary` properties are `rt::Upload` files with their filename and content type ([docs](docs/implementing.md#forms-and-file-uploads)).
+  - Form (`application/x-www-form-urlencoded`), `multipart/form-data` and XML bodies are typed and validated like JSON, PHP-style `tags[]=a&owner[name]=Ann` keys included; `format: binary` properties are `rt::Upload` files with their filename and content type ([docs](docs/implementing.md#forms-and-file-uploads)).
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
@@ -217,7 +217,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 crabspec is **v0.6 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
-  - XML and other request bodies that aren't JSON, forms or multipart arrive as raw `Bytes`. Uploads are read whole, not streamed.
+  - Request bodies that aren't JSON, forms, multipart or XML (plain text, binary) arrive as raw `Bytes`. Bodies are read whole: uploads aren't streamed. XML follows element names; the `xml` object's `name`, `attribute` and `prefix` aren't read.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.

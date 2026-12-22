@@ -621,6 +621,8 @@ pub struct BodyMedia {
     pub form: bool,
     /// `multipart/form-data`.
     pub multipart: bool,
+    /// `application/xml`, `text/xml` or `+xml`.
+    pub xml: bool,
 }
 
 impl BodyMedia {
@@ -628,6 +630,7 @@ impl BodyMedia {
         json: true,
         form: false,
         multipart: false,
+        xml: false,
     };
 
     /// Only JSON, as before forms and multipart bodies were typed.

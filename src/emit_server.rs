@@ -871,6 +871,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             let json = b.media.json;
             let form = if b.media.form { quote!(Some(&#root)) } else { quote!(None) };
             let multipart = if b.media.multipart { quote!(Some(&#root)) } else { quote!(None) };
+            let xml = if b.media.xml { quote!(Some(&#root)) } else { quote!(None) };
             let call = quote!(rt::body_with::<#parsed>(__headers, &__body, #required, &__ACCEPT, #plan, #check)?#unwrap);
             let bind = if b.required {
                 quote!(let body = #call.expect("required body checked");)
@@ -879,7 +880,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             };
             quote! {
                 #statics
-                static __ACCEPT: rt::BodyAccept = rt::BodyAccept { json: #json, form: #form, multipart: #multipart };
+                static __ACCEPT: rt::BodyAccept = rt::BodyAccept { json: #json, form: #form, multipart: #multipart, xml: #xml };
                 #bind
             }
         }

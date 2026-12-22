@@ -15,6 +15,9 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               $ref: "#/components/schemas/Pet"
+          application/xml:
+            schema:
+              $ref: "#/components/schemas/Pet"
       responses:
         "200":
           description: The pet as received.
@@ -22,6 +25,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Pet"
+  /pets/import:
+    post:
+      operationId: importPets
+      requestBody:
+        required: true
+        content:
+          text/xml:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/Pet"}
+      responses:
+        "200":
+          description: The pets as received.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Pet"}
   /login:
     post:
       operationId: login

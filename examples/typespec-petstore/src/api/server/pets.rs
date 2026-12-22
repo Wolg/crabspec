@@ -1103,6 +1103,7 @@ fn build_pets_upload_photo(
         json: false,
         form: None,
         multipart: Some(&__SHAPE),
+        xml: None,
     };
     let body = rt::body_with::<
         models::PetsUploadPhotoBody,

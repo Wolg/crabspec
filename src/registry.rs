@@ -143,7 +143,7 @@ pub const CODES: &[CodeInfo] = &[
         code: "media-type-ignored",
         impacts: &[Impact::RejectsValidInput, Impact::IgnoredConstraint],
         title: "A request body media type that isn't accepted",
-        cause: "A request body is decoded from JSON, `application/x-www-form-urlencoded` and `multipart/form-data`, under one schema: the first of those the spec lists types it. Other media types (XML, plain text, ...), and forms or multipart with another schema, are answered with `415`; another JSON media type (`application/problem+json`) with another schema is read with the first one's.",
+        cause: "A request body is decoded from JSON, `application/x-www-form-urlencoded`, `multipart/form-data` and XML, under one schema: the first of those the spec lists types it. Other media types (plain text, binary, ...), and those with another schema, are answered with `415`; another JSON media type (`application/problem+json`) with another schema is read with the first one's.",
         fix: "Give the media types the same schema, or remove the ones you don't serve. For raw bytes, list that media type alone.",
         example: "requestBody:\n  content:\n    application/json:\n      schema: {$ref: '#/components/schemas/Pet'}\n    application/x-www-form-urlencoded:\n      schema: {$ref: '#/components/schemas/Pet'}",
     },

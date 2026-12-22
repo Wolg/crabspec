@@ -108,6 +108,10 @@ impl DefaultApi for App {
         Ok(CreatePetResponse::ok(request.body))
     }
 
+    async fn import_pets(&self, _: Ctx, request: ImportPetsRequest) -> Result<ImportPetsResponse, rt::Error> {
+        Ok(ImportPetsResponse::ok(request.body))
+    }
+
     async fn login(&self, _: Ctx, request: LoginRequest) -> Result<LoginResponse, rt::Error> {
         let body = request.body;
         Ok(LoginResponse::ok(LoginOkBody { user: Some(format!("{}:{}:{}", body.username, body.password, body.scopes.join(","))), remember: body.remember }))
@@ -182,6 +186,41 @@ async fn a_form_is_typed_like_json() {
     // JSON still works.
     let (status, pet) = send("application/json", r#"{"name": "Rex", "age": 1}"#, "/pets").await;
     assert_eq!((status, pet), (StatusCode::OK, serde_json::json!({"name": "Rex", "age": 1})));
+}
+
+#[tokio::test]
+async fn xml_is_typed_like_json() {
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- a comment -->
+<Pet xmlns="urn:x" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <name>Rex &amp; <![CDATA[<Co>]]> &#x263A;</name>
+  <age>3</age>
+  <vaccinated>true</vaccinated>
+  <tags><tag>a</tag><tag>b</tag></tags>
+  <nickname xsi:nil="true"/>
+  <owner name="Ann"><phone>1</phone></owner>
+  <visits><day>1</day></visits>
+  <visits><day>2</day></visits>
+</Pet>"#;
+    let (status, pet) = send("application/xml", body, "/pets").await;
+    assert_eq!(status, StatusCode::OK, "{pet}");
+    assert_eq!(
+        pet,
+        serde_json::json!({
+            "name": "Rex & <Co> \u{263A}", "age": 3, "vaccinated": true, "tags": ["a", "b"], "nickname": null,
+            "owner": {"name": "Ann", "phone": "1"}, "visits": [{"day": 1}, {"day": 2}]
+        })
+    );
+    // Validated like JSON.
+    let (status, problem) = send("application/xml", "<Pet><name>Rex</name><age>x</age></Pet>", "/pets").await;
+    assert_eq!((status, problem["errors"][0]["path"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("body.age")));
+    // Not XML, or with a document type (entities): malformed.
+    assert_eq!(send("application/xml", "<Pet><name>Rex</Pet>", "/pets").await.0, StatusCode::BAD_REQUEST);
+    let xxe = r#"<?xml version="1.0"?><!DOCTYPE p [<!ENTITY x SYSTEM "file:///etc/passwd">]><Pet><name>&x;</name><age>1</age></Pet>"#;
+    assert_eq!(send("application/xml", xxe, "/pets").await.0, StatusCode::BAD_REQUEST);
+    // An array body: a root element of items.
+    let (status, pets) = send("text/xml", "<pets><Pet><name>A</name><age>1</age></Pet><Pet><name>B</name><age>2</age></Pet></pets>", "/pets/import").await;
+    assert_eq!((status, pets.as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{pets}");
 }
 
 #[tokio::test]
@@ -352,6 +391,11 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.text.as_deref(), Some("bytes\r\n--crabspec"));
     assert_eq!(summary.attachments, Some(vec!["one=1".to_string(), "attachments=2".to_string()]));
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
+
+    // An XML-only operation is called with XML.
+    let one = Pet { name: "A&B <c>".into(), age: 1, weight: Some(2.5), vaccinated: Some(true), tags: Some(vec!["x".into(), "y".into()]), nickname: Presence::Absent, ids: None, owner: Some(Owner { name: Some("Ann".into()), phone: None }), scores: None, visits: Some(vec![Visit { day: 3 }]) };
+    let ImportPetsResponse::Ok(back) = client().default().import_pets(ImportPetsRequest { body: vec![one.clone(), one.clone()] }).await.unwrap();
+    assert_eq!(back, vec![one.clone(), one]);
 
     // A pet goes as JSON (the operation takes both); nullable `null` survives.
     let pet = Pet { name: "Rex".into(), age: 2, weight: None, vaccinated: None, tags: Some(vec!["a".into()]), nickname: Presence::Null, ids: None, owner: None, scores: None, visits: None };

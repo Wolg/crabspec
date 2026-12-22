@@ -318,7 +318,7 @@ fn uses_forms(api: &ir::Api) -> bool {
     api.operations
         .iter()
         .filter_map(|op| op.body.as_ref())
-        .any(|b| b.media.form || b.media.multipart)
+        .any(|b| b.media.form || b.media.multipart || b.media.xml)
 }
 
 /// Whether a type anywhere is a file.

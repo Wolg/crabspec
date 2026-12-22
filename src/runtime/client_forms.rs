@@ -68,6 +68,61 @@ impl Call {
     }
 }
 
+impl Call {
+    /// An `application/xml` body: a `root` element, properties as child elements, arrays as
+    /// repeated elements, `null` left out.
+    pub fn xml<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ClientError> {
+        let value = serde_json::to_value(value).map_err(|e| ClientError::Request(format!("request body: {e}")))?;
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+        match &value {
+            // One root element holds the items.
+            serde_json::Value::Array(items) => {
+                out.push_str("<root>");
+                items.iter().for_each(|item| xml_element("item", item, &mut out));
+                out.push_str("</root>");
+            }
+            value => xml_element("root", value, &mut out),
+        }
+        self.body = Bytes::from(out);
+        self.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+        Ok(())
+    }
+}
+
+fn xml_escape(text: &str, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+}
+
+fn xml_element(name: &str, value: &serde_json::Value, out: &mut String) {
+    // Element names are the schema's property names; anything else becomes `_`.
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    match value {
+        serde_json::Value::Null => {}
+        serde_json::Value::Array(items) => items.iter().for_each(|item| xml_element(&name, item, out)),
+        serde_json::Value::Object(fields) => {
+            out.push_str(&format!("<{name}>"));
+            for (key, value) in fields {
+                xml_element(key, value, out);
+            }
+            out.push_str(&format!("</{name}>"));
+        }
+        serde_json::Value::String(text) => {
+            out.push_str(&format!("<{name}>"));
+            xml_escape(text, out);
+            out.push_str(&format!("</{name}>"));
+        }
+        scalar => out.push_str(&format!("<{name}>{scalar}</{name}>")),
+    }
+}
+
 /// Whether a file's marker is anywhere inside `value`.
 fn has_marker(value: &serde_json::Value, marker: &str) -> bool {
     match value {

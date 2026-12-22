@@ -413,6 +413,7 @@ enum Structured {
     Json,
     Form,
     Multipart,
+    Xml,
 }
 
 fn structured_media(media: &str) -> Option<Structured> {
@@ -423,9 +424,16 @@ fn structured_media(media: &str) -> Option<Structured> {
         Some(Structured::Form)
     } else if bare.eq_ignore_ascii_case("multipart/form-data") {
         Some(Structured::Multipart)
+    } else if is_xml(bare) {
+        Some(Structured::Xml)
     } else {
         None
     }
+}
+
+fn is_xml(bare: &str) -> bool {
+    let bare = bare.to_ascii_lowercase();
+    bare == "application/xml" || bare == "text/xml" || bare.ends_with("+xml")
 }
 
 fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &Value)> {
@@ -560,6 +568,7 @@ fn lower_body(
                     Structured::Json => media.json = true,
                     Structured::Form => media.form = true,
                     Structured::Multipart => media.multipart = true,
+                    Structured::Xml => media.xml = true,
                 }
             }
             for other in content.keys() {

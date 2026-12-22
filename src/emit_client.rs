@@ -394,8 +394,10 @@ fn operation(
                 quote!(json)
             } else if b.media.form {
                 quote!(form)
-            } else {
+            } else if b.media.multipart {
                 quote!(multipart)
+            } else {
+                quote!(xml)
             };
             if b.required {
                 let value = arg(ty, models, quote!(&request.body));
