@@ -4185,10 +4185,13 @@ fn unescape(raw: &str) -> Result<String, String> {
 /// element (`<tags><tag>a</tag><tag>b</tag></tags>`) or not (repeated `<tags>`).
 fn xml_json(element: &XmlElement, shape: &'static FormShape) -> Result<serde_json::Value, String> {
     use serde_json::Value;
-    let nil = element.attributes.iter().any(|(k, v)| k == "nil" && v == "true");
+    // `xsi:nil` is `null`, whatever the shape; validation decides whether it is allowed.
+    if element.attributes.iter().any(|(k, v)| k == "nil" && v == "true") {
+        return Ok(Value::Null);
+    }
     match shape {
         FormShape::Nullable(inner) => {
-            if nil || (element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && !matches!(inner, FormShape::Text)) {
+            if element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && !matches!(inner, FormShape::Text) {
                 return Ok(Value::Null);
             }
             xml_json(element, inner)
@@ -4228,7 +4231,9 @@ fn xml_object(element: &XmlElement, shape: &'static FormShape) -> Result<serde_j
         let field = field_shape(shape, name);
         let nil = |e: &XmlElement| e.attributes.iter().any(|(k, v)| k == "nil" && v == "true");
         let value = match field {
-            // `xsi:nil` is `null`; validation then decides whether `null` is allowed.
+            // One nil element: `[null]` for an array of nullable items, else the property is
+            // `null` (validation decides whether that is allowed).
+            FormShape::Array(FormShape::Nullable(_)) if list.len() == 1 && nil(list[0]) => Value::Array(vec![Value::Null]),
             _ if list.len() == 1 && nil(list[0]) => Value::Null,
             FormShape::Array(inner) | FormShape::Nullable(FormShape::Array(inner)) => xml_array(&list, inner)?,
             _ if list.len() > 1 => Value::Array(list.iter().map(|e| xml_json(e, field)).collect::<Result<_, _>>()?),

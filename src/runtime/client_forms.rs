@@ -78,7 +78,10 @@ impl Call {
         match &value {
             serde_json::Value::Array(items) => items.iter().for_each(|item| xml_item("item", item, &mut inner)),
             serde_json::Value::Object(fields) => fields.iter().for_each(|(k, v)| xml_element(k, v, &mut inner)),
-            scalar => xml_item("value", scalar, &mut inner),
+            // A scalar body is the root's text.
+            serde_json::Value::String(text) => xml_escape(text, &mut inner),
+            serde_json::Value::Null => {}
+            scalar => inner.push_str(&scalar.to_string()),
         }
         let out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><root xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">{inner}</root>");
         self.body = Bytes::from(out);
@@ -120,7 +123,8 @@ fn xml_element(name: &str, value: &serde_json::Value, out: &mut String) {
     // Element names are the schema's property names; anything else becomes `_`.
     let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
     match value {
-        serde_json::Value::Null => {}
+        // An explicit `null` (a left-out property isn't serialized at all).
+        serde_json::Value::Null => out.push_str(&format!("<{name} xsi:nil=\"true\"/>")),
         serde_json::Value::Array(items) => items.iter().for_each(|item| xml_item(&name, item, out)),
         serde_json::Value::Object(fields) => {
             out.push_str(&format!("<{name}>"));
