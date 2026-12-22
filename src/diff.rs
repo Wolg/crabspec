@@ -1281,7 +1281,15 @@ fn flatten(doc: &Value, schema: &Value) -> Value {
                         .or_insert_with(|| Value::Object(Map::new()));
                     if let (Value::Object(props), Value::Object(more)) = (props, value) {
                         for (k, v) in more {
-                            props.insert(k.clone(), v.clone());
+                            // Redefined by a later member: both definitions apply, as in the
+                            // generated code.
+                            let merged = match props.remove(k) {
+                                Some(earlier) => {
+                                    flatten(doc, &serde_json::json!({ "allOf": [earlier, v] }))
+                                }
+                                None => v.clone(),
+                            };
+                            props.insert(k.clone(), merged);
                         }
                     }
                 }
@@ -1298,7 +1306,11 @@ fn flatten(doc: &Value, schema: &Value) -> Value {
                     }
                 }
                 _ => {
-                    out.insert(key.clone(), value.clone());
+                    let merged = match out.get(key) {
+                        Some(earlier) => stricter(key, earlier, value),
+                        None => value.clone(),
+                    };
+                    out.insert(key.clone(), merged);
                 }
             }
         }
@@ -1309,6 +1321,42 @@ fn flatten(doc: &Value, schema: &Value) -> Value {
     let mut out = Map::new();
     walk(doc, schema, &mut out, 0, &mut HashSet::new());
     Value::Object(out)
+}
+
+/// One keyword two `allOf` members both set: the stricter where that is clear (bounds, enums,
+/// `uniqueItems`), else the later one.
+fn stricter(key: &str, earlier: &Value, later: &Value) -> Value {
+    let (a, b) = (earlier.as_f64(), later.as_f64());
+    match key {
+        "minLength" | "minItems" | "minProperties" | "minimum" | "exclusiveMinimum"
+            if a.is_some() && b.is_some() =>
+        {
+            if a >= b {
+                earlier.clone()
+            } else {
+                later.clone()
+            }
+        }
+        "maxLength" | "maxItems" | "maxProperties" | "maximum" | "exclusiveMaximum"
+            if a.is_some() && b.is_some() =>
+        {
+            if a <= b {
+                earlier.clone()
+            } else {
+                later.clone()
+            }
+        }
+        "uniqueItems" | "exclusiveMinimum" | "exclusiveMaximum" => {
+            Value::Bool(earlier == &Value::Bool(true) || later == &Value::Bool(true))
+        }
+        "enum" => match (earlier.as_array(), later.as_array()) {
+            (Some(a), Some(b)) => {
+                Value::Array(a.iter().filter(|v| b.contains(v)).cloned().collect())
+            }
+            _ => later.clone(),
+        },
+        _ => later.clone(),
+    }
 }
 
 fn types(s: &Value) -> Vec<String> {
@@ -1535,6 +1583,20 @@ components:
         // Self-references in `allOf` end quickly.
         let looping = "{allOf: [{$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}, {$ref: '#/components/schemas/Name'}]}";
         assert!(found(looping, looping).is_empty());
+    }
+
+    #[test]
+    fn a_tightened_all_of_member_is_breaking() {
+        let spec = |max: u32| {
+            format!(
+                "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths:\n  /x:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema: {{$ref: '#/components/schemas/Narrow'}}\n      responses:\n        '204': {{description: ok}}\ncomponents:\n  schemas:\n    Base:\n      type: object\n      properties:\n        name: {{type: string, maxLength: {max}}}\n    Narrow:\n      allOf:\n        - $ref: '#/components/schemas/Base'\n        - type: object\n          properties:\n            name: {{type: string, minLength: 1}}\n"
+            )
+        };
+        let found = changes(&spec(20), &spec(10));
+        assert!(
+            found.iter().any(|c| c.0 && c.2.contains("maxLength")),
+            "{found:?}"
+        );
     }
 
     #[test]
