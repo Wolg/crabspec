@@ -30,7 +30,7 @@ pub struct BodyAccept {
     pub json: bool,
     pub form: Option<&'static FormShape>,
     pub multipart: Option<&'static FormShape>,
-    pub xml: Option<&'static FormShape>,
+    pub xml: Option<&'static XmlShape>,
 }
 
 /// At most this many fields or parts in a form or multipart body.
@@ -85,7 +85,7 @@ pub fn body_with<T: DeserializeOwned + Validate>(
         && let Some(shape) = accept.xml
     {
         let root = xml_parse(bytes).map_err(|e| form_malformed("XML", e))?;
-        let value = xml_json(&root, shape).map_err(|e| form_malformed("XML", e))?;
+        let value = xml_to_json(&root, shape).map_err(|e| form_malformed("XML", e))?;
         return value_body(value, plan, check).map(Some);
     }
     let mut accepted = Vec::new();
@@ -532,315 +532,62 @@ fn value_body<T: DeserializeOwned + Validate>(value: serde_json::Value, plan: Op
     Ok(parsed)
 }
 
-// ------------------------------------------------------------------------------ XML
+// ------------------------------------------------------------------------------ XML responses
 
-/// An XML element: its name (without a namespace prefix), attributes, child elements and text.
-struct XmlElement {
-    name: String,
-    attributes: Vec<(String, String)>,
-    children: Vec<XmlElement>,
-    text: String,
+thread_local! {
+    /// While a response is built: whether the request asked for XML over JSON (`Accept`).
+    static WANTS_XML: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// At most this deep XML elements nest.
-const MAX_XML_DEPTH: usize = 64;
-
-fn local_name(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
+/// Whether `Accept` asks for XML rather than JSON: an XML type listed with a higher quality
+/// than any JSON type (or with JSON absent).
+#[doc(hidden)]
+pub fn accepts_xml(headers: &HeaderMap) -> bool {
+    let (mut xml, mut json) = (-1.0f32, -1.0f32);
+    for value in headers.get_all(header::ACCEPT).iter().filter_map(|v| v.to_str().ok()) {
+        for item in value.split(',') {
+            let mut parts = item.split(';');
+            let media = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+            let q = parts.filter_map(|p| p.trim().strip_prefix("q=")).find_map(|q| q.parse::<f32>().ok()).unwrap_or(1.0);
+            if media == "application/xml" || media == "text/xml" || media.ends_with("+xml") {
+                xml = xml.max(q);
+            } else if media == "application/json" || media.ends_with("+json") || media == "*/*" || media == "application/*" {
+                json = json.max(q);
+            }
+        }
+    }
+    xml > 0.0 && xml > json
 }
 
-/// Parses an XML document into its root element. Document type declarations are refused, so
-/// there are no entities beyond XML's five and character references (no XXE, no expansion).
-fn xml_parse(bytes: &Bytes) -> Result<XmlElement, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "it isn't UTF-8".to_string())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut p = XmlParser { s: text.as_bytes(), i: 0, nodes: 0 };
-    p.misc()?;
-    if !p.peek("<") {
-        return Err("no root element".into());
-    }
-    let root = p.element(0)?;
-    p.misc()?;
-    if p.i != p.s.len() {
-        return Err("content after the root element".into());
-    }
-    Ok(root)
+/// Builds a handler's response with `wants_xml` known to the response arms.
+#[doc(hidden)]
+pub fn with_wants_xml(wants_xml: bool, build: impl FnOnce() -> Response) -> Response {
+    let previous = WANTS_XML.with(|w| w.replace(wants_xml));
+    let response = build();
+    WANTS_XML.with(|w| w.set(previous));
+    response
 }
 
-struct XmlParser<'a> {
-    s: &'a [u8],
-    i: usize,
-    nodes: usize,
+/// Whether the response being built should be XML.
+#[doc(hidden)]
+pub fn wants_xml() -> bool {
+    WANTS_XML.with(|w| w.get())
 }
 
-impl XmlParser<'_> {
-    fn peek(&self, t: &str) -> bool {
-        self.s[self.i..].starts_with(t.as_bytes())
-    }
-
-    fn skip_space(&mut self) {
-        while self.s.get(self.i).is_some_and(|b| b.is_ascii_whitespace()) {
-            self.i += 1;
-        }
-    }
-
-    fn skip_past(&mut self, end: &str) -> Result<(), String> {
-        match find(self.s, end.as_bytes(), self.i) {
-            Some(at) => {
-                self.i = at + end.len();
-                Ok(())
+/// An XML response, its body checked like a JSON one when the router validates responses.
+#[doc(hidden)]
+pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    // The checks (and the 500 they may cause) are those of a JSON body.
+    validate_response(body, None, check);
+    match serde_json::to_value(body) {
+        Ok(value) => {
+            let mut response = Response::new(Body::from(json_to_xml(&value, shape, root)));
+            *response.status_mut() = status;
+            if let Ok(content_type) = HeaderValue::from_str(content_type) {
+                response.headers_mut().insert(header::CONTENT_TYPE, content_type);
             }
-            None => Err(format!("`{end}` missing")),
+            response
         }
+        Err(err) => text(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to serialize response: {err}")),
     }
-
-    /// Whitespace, comments and processing instructions (the XML declaration among them).
-    fn misc(&mut self) -> Result<(), String> {
-        loop {
-            self.skip_space();
-            if self.peek("<?") {
-                self.skip_past("?>")?;
-            } else if self.peek("<!--") {
-                self.skip_past("-->")?;
-            } else if self.peek("<!") {
-                return Err("document type declarations aren't accepted".into());
-            } else {
-                return Ok(());
-            }
-        }
-    }
-
-    fn name(&mut self) -> Result<String, String> {
-        let start = self.i;
-        while self.s.get(self.i).is_some_and(|b| !b.is_ascii_whitespace() && !b"/>=<\"'".contains(b)) {
-            self.i += 1;
-        }
-        if start == self.i {
-            return Err("a name is missing".into());
-        }
-        Ok(String::from_utf8_lossy(&self.s[start..self.i]).into_owned())
-    }
-
-    fn element(&mut self, depth: usize) -> Result<XmlElement, String> {
-        if depth > MAX_XML_DEPTH {
-            return Err("elements are nested too deeply".into());
-        }
-        self.nodes += 1;
-        if self.nodes > MAX_FORM_FIELDS {
-            return Err(format!("more than {MAX_FORM_FIELDS} elements"));
-        }
-        self.i += 1; // `<`
-        let name = self.name()?;
-        let mut element = XmlElement { name: local_name(&name).to_string(), attributes: Vec::new(), children: Vec::new(), text: String::new() };
-        loop {
-            self.skip_space();
-            if self.peek("/>") {
-                self.i += 2;
-                return Ok(element);
-            }
-            if self.peek(">") {
-                self.i += 1;
-                break;
-            }
-            let key = self.name()?;
-            self.skip_space();
-            if !self.peek("=") {
-                return Err(format!("attribute `{key}` has no value"));
-            }
-            self.i += 1;
-            self.skip_space();
-            let quote = match self.s.get(self.i) {
-                Some(q @ (b'"' | b'\'')) => *q,
-                _ => return Err(format!("attribute `{key}` isn't quoted")),
-            };
-            self.i += 1;
-            let start = self.i;
-            while self.s.get(self.i).is_some_and(|b| *b != quote) {
-                self.i += 1;
-            }
-            if self.i >= self.s.len() {
-                return Err("an attribute value doesn't end".into());
-            }
-            let raw = std::str::from_utf8(&self.s[start..self.i]).map_err(|_| "not UTF-8")?;
-            self.i += 1;
-            // Namespace declarations aren't data.
-            if key != "xmlns" && !key.starts_with("xmlns:") {
-                element.attributes.push((local_name(&key).to_string(), unescape(raw)?));
-            }
-        }
-        loop {
-            if self.i >= self.s.len() {
-                return Err(format!("`<{name}>` doesn't end"));
-            }
-            if self.peek("</") {
-                self.i += 2;
-                let close = self.name()?;
-                self.skip_space();
-                if close != name || !self.peek(">") {
-                    return Err(format!("`<{name}>` is closed by `</{close}>`"));
-                }
-                self.i += 1;
-                return Ok(element);
-            } else if self.peek("<!--") {
-                self.skip_past("-->")?;
-            } else if self.peek("<![CDATA[") {
-                self.i += 9;
-                let start = self.i;
-                self.skip_past("]]>")?;
-                element.text.push_str(std::str::from_utf8(&self.s[start..self.i - 3]).map_err(|_| "not UTF-8")?);
-            } else if self.peek("<?") {
-                self.skip_past("?>")?;
-            } else if self.peek("<!") {
-                return Err("declarations aren't accepted inside elements".into());
-            } else if self.peek("<") {
-                let child = self.element(depth + 1)?;
-                element.children.push(child);
-            } else {
-                let start = self.i;
-                while self.s.get(self.i).is_some_and(|b| *b != b'<') {
-                    self.i += 1;
-                }
-                let raw = std::str::from_utf8(&self.s[start..self.i]).map_err(|_| "not UTF-8")?;
-                element.text.push_str(&unescape(raw)?);
-            }
-        }
-    }
-}
-
-/// XML's five entities and character references.
-fn unescape(raw: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let end = rest[at..].find(';').ok_or("an `&` without `;`")? + at;
-        let entity = &rest[at + 1..end];
-        let c = match entity {
-            "lt" => '<',
-            "gt" => '>',
-            "amp" => '&',
-            "quot" => '"',
-            "apos" => '\'',
-            _ => {
-                let code = if let Some(hex) = entity.strip_prefix("#x") {
-                    u32::from_str_radix(hex, 16).ok()
-                } else if let Some(dec) = entity.strip_prefix('#') {
-                    dec.parse().ok()
-                } else {
-                    None
-                };
-                code.and_then(char::from_u32).ok_or_else(|| format!("unknown entity `&{entity};`"))?
-            }
-        };
-        out.push(c);
-        rest = &rest[end + 1..];
-    }
-    out.push_str(rest);
-    Ok(out)
-}
-
-/// The JSON for an XML element, as its shape says: child elements and attributes are
-/// properties (repeated ones arrays), text is a scalar, and an array may be wrapped in one
-/// element (`<tags><tag>a</tag><tag>b</tag></tags>`) or not (repeated `<tags>`).
-fn xml_json(element: &XmlElement, shape: &'static FormShape) -> Result<serde_json::Value, String> {
-    use serde_json::Value;
-    // `xsi:nil` is `null`, whatever the shape; validation decides whether it is allowed.
-    if element.attributes.iter().any(|(k, v)| k == "nil" && v == "true") {
-        return Ok(Value::Null);
-    }
-    match shape {
-        FormShape::Nullable(inner) => {
-            if element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && !matches!(inner, FormShape::Text) {
-                return Ok(Value::Null);
-            }
-            xml_json(element, inner)
-        }
-        // An object (even an empty element: `{}`), or untyped content with structure.
-        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) => xml_object(element, shape),
-        FormShape::Any if !element.children.is_empty() || !element.attributes.is_empty() => xml_object(element, shape),
-        // An element whose shape is an array holds the items (a root array, nested arrays).
-        FormShape::Array(inner) => element.children.iter().map(|e| xml_json(e, inner)).collect::<Result<Vec<_>, _>>().map(Value::Array),
-        // A scalar: its text, read as the shape says (whitespace kept in strings).
-        shape => {
-            let text = if matches!(shape, FormShape::Text | FormShape::Any) { element.text.clone() } else { element.text.trim().to_string() };
-            form_item(FormItem::Text(text), shape, "", &mut Vec::new())
-        }
-    }
-}
-
-/// An object from an element's attributes and child elements.
-fn xml_object(element: &XmlElement, shape: &'static FormShape) -> Result<serde_json::Value, String> {
-    use serde_json::Value;
-    let mut groups: Vec<(&str, Vec<&XmlElement>)> = Vec::new();
-    for child in &element.children {
-        match groups.iter_mut().find(|(n, _)| *n == child.name) {
-            Some((_, list)) => list.push(child),
-            None => groups.push((&child.name, vec![child])),
-        }
-    }
-    let mut object = serde_json::Map::new();
-    for (key, value) in &element.attributes {
-        if key == "nil" {
-            continue;
-        }
-        let field = field_shape(shape, key);
-        object.insert(key.clone(), form_item(FormItem::Text(value.clone()), field, "", &mut Vec::new())?);
-    }
-    for (name, list) in groups {
-        let field = field_shape(shape, name);
-        let nil = |e: &XmlElement| e.attributes.iter().any(|(k, v)| k == "nil" && v == "true");
-        let value = match field {
-            // One nil element: `[null]` for an array of nullable items, else the property is
-            // `null` (validation decides whether that is allowed).
-            FormShape::Array(FormShape::Nullable(_)) if list.len() == 1 && nil(list[0]) => Value::Array(vec![Value::Null]),
-            _ if list.len() == 1 && nil(list[0]) => Value::Null,
-            FormShape::Array(inner) | FormShape::Nullable(FormShape::Array(inner)) => xml_array(&list, inner)?,
-            _ if list.len() > 1 => Value::Array(list.iter().map(|e| xml_json(e, field)).collect::<Result<_, _>>()?),
-            _ => xml_json(list[0], field)?,
-        };
-        object.insert(name.to_string(), value);
-    }
-    if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
-        for (name, field, required) in fields.iter() {
-            if *required && matches!(field, FormShape::Array(_)) && !object.contains_key(*name) {
-                object.insert(name.to_string(), Value::Array(Vec::new()));
-            }
-        }
-    }
-    Ok(Value::Object(object))
-}
-
-/// The shape of an object's property, by name.
-fn field_shape(shape: &'static FormShape, key: &str) -> &'static FormShape {
-    match shape {
-        FormShape::Object(fields) => fields.iter().find(|(n, _, _)| *n == key).map_or(&FormShape::Any, |(_, s, _)| *s),
-        FormShape::ObjectWith(fields, other) => fields.iter().find(|(n, _, _)| *n == key).map_or(*other, |(_, s, _)| *s),
-        FormShape::Map(inner) => inner,
-        _ => &FormShape::Any,
-    }
-}
-
-/// An array from the elements of one name: unwrapped (each element an item) or, when there is
-/// one element whose children all share a name, wrapped (its children the items).
-fn xml_array(list: &[&XmlElement], inner: &'static FormShape) -> Result<serde_json::Value, String> {
-    let wrapped = match list {
-        [one] => one.attributes.is_empty()
-            && one.text.trim().is_empty()
-            && one.children.first().is_some_and(|first| one.children.iter().all(|c| c.name == first.name))
-            // An item that is an object with one repeated property looks the same: an item's
-            // shape that is an object of that property decides.
-            && !matches!(inner, FormShape::Object(f) if f.iter().any(|(n, _, _)| *n == one.children[0].name)),
-        _ => false,
-    };
-    let items: Vec<&XmlElement> = if wrapped { list[0].children.iter().collect() } else { list.to_vec() };
-    // An empty wrapper is an empty array.
-    if let [one] = list
-        && one.children.is_empty()
-        && one.attributes.is_empty()
-        && one.text.trim().is_empty()
-        && !matches!(inner, FormShape::Text | FormShape::Any)
-    {
-        return Ok(serde_json::Value::Array(Vec::new()));
-    }
-    items.into_iter().map(|e| xml_json(e, inner)).collect::<Result<Vec<_>, _>>().map(serde_json::Value::Array)
 }

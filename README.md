@@ -217,7 +217,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 crabspec is **v0.6 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
-  - Request bodies that aren't JSON, forms, multipart or XML (plain text, binary) arrive as raw `Bytes`. Bodies are read whole: uploads aren't streamed. XML follows element names; the `xml` object's `name`, `attribute` and `prefix` aren't read.
+  - Request bodies that aren't JSON, forms, multipart or XML (plain text, binary) arrive as raw `Bytes`. Bodies are read whole: uploads aren't streamed. XML follows the spec's `xml` names, attributes and wrapping, not its namespaces.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.

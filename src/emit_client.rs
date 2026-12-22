@@ -21,6 +21,9 @@ pub const RUNTIME: &str = include_str!("runtime/client.rs");
 /// The client's form and multipart encoding, for APIs with such bodies.
 pub const RUNTIME_FORMS: &str = include_str!("runtime/client_forms.rs");
 
+/// The client's XML encoding and decoding, for APIs with XML bodies.
+pub const RUNTIME_XML: &str = include_str!("runtime/client_xml.rs");
+
 /// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
 /// one file per tag.
 ///
@@ -391,36 +394,46 @@ fn operation(
         BodyKind::Json(ty) => {
             // JSON when the operation takes it, else a form, else multipart.
             let encode = if b.media.json {
-                quote!(json)
+                "json"
             } else if b.media.form {
-                quote!(form)
+                "form"
             } else if b.media.multipart {
-                quote!(multipart)
+                "multipart"
             } else {
-                quote!(xml)
+                "xml"
             };
-            // XML in the media type the spec names.
-            let media = (encode.to_string() == "xml").then(|| {
-                let media = b
-                    .xml_media
-                    .clone()
-                    .unwrap_or_else(|| "application/xml".into());
-                quote!(, #media)
-            });
+            let encode_ident = format_ident!("{}", encode);
+            // XML in the media type the spec names, with the names of its `xml` objects.
+            let (statics, media) = if encode == "xml" {
+                let media = b.xml_media.clone().unwrap_or_else(|| "application/xml".into());
+                let (statics, root) = crate::emit_server::xml_shapes(ty, models);
+                let root_name = crate::emit_server::xml_root(ty, models);
+                (statics, quote!(, &#root, #root_name, #media))
+            } else {
+                (quote!(), quote!())
+            };
             if b.required {
                 let value = arg(ty, models, quote!(&request.body));
-                quote!(call.#encode(#value #media)?;)
+                quote!({ #statics call.#encode_ident(#value #media)?; })
             } else {
                 let value = arg(ty, models, quote!(body));
-                quote!(if let Some(body) = &request.body { call.#encode(#value #media)?; })
+                quote!(if let Some(body) = &request.body { #statics call.#encode_ident(#value #media)?; })
             }
         }
         BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),
     });
     let auth = auth(op, schemes);
     let arms = response_arms(op, models);
+    // Responses only in XML: ask for it.
+    let accept_xml = op
+        .responses
+        .iter()
+        .find(|r| !r.json && r.xml_media.is_some())
+        .and_then(|r| r.xml_media.clone())
+        .map(|media| quote!(call.accept_xml(#media);));
     let mutable =
-        (!op.params.is_empty() || op.body.is_some() || !auth.is_empty()).then(|| quote!(mut));
+        (!op.params.is_empty() || op.body.is_some() || !auth.is_empty() || accept_xml.is_some())
+            .then(|| quote!(mut));
     let params: Vec<TokenStream> = params.collect();
     // An operation that answers with server-sent events also gets `<method>_events`, which
     // reads them as they arrive.
@@ -460,6 +473,7 @@ fn operation(
             #(#params)*
             #body
             #auth
+            #accept_xml
             let response = self.client.send(call).await?;
             #arms
         }
@@ -592,6 +606,12 @@ fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -
     let body = r.body.as_ref().map(|b| match b {
         BodyKind::Json(ty) => match wire_tokens(ty, models) {
             Some(wire) => quote!(json::<rt::De<#wire>>(&response)?.0),
+            // In XML or JSON, as the response's `Content-Type` says.
+            None if r.xml_media.is_some() => {
+                let (statics, root) = crate::emit_server::xml_shapes(ty, models);
+                let ty = ty_tokens(ty, &models_prefix());
+                quote!({ #statics json_or_xml::<#ty>(&response, &#root)? })
+            }
             None => {
                 let ty = ty_tokens(ty, &models_prefix());
                 quote!(json::<#ty>(&response)?)

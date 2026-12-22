@@ -43,6 +43,31 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/Pet"}
+  /xmlpets:
+    post:
+      operationId: createXmlPet
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema: {$ref: "#/components/schemas/XmlPet"}
+      responses:
+        "200":
+          description: The pet, in JSON or XML as `Accept` asks.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XmlPet"}
+            application/xml:
+              schema: {$ref: "#/components/schemas/XmlPet"}
+  /xmlpets/one:
+    get:
+      operationId: oneXmlPet
+      responses:
+        "200":
+          description: A pet, in XML only.
+          content:
+            application/xml:
+              schema: {$ref: "#/components/schemas/XmlPet"}
   /login:
     post:
       operationId: login
@@ -120,6 +145,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Visit"
+    XmlPet:
+      type: object
+      xml: {name: pet}
+      required: [name]
+      properties:
+        id: {type: integer, xml: {attribute: true}}
+        name: {type: string, maxLength: 10, xml: {name: petName}}
+        tags:
+          type: array
+          xml: {wrapped: true}
+          items: {type: string, xml: {name: tag}}
+        photos:
+          type: array
+          items: {type: string, xml: {name: photo}}
     Owner:
       type: object
       properties:

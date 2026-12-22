@@ -76,7 +76,9 @@ async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse,
 }
 ```
 
-**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, by name (the root element's name doesn't matter), repeated elements are arrays, as are the children of one wrapping element (`<tags><tag>a</tag></tags>`), text is read as the schema's types, and `xsi:nil="true"` is `null`. The `xml` object of the spec (renames, prefixes) isn't read. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
+**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name doesn't matter), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
+
+Responses whose spec lists XML are written in XML the same way, root element named after the schema's `xml.name` (or the model): always when XML is all the spec lists, and when the request's `Accept` prefers XML when it lists JSON too. They are checked like JSON responses under `rt::ValidateResponses`. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
 
 The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
 

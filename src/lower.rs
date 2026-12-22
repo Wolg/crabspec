@@ -228,6 +228,7 @@ impl<'a> Lowerer<'a> {
                 name: name.clone(),
                 doc: None,
                 kind: ModelKind::Alias(Ty::Json),
+                xml_name: None,
             },
         );
         let model = self.lower_model(schema, ptr, &name, dir);
@@ -242,6 +243,10 @@ impl<'a> Lowerer<'a> {
             name: name.to_string(),
             doc,
             kind,
+            xml_name: s
+                .get("xml")
+                .and_then(|x| str_field(x, "name"))
+                .map(str::to_string),
         }
     }
 
@@ -705,6 +710,7 @@ impl<'a> Lowerer<'a> {
                 boxed: false,
                 constraints,
                 default: schema.get("default").cloned(),
+                xml: self.xml_info(&schema),
             });
         }
         let (additional, additional_constraints) = match additional {
@@ -750,6 +756,32 @@ impl<'a> Lowerer<'a> {
             })
             .count()
             >= 2
+    }
+
+    /// A property's `xml` object (followed through a `$ref`), and its array items' element name.
+    fn xml_info(&self, schema: &Value) -> XmlInfo {
+        let resolved = |s: &Value| -> Value {
+            match get_ref(s).and_then(ref_pointer) {
+                Some(target) => self.resolve(target).clone(),
+                None => s.clone(),
+            }
+        };
+        let own = schema
+            .get("xml")
+            .cloned()
+            .or_else(|| resolved(schema).get("xml").cloned())
+            .unwrap_or(Value::Null);
+        let items = resolved(schema).get("items").map(&resolved);
+        XmlInfo {
+            name: str_field(&own, "name").map(str::to_string),
+            attribute: bool_field(&own, "attribute"),
+            wrapped: bool_field(&own, "wrapped"),
+            item_name: items
+                .as_ref()
+                .and_then(|i| i.get("xml"))
+                .and_then(|x| str_field(x, "name"))
+                .map(str::to_string),
+        }
     }
 
     /// Whether the schema a `$ref` (chain) points to allows `null`.
@@ -1175,6 +1207,7 @@ impl<'a> Lowerer<'a> {
                 kind: ModelKind::Const {
                     value: wire.to_string(),
                 },
+                xml_name: None,
             },
         );
         if let Some(Model {

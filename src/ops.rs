@@ -659,12 +659,27 @@ fn lower_responses(
         let variant = unique(&status_variant(key), &mut variants);
 
         let mut constraints = Constraints::default();
-        let body = response
-            .get("content")
-            .and_then(Value::as_object)
-            .and_then(pick_content)
+        let content_map = response.get("content").and_then(Value::as_object);
+        // An XML representation: alone, or beside JSON with the same schema.
+        let xml_entry = content_map.and_then(|c| {
+            c.iter().find(|(m, c)| {
+                is_xml(m.split(';').next().unwrap_or_default().trim()) && c.get("schema").is_some()
+            })
+        });
+        let json_entry = content_map.and_then(|c| c.iter().find(|(m, _)| is_json(m)));
+        let xml_media = match (json_entry, xml_entry) {
+            (Some((_, j)), Some((m, x))) if j.get("schema") == x.get("schema") => Some(m.clone()),
+            (None, Some((m, _))) => Some(m.clone()),
+            _ => None,
+        };
+        let json = json_entry.is_some();
+        let body = content_map
+            .and_then(|c| match (json_entry, xml_entry) {
+                (None, Some(entry)) => Some(entry),
+                _ => pick_content(c),
+            })
             .map(|(media, content)| {
-                if is_json(media) {
+                if is_json(media) || xml_media.as_deref() == Some(media.as_str()) {
                     let schema = content.get("schema").cloned().unwrap_or(Value::Bool(true));
                     let ptr = format!("{resp_ptr}/content/{}/schema", escape(media));
                     // A shared `components/responses/X` is named `X`, not after whichever
@@ -729,11 +744,14 @@ fn lower_responses(
                 });
             }
         }
+        let xml_media = xml_media.filter(|_| matches!(body, Some(BodyKind::Json(_))));
         out.push(Response {
             variant,
             status,
             body,
             constraints,
+            json,
+            xml_media,
             headers,
             doc: str_field(response, "description").map(str::to_string),
         });
@@ -748,6 +766,8 @@ fn lower_responses(
             status: Status::Default,
             body: Some(BodyKind::Raw("*/*".into())),
             constraints: Constraints::default(),
+            json: false,
+            xml_media: None,
             headers: Vec::new(),
             doc: Some("The spec describes no responses: any status, any body.".into()),
         });

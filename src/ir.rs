@@ -478,6 +478,18 @@ pub struct Field {
     /// the schema after lowering (see `defaults`); `None` when absent or unusable.
     pub default: Option<serde_json::Value>,
     pub doc: Option<String>,
+    /// The property's `xml` object.
+    pub xml: XmlInfo,
+}
+
+/// An `xml` object: the element (or attribute) name, and for arrays the wrapping and the
+/// items' element name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct XmlInfo {
+    pub name: Option<String>,
+    pub attribute: bool,
+    pub wrapped: bool,
+    pub item_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -571,6 +583,8 @@ pub struct Model {
     pub name: String,
     pub doc: Option<String>,
     pub kind: ModelKind,
+    /// The schema's `xml.name`: its element name as an XML root.
+    pub xml_name: Option<String>,
 }
 
 pub type Models = IndexMap<String, Model>;
@@ -676,6 +690,11 @@ pub struct Response {
     pub body: Option<BodyKind>,
     /// Constraints on the body's root, checked when response validation is on.
     pub constraints: Constraints,
+    /// Whether the spec lists JSON for the body.
+    pub json: bool,
+    /// The XML media type the spec lists with the body's schema: the body is written in XML
+    /// (always without JSON, else when the request's `Accept` prefers it).
+    pub xml_media: Option<String>,
     pub headers: Vec<ResponseHeader>,
     pub doc: Option<String>,
 }

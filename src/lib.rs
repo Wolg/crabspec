@@ -313,6 +313,17 @@ const RUNTIME_UPLOAD: &str = include_str!("runtime/upload.rs");
 /// The server's form and multipart decoding.
 const RUNTIME_FORMS_SERVER: &str = include_str!("runtime/forms_server.rs");
 
+/// The XML runtime: shapes, the parser and the conversions, shared by server and client.
+const RUNTIME_XML: &str = include_str!("runtime/xml.rs");
+
+/// Whether a request or response body is XML.
+fn uses_xml(api: &ir::Api) -> bool {
+    api.operations.iter().any(|op| {
+        op.body.as_ref().is_some_and(|b| b.media.xml)
+            || op.responses.iter().any(|r| r.xml_media.is_some())
+    })
+}
+
 /// Whether a body is accepted as a form or as multipart.
 fn uses_forms(api: &ir::Api) -> bool {
     api.operations
@@ -379,16 +390,23 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     } else {
         String::new()
     };
-    let forms_server = if forms && !options.client_only {
+    let xml = uses_xml(&api);
+    let forms_server = if (forms || xml) && !options.client_only {
         RUNTIME_FORMS_SERVER
     } else {
         ""
     };
+    // The server's forms runtime names `XmlShape`, so it comes with the XML runtime.
+    let xml_runtime = if xml || !forms_server.is_empty() {
+        RUNTIME_XML
+    } else {
+        ""
+    };
     let runtime = if options.client_only {
-        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}")
+        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}{xml_runtime}")
     } else {
         format!(
-            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{forms_server}"
+            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}"
         )
     };
     let mut files = vec![("rt.rs".to_string(), runtime)];
@@ -413,10 +431,14 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
         for (name, tokens) in emit_client::client_files(&api, options.client_only) {
             let path = format!("client/{name}");
             let code = format_tokens(tokens).with_context(|| format!("formatting {path}"))?;
-            let runtime = if name == "mod.rs" && forms {
-                format!("\n{}{}", emit_client::RUNTIME, emit_client::RUNTIME_FORMS)
-            } else if name == "mod.rs" {
-                format!("\n{}", emit_client::RUNTIME)
+            let runtime = if name == "mod.rs" {
+                let forms_runtime = if forms {
+                    emit_client::RUNTIME_FORMS
+                } else {
+                    ""
+                };
+                let xml_runtime = if xml { emit_client::RUNTIME_XML } else { "" };
+                format!("\n{}{forms_runtime}{xml_runtime}", emit_client::RUNTIME)
             } else {
                 String::new()
             };

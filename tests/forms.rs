@@ -112,6 +112,14 @@ impl DefaultApi for App {
         Ok(ImportPetsResponse::ok(request.body))
     }
 
+    async fn create_xml_pet(&self, _: Ctx, request: CreateXmlPetRequest) -> Result<CreateXmlPetResponse, rt::Error> {
+        Ok(CreateXmlPetResponse::ok(request.body))
+    }
+
+    async fn one_xml_pet(&self, _: Ctx, _: OneXmlPetRequest) -> Result<OneXmlPetResponse, rt::Error> {
+        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]) }))
+    }
+
     async fn login(&self, _: Ctx, request: LoginRequest) -> Result<LoginResponse, rt::Error> {
         let body = request.body;
         Ok(LoginResponse::ok(LoginOkBody { user: Some(format!("{}:{}:{}", body.username, body.password, body.scopes.join(","))), remember: body.remember }))
@@ -230,6 +238,38 @@ async fn xml_is_typed_like_json() {
     // An array body: a root element of items.
     let (status, pets) = send("text/xml", "<pets><Pet><name>A</name><age>1</age></Pet><Pet><name>B</name><age>2</age></Pet></pets>", "/pets/import").await;
     assert_eq!((status, pets.as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{pets}");
+}
+
+const XML_PET: &str = r#"<?xml version="1.0" encoding="UTF-8"?><pet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="7"><petName>Rex</petName><photo>p1</photo><photo>p2</photo><tags><tag>a</tag><tag>b</tag></tags></pet>"#;
+
+async fn send_accepting(content_type: &str, accept: &str, body: &str, path: &str) -> (StatusCode, Option<String>, String) {
+    let request = Request::post(path).header("content-type", content_type).header("accept", accept).body(Body::from(body.to_string())).unwrap();
+    let response = router(Arc::new(App)).oneshot(request).await.unwrap();
+    let status = response.status();
+    let content_type = response.headers().get("content-type").map(|v| v.to_str().unwrap().to_string());
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, content_type, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn xml_names_attributes_and_wrapping_follow_the_spec() {
+    // Read by the `xml` objects' names: an attribute, a renamed element, wrapped and unwrapped arrays.
+    let (status, content_type, body) = send_accepting("application/xml", "application/json", XML_PET, "/xmlpets").await;
+    assert_eq!((status, content_type.as_deref()), (StatusCode::OK, Some("application/json")));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({"id": 7, "name": "Rex", "tags": ["a", "b"], "photos": ["p1", "p2"]}));
+    // `Accept` asks for XML: written with the same names.
+    let (status, content_type, body) = send_accepting("application/xml", "text/html, application/xml;q=0.9, application/json;q=0.5", XML_PET, "/xmlpets").await;
+    assert_eq!((status, content_type.as_deref(), body.as_str()), (StatusCode::OK, Some("application/xml"), XML_PET));
+    // Validation uses the property's name, not the element's.
+    let (status, _, body) = send_accepting("application/xml", "application/json", "<pet><petName>a-much-too-long-name</petName></pet>", "/xmlpets").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("body.name"), "{body}");
+    // An XML-only response is XML whatever `Accept` says.
+    let request = Request::get("/xmlpets/one").body(Body::empty()).unwrap();
+    let response = router(Arc::new(App)).oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["content-type"], "application/xml");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("<petName>Rex &amp; Co</petName>"));
 }
 
 #[tokio::test]
@@ -400,6 +440,13 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.text.as_deref(), Some("bytes\r\n--crabspec"));
     assert_eq!(summary.attachments, Some(vec!["one=1".to_string(), "attachments=2".to_string()]));
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
+
+    // XML with the spec's names both ways: sent, and read back from an XML-only response.
+    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]) };
+    let CreateXmlPetResponse::Ok(back) = client().default().create_xml_pet(CreateXmlPetRequest { body: pet.clone() }).await.unwrap();
+    assert_eq!(back, pet);
+    let OneXmlPetResponse::Ok(one) = client().default().one_xml_pet(OneXmlPetRequest {}).await.unwrap();
+    assert_eq!((one.id, one.name.as_str(), one.tags.as_deref().map(<[String]>::len)), (Some(7), "Rex & Co", Some(2)));
 
     // An XML-only operation is called with XML.
     let one = Pet { name: "A&B <c>".into(), age: 1, weight: Some(2.5), vaccinated: Some(true), tags: Some(vec!["x".into(), "y".into()]), nickname: Presence::Absent, ids: Some(vec![Some(1), None, Some(2)]), owner: Some(Owner { name: Some("Ann".into()), phone: None }), scores: None, visits: Some(vec![Visit { day: 3 }]) };

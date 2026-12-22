@@ -2137,23 +2137,31 @@ fn check_response_plan<T: Serialize + ?Sized>(body: &T, plan: Option<&'static Un
 /// A JSON response, its body checked when [`checked_response`] asks for it.
 #[doc(hidden)]
 pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
-    let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
-    if on {
-        let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
-        check_response(body, check);
-        check_response_plan(body, plan);
-        RESPONSE_ERRORS.with(|e| {
-            if let Some(errors) = e.borrow_mut().as_mut() {
-                let checked = errors.len() > before;
-                body.validate_at(&Path::Root("response"), errors);
-                if checked {
-                    let mut seen = std::collections::HashSet::new();
-                    errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
-                }
-            }
-        });
-    }
+    validate_response(body, plan, check);
     json(status, body)
+}
+
+/// Checks a response body (root constraints, `uniqueItems`, the model's own checks) when
+/// [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn validate_response<T: Serialize + Validate>(body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
+    if !on {
+        return;
+    }
+    let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
+    check_response(body, check);
+    check_response_plan(body, plan);
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
