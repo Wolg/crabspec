@@ -30,7 +30,7 @@ webhooks:
       responses:
         "204": {description: Received.}
   dispute:
-    $ref: "#/components/pathItems/Dispute"
+    $ref: "#/components/pathItems/DisputeAlias"
   refund:
     post:
       requestBody:
@@ -46,6 +46,8 @@ webhooks:
         "200": {description: Received.}
 components:
   pathItems:
+    DisputeAlias:
+      $ref: "#/components/pathItems/Dispute"
     Dispute:
       post:
         operationId: disputeOpened

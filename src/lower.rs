@@ -725,6 +725,29 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A `oneOf` whose members accept `null` two or more times (inline, as `{type: null}`, or
+    /// through a `$ref`) rejects `null`, unless the schema itself allows it.
+    fn oneof_rejects_null(&self, schema: &Value) -> bool {
+        let Some(Value::Array(members)) = schema.get("oneOf") else {
+            return false;
+        };
+        if bool_field(schema, "nullable")
+            || schema
+                .get("type")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.iter().any(|t| t == "null"))
+        {
+            return false;
+        }
+        members
+            .iter()
+            .filter(|m| {
+                crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, 0)
+            })
+            .count()
+            >= 2
+    }
+
     /// Whether the schema a `$ref` (chain) points to allows `null`.
     fn ref_nullable(&self, s: &Value, depth: usize) -> bool {
         match get_ref(s)
@@ -837,24 +860,9 @@ impl<'a> Lowerer<'a> {
         let mut null_rejected = false;
         // `null` that two `oneOf` members accept, a `$ref`'d one included, matches both: the
         // `oneOf` rejects it.
-        if nullable
-            && let Some(Value::Array(members)) = schema.get("oneOf")
-            && !bool_field(schema, "nullable")
-            && !schema
-                .get("type")
-                .and_then(Value::as_array)
-                .is_some_and(|t| t.iter().any(|t| t == "null"))
-        {
-            let accepting = members
-                .iter()
-                .filter(|m| {
-                    crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, 0)
-                })
-                .count();
-            if accepting >= 2 {
-                nullable = false;
-                null_rejected = true;
-            }
+        if nullable && self.oneof_rejects_null(schema) {
+            nullable = false;
+            null_rejected = true;
         }
         let constraints = self.full_constraints(&s, &mut Vec::new());
         if let Some(target) = get_ref(&s)
@@ -866,7 +874,10 @@ impl<'a> Lowerer<'a> {
             // (e.g. `MaybeText: {type: [string, "null"]}` or `PositiveInt: {minimum: 1}`).
             // (Its constraints were merged in by `full_constraints`.)
             // (Unless a `oneOf` around it rejects `null`, matched by two of its members.)
-            nullable |= !null_rejected && strip_null(self.resolve(&target)).1;
+            let target_schema = self.resolve(&target).clone();
+            nullable |= !null_rejected
+                && strip_null(&target_schema).1
+                && !self.oneof_rejects_null(&target_schema);
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,

@@ -752,6 +752,8 @@ fn all_of_intersects_redefined_properties() {
     assert_eq!(rejected_shape::<RefNullable>(r#"{"v": null}"#).0, 422);
     assert!(body::<RefOrNull>(r#"{"v": "a"}"#).is_ok());
     assert_eq!(rejected_shape::<RefOrNull>(r#"{"v": null}"#).0, 422);
+    assert!(body::<UsesNamedRefOrNull>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<UsesNamedRefOrNull>(r#"{"v": null}"#).0, 422);
     assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
     assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
     assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");

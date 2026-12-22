@@ -39,25 +39,28 @@ impl Selection {
 /// Moves the spec's `webhooks` into `paths`, at `/<name>` (or `/webhooks/<name>` if that
 /// path is taken), each operation tagged `webhooks`.
 fn receive_webhooks(doc: &mut Value) -> Result<()> {
+    // The document as it was, `webhooks` included, for `$ref`s between path items.
+    let original = doc.clone();
     let Some(Value::Object(webhooks)) = doc.as_object_mut().and_then(|d| d.remove("webhooks"))
     else {
         return Ok(());
     };
     let root = doc.as_object_mut().expect("an object");
-    let resolve = |item: Value, doc: &Map<String, Value>| -> Value {
-        match item
-            .get("$ref")
-            .and_then(Value::as_str)
-            .and_then(|r| r.strip_prefix('#'))
-        {
-            Some(pointer) => Value::Object(doc.clone())
-                .pointer(pointer)
-                .cloned()
-                .unwrap_or(item),
-            None => item,
+    // Follows a path item's `$ref`s (a few hops) to the one they name.
+    let resolve = |mut item: Value| -> Value {
+        for _ in 0..8 {
+            match item
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix('#'))
+                .and_then(|p| original.pointer(p))
+            {
+                Some(target) => item = target.clone(),
+                None => break,
+            }
         }
+        item
     };
-    let snapshot = root.clone();
     let paths = root
         .entry("paths")
         .or_insert_with(|| Value::Object(Map::new()));
@@ -66,7 +69,7 @@ fn receive_webhooks(doc: &mut Value) -> Result<()> {
     };
     for (name, item) in webhooks {
         // A `$ref`'d path item is copied in, so its operations can be tagged.
-        let mut item = resolve(item, &snapshot);
+        let mut item = resolve(item);
         let segment: String = name
             .chars()
             .map(|c| {
