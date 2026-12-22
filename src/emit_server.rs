@@ -1065,16 +1065,19 @@ fn form_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2::Ident) {
                 Some(ModelKind::Struct {
                     fields, additional, ..
                 }) => {
-                    let fields: Vec<TokenStream> = fields.iter().map(|f| {
-                        let wire = &f.wire;
-                        let shape = reference(&f.ty, models, names);
-                        let required = f.required;
-                        if f.nullable {
-                            quote!((#wire, &rt::FormShape::Nullable(#shape), #required))
-                        } else {
-                            quote!((#wire, #shape, #required))
-                        }
-                    }).collect();
+                    let fields: Vec<TokenStream> = fields
+                        .iter()
+                        .map(|f| {
+                            let wire = &f.wire;
+                            let shape = reference(&f.ty, models, names);
+                            let required = f.required;
+                            if f.nullable {
+                                quote!((#wire, &rt::FormShape::Nullable(#shape), #required))
+                            } else {
+                                quote!((#wire, #shape, #required))
+                            }
+                        })
+                        .collect();
                     match additional {
                         Some(other) => {
                             let other = reference(other, models, names);

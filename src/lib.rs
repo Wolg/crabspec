@@ -16,11 +16,13 @@ mod ops;
 mod overlap;
 mod registry;
 // The string-format checks the generated `rt` runs, shared to check defaults when generating.
+mod diff;
 #[path = "runtime/formats.rs"]
 #[allow(dead_code)]
 mod rt_formats;
 mod scaffold;
 mod security;
+pub use diff::{Change, diff};
 mod select;
 mod shape;
 mod spec;

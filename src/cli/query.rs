@@ -77,6 +77,50 @@ pub fn explain(code: Option<String>, format: Format) -> Res<Outcome> {
     Ok(outcome)
 }
 
+/// `crabspec diff OLD NEW`: the changes, breaking ones first; exit 1 if any is breaking.
+pub fn diff(old: &Path, new: &Path, format: Format) -> Res<Outcome> {
+    let mut outcome = Outcome::new("diff");
+    let load = |path: &Path| {
+        crabspec::Spec::load(path).map_err(|e| invalid(format!("{}: {e:#}", path.display())))
+    };
+    let changes = crabspec::diff(&load(old)?, &load(new)?);
+    let breaking = changes.iter().filter(|c| c.breaking).count();
+    if format == Format::Human {
+        for change in &changes {
+            let kind = if change.breaking {
+                "breaking"
+            } else {
+                "compatible"
+            };
+            let operation = change
+                .operation
+                .as_deref()
+                .map_or(String::new(), |op| format!("{op}: "));
+            println!("{kind}: {operation}{} [{}]", change.message, change.code);
+        }
+        println!(
+            "{} change(s): {breaking} breaking, {} compatible",
+            changes.len(),
+            changes.len() - breaking
+        );
+    }
+    outcome.data.insert(
+        "changes".into(),
+        Value::Array(changes.iter().map(crabspec::Change::to_json).collect()),
+    );
+    outcome.data.insert("breaking".into(), json!(breaking));
+    outcome
+        .data
+        .insert("compatible".into(), json!(changes.len() - breaking));
+    if breaking > 0 {
+        outcome.exit = super::output::Exit::Stale;
+        outcome.next.push(format!(
+            "{breaking} breaking change(s): clients or servers built from the old spec can break; version the API, or make the change compatible (an optional parameter, a wider request, a narrower response)"
+        ));
+    }
+    Ok(outcome)
+}
+
 /// What `--handlers` found for a trait method.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handler {

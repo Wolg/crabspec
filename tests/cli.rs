@@ -1564,3 +1564,48 @@ fn a_selected_scaffold_accepts_a_whole_spec_handlers_manifest() {
         stderr(&output)
     );
 }
+
+#[test]
+fn diff_reports_breaking_changes_and_exits_1() {
+    let dir = scratch("diff");
+    let spec = |param: &str| {
+        format!(
+            "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths:\n  /pets:\n    get:\n      parameters:\n        - {{name: limit, in: query, {param}schema: {{type: integer}}}}\n      responses:\n        '200': {{description: ok}}\n"
+        )
+    };
+    std::fs::write(dir.join("old.yaml"), spec("")).unwrap();
+    std::fs::write(dir.join("same.yaml"), spec("")).unwrap();
+    std::fs::write(dir.join("new.yaml"), spec("required: true, ")).unwrap();
+
+    let output = crabspec(&dir, &["diff", "old.yaml", "same.yaml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = crabspec(&dir, &["diff", "old.yaml", "new.yaml"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains(
+            "breaking: GET /pets: query parameter `limit` is now required [parameter-required]"
+        ),
+        "{text}"
+    );
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["diff", "old.yaml", "new.yaml", "--format", "json"],
+    ));
+    assert_eq!(json["status"], "breaking");
+    assert_eq!(json["breaking"], 1);
+    assert_eq!(
+        json["changes"][0]["pointer"],
+        "/paths/~1pets/get/parameters/0"
+    );
+    // The reverse is compatible.
+    let output = crabspec(&dir, &["diff", "new.yaml", "old.yaml"]);
+    assert_eq!(output.status.code(), Some(0));
+    // A missing file is invalid input.
+    assert_eq!(
+        crabspec(&dir, &["diff", "old.yaml", "nope.yaml"])
+            .status
+            .code(),
+        Some(4)
+    );
+}
