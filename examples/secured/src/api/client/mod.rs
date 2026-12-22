@@ -247,6 +247,8 @@ pub struct EventStream {
     event: String,
     data: String,
     has_data: bool,
+    /// The bytes of the event being read (all its lines), against the limit.
+    event_bytes: usize,
     id: Option<String>,
     retry: Option<u64>,
 }
@@ -255,7 +257,7 @@ impl EventStream {
     #[doc(hidden)]
     pub fn new(response: http::Response<ByteStream>, limit: usize) -> Self {
         let (parts, body) = response.into_parts();
-        EventStream { body, status: parts.status, headers: parts.headers, limit, buffer: Vec::new(), after_cr: false, started: false, done: false, event: String::new(), data: String::new(), has_data: false, id: None, retry: None }
+        EventStream { body, status: parts.status, headers: parts.headers, limit, buffer: Vec::new(), after_cr: false, started: false, done: false, event: String::new(), data: String::new(), has_data: false, event_bytes: 0, id: None, retry: None }
     }
 
     /// The response status.
@@ -339,6 +341,7 @@ impl EventStream {
         // Invalid UTF-8 becomes U+FFFD, as browsers decode event streams.
         let line = String::from_utf8_lossy(&line).into_owned();
         if line.is_empty() {
+            self.event_bytes = 0;
             let event = std::mem::take(&mut self.event);
             if !self.has_data {
                 return Ok(None);
@@ -348,6 +351,14 @@ impl EventStream {
             data.pop();
             let event = if event.is_empty() { "message".to_string() } else { event };
             return Ok(Some(Event { event, data, id: self.id.clone(), retry: self.retry }));
+        }
+        // Every line of one event (names, ids, data, comments) counts against the limit.
+        self.event_bytes += line.len() + 1;
+        if self.event_bytes > self.limit {
+            self.done = true;
+            self.buffer = Vec::new();
+            self.data = String::new();
+            return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
         }
         if line.starts_with(':') {
             return Ok(None);
