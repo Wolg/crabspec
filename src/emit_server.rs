@@ -1049,8 +1049,10 @@ fn form_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2::Ident) {
                 quote!(rt::FormShape::Nullable(#inner))
             }
             Ty::Named(name) => match models.get(name).map(|m| &m.kind) {
-                Some(ModelKind::Struct { fields, .. }) => {
-                    let fields = fields.iter().map(|f| {
+                Some(ModelKind::Struct {
+                    fields, additional, ..
+                }) => {
+                    let fields: Vec<TokenStream> = fields.iter().map(|f| {
                         let wire = &f.wire;
                         let shape = reference(&f.ty, models, names);
                         let required = f.required;
@@ -1059,8 +1061,14 @@ fn form_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2::Ident) {
                         } else {
                             quote!((#wire, #shape, #required))
                         }
-                    });
-                    quote!(rt::FormShape::Object(&[#(#fields),*]))
+                    }).collect();
+                    match additional {
+                        Some(other) => {
+                            let other = reference(other, models, names);
+                            quote!(rt::FormShape::ObjectWith(&[#(#fields),*], #other))
+                        }
+                        None => quote!(rt::FormShape::Object(&[#(#fields),*])),
+                    }
                 }
                 Some(ModelKind::Newtype(inner)) if !matches!(inner, Ty::Named(_)) => {
                     value(inner, models, names)

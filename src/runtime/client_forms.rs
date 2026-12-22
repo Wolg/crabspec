@@ -109,9 +109,10 @@ fn form_pairs(key: String, value: &serde_json::Value, out: &mut Vec<(String, Str
             }
         }
         serde_json::Value::Array(items) => {
+            // Arrays of scalars repeat the key; arrays with objects index every item.
+            let indexed = items.iter().any(|item| item.is_object() || item.is_array());
             for (i, item) in items.iter().enumerate() {
-                // Arrays of scalars repeat the key; arrays of objects need an index.
-                let key = if item.is_object() || item.is_array() { format!("{key}[{i}]") } else { key.clone() };
+                let key = if indexed { format!("{key}[{i}]") } else { key.clone() };
                 form_pairs(key, item, out)?;
             }
         }

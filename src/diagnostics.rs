@@ -253,7 +253,14 @@ fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -
     let union = ["oneOf", "anyOf", "discriminator", "enum", "const"]
         .iter()
         .any(|k| schema.contains_key(*k));
-    let structure = schema.contains_key("properties") || schema.contains_key("allOf");
+    // `allOf: [{$ref}]` alone is the `$ref`'s type, which doesn't take these.
+    let wrapper = !schema.contains_key("properties")
+        && schema
+            .get("allOf")
+            .and_then(Value::as_array)
+            .is_some_and(|members| members.len() == 1 && members[0].get("$ref").is_some());
+    let structure =
+        !wrapper && (schema.contains_key("properties") || schema.contains_key("allOf"));
     let map = schema.get("type").and_then(Value::as_str) == Some("object")
         || schema
             .get("additionalProperties")

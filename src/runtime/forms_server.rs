@@ -20,6 +20,8 @@ pub enum FormShape {
     /// Properties: name, shape, and whether it is required. A required array left out is
     /// empty (a form can't send an empty array, as with unchecked checkboxes).
     Object(&'static [(&'static str, &'static FormShape, bool)]),
+    /// An object with typed `additionalProperties`: its properties, then the other keys' shape.
+    ObjectWith(&'static [(&'static str, &'static FormShape, bool)], &'static FormShape),
 }
 
 /// The media types a structured body is accepted in, besides JSON.
@@ -391,7 +393,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
         }
         (shape, FormNode::Branch(children, _)) => {
             let mut object = serde_json::Map::new();
-            if let FormShape::Object(fields) = shape {
+            if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
                 for (name, field, required) in fields.iter() {
                     if *required && matches!(field, FormShape::Array(_) | FormShape::Nullable(FormShape::Array(_))) && !children.iter().any(|(k, _)| k == name) {
                         object.insert(name.to_string(), Value::Array(Vec::new()));
@@ -401,6 +403,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
             for (key, node) in children {
                 let inner = match shape {
                     FormShape::Object(fields) => fields.iter().find(|(name, _, _)| *name == key).map_or(&FormShape::Any, |(_, s, _)| *s),
+                    FormShape::ObjectWith(fields, other) => fields.iter().find(|(name, _, _)| *name == key).map_or(*other, |(_, s, _)| *s),
                     FormShape::Map(inner) => *inner,
                     _ => &FormShape::Any,
                 };
@@ -467,7 +470,7 @@ fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mu
             _ => Value::String(text),
         },
         // An object or array sent as one value is JSON (the default for multipart).
-        FormShape::Object(_) | FormShape::Map(_) | FormShape::Array(_) => match serde_json::from_str::<Value>(&text) {
+        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) | FormShape::Array(_) => match serde_json::from_str::<Value>(&text) {
             Ok(value @ (Value::Object(_) | Value::Array(_))) => value,
             _ => Value::String(text),
         },

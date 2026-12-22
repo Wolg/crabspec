@@ -689,7 +689,7 @@ impl<'a> Lowerer<'a> {
                     continue;
                 }
                 // A file has no text to check: with lengths or patterns, it is a string.
-                if text_rules && ty == Ty::Upload {
+                if text_rules && *crate::emit_models::resolve(&ty, &self.models) == Ty::Upload {
                     ty = Ty::String;
                 }
                 constraints.merge(extra);

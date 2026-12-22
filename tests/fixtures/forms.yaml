@@ -80,6 +80,8 @@ components:
           items: {type: integer, nullable: true}
         owner:
           $ref: "#/components/schemas/Owner"
+        scores:
+          $ref: "#/components/schemas/Scores"
         visits:
           type: array
           items:
@@ -89,6 +91,11 @@ components:
       properties:
         name: {type: string}
         phone: {type: string}
+    Scores:
+      type: object
+      properties:
+        name: {type: string}
+      additionalProperties: {type: integer}
     Visit:
       type: object
       required: [day]

@@ -123,7 +123,10 @@ fn mergeable_at(doc: &Value, earlier: &Value, later: &Value, depth: usize) -> bo
             }
             "minItems" | "maxItems" | "uniqueItems" => only(&["array"]),
             "items" => {
+                // Items that may now be `null` loosen the earlier ones.
+                let item_null = |s: &Value| deref(doc, s).is_some_and(|s| strip_null(s).1);
                 only(&["array"])
+                    && !new.get("items").is_some_and(|items| item_null(items) && !item_null(value))
                     && new
                         .get("items")
                         .is_some_and(|items| mergeable_at(doc, value, items, depth + 1))
