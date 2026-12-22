@@ -185,7 +185,9 @@ pub fn all_constraints(api: &Api) -> Vec<&Constraints> {
                 out.extend(fields.iter().map(|f| &f.constraints));
                 out.push(additional_constraints);
             }
-            ModelKind::Untagged { variants } => out.extend(variants.iter().map(|v| &v.constraints)),
+            ModelKind::Untagged { variants, .. } => {
+                out.extend(variants.iter().map(|v| &v.constraints))
+            }
             _ => {}
         }
     }
@@ -660,7 +662,10 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 #(#froms)*
             }
         }
-        ModelKind::Untagged { variants } => {
+        ModelKind::Untagged {
+            variants,
+            exclusive,
+        } => {
             // A variant holding a typed format is written through `rt::Wire` (`ser_<variant>`).
             let ser_fn = |v: &UntaggedVariant| {
                 quote::format_ident!("ser_{}", crate::naming::snake(&v.ident))
@@ -721,7 +726,8 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             let unused = (!uses.contains(&true)).then(|| quote!(#[allow(unused_variables)]));
             // serde's `untagged` takes the first variant that parses. crabspec takes the first
             // that parses *and* passes validation, falling back to the first that parsed so the
-            // validation errors are reported.
+            // validation errors are reported. An exclusive union (`oneOf`) tries every variant
+            // and rejects a value that two of them accept.
             let attempts = variants.iter().map(|v| {
                 let vi = ident(&v.ident);
                 let ty = ty_tokens(&v.ty, &none);
@@ -754,17 +760,51 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     Some(wire) if !v.boxed => quote!(<#wire as rt::Wire>::de(&value)),
                     _ => quote!(<#ty as Deserialize>::deserialize(&value)),
                 };
+                let variant = &v.ident;
+                let accept = if *exclusive {
+                    quote! {
+                        if !exclusive {
+                            return Ok(candidate);
+                        }
+                        if let Some((first, _)) = &matched {
+                            return Err(serde::de::Error::custom(format_args!("data matches both `{first}` and `{}`; `oneOf` allows exactly one", #variant)));
+                        }
+                        matched = Some((#variant, candidate));
+                    }
+                } else {
+                    quote!(return Ok(candidate);)
+                };
                 quote! {
                     if scope.attempt() && #guard #unique let Ok(v) = #parse {
                         let candidate = #wrap;
-                        if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                        if !scope.explore() {
                             return Ok(candidate);
                         }
-                        parsed.get_or_insert(candidate);
+                        if rt::Validate::validate(&candidate).is_ok() {
+                            #accept
+                        } else {
+                            parsed.get_or_insert(candidate);
+                        }
                     }
                 }
             });
             let no_match = format!("data did not match any variant of `{}`", m.name);
+            let (exclusive_setup, exclusive_result) = if *exclusive {
+                (
+                    quote! {
+                        // Generated clients decode responses leniently: the first match wins.
+                        let exclusive = !rt::UnionScope::lenient();
+                        let mut matched: Option<(&str, Self)> = None;
+                    },
+                    quote! {
+                        if let Some((_, v)) = matched {
+                            return Ok(v);
+                        }
+                    },
+                )
+            } else {
+                (quote!(), quote!())
+            };
             quote! {
                 #doc
                 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -786,10 +826,12 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                             return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
                         }
                         let mut parsed: Option<Self> = None;
+                        #exclusive_setup
                         #(#attempts)*
                         if scope.aborted() {
                             return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
                         }
+                        #exclusive_result
                         parsed.ok_or_else(|| serde::de::Error::custom(#no_match))
                     }
                 }

@@ -33,10 +33,14 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             )
         {
             let candidate = Self::ServiceResourceIdentifier(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -47,10 +51,14 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             )
         {
             let candidate = Self::ServiceUpgradeResourceIdentifier(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -59,10 +67,14 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             && let Ok(v) = <CreditResourceIdentifier as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CreditResourceIdentifier(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

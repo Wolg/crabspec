@@ -28,19 +28,27 @@ impl<'de> Deserialize<'de> for PetGeneration {
             && let Ok(v) = <GenerationNumber as Deserialize>::deserialize(&value)
         {
             let candidate = Self::GenerationNumber(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && let Ok(v) = <PetGenerationVariant2 as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PetGenerationVariant2(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

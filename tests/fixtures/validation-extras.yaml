@@ -227,6 +227,32 @@ components:
       oneOf:
         - $ref: "#/components/schemas/Part"
         - $ref: "#/components/schemas/Outer"
+    # oneOf: exactly one variant may accept the value.
+    EitherKey:
+      oneOf:
+        - {type: object, required: [a], properties: {a: {type: string}}}
+        - {type: object, required: [b], properties: {b: {type: string}}}
+    IntOrNumber:
+      oneOf: [{type: integer}, {type: number}]
+    # anyOf: any match will do.
+    AnyKey:
+      anyOf:
+        - {type: object, required: [a], properties: {a: {type: string}}}
+        - {type: object, required: [b], properties: {b: {type: string}}}
+    # allOf: an inherited property's constraints are intersected with a redefinition's.
+    NamedBase:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 5}
+        score: {type: integer, minimum: 0}
+    Narrowed:
+      allOf:
+        - $ref: "#/components/schemas/NamedBase"
+        - type: object
+          properties:
+            name: {type: string, minLength: 2}
+            score: {type: integer, maximum: 10}
 
     # ------------------------------------------------------------------ uniqueItems, multipleOf
     Collections:

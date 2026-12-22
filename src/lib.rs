@@ -52,7 +52,7 @@ const RUNTIME_DOC: &str = "\
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -245,7 +245,7 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
                 }
                 check(additional_constraints, &format!("{name}.*"), &mut dropped);
             }
-            ir::ModelKind::Untagged { variants } => {
+            ir::ModelKind::Untagged { variants, .. } => {
                 for v in variants.iter_mut() {
                     check(
                         &mut v.constraints,
@@ -803,13 +803,15 @@ components:
       properties:
         name: {type: string, maxLength: 5}
         kind: {type: string}
+        tags: {type: array, items: {type: string, enum: [a, b]}}
     Derived:
       allOf:
         - $ref: "#/components/schemas/Base"
         - type: object
           properties:
-            name: {type: string}
+            name: {type: string, minLength: 1}
             kind: {type: string, enum: [derived]}
+            tags: {type: array, items: {type: string}}
     Same:
       allOf:
         - $ref: "#/components/schemas/Base"
@@ -842,11 +844,12 @@ components:
                 .count(),
             1
         );
-        // `name` loses `maxLength`; `kind` only narrows; `Same` repeats the constraint.
+        // `name`'s `maxLength` is intersected with `minLength`; `kind` only narrows; `Same`
+        // repeats the constraint; `tags` loses an `enum` on its items, which can't be merged.
         assert!(
             has(
                 "allof-overlap",
-                "/components/schemas/Derived/allOf/1/properties/name"
+                "/components/schemas/Derived/allOf/1/properties/tags"
             ),
             "{found:?}"
         );
@@ -872,6 +875,14 @@ components:
         let body = api.operations[0].body.as_ref().unwrap();
         assert!(
             matches!(&body.kind, BodyKind::Json(Ty::Vec(item)) if **item == Ty::Nullable(Box::new(Ty::String)))
+        );
+        let ModelKind::Struct { fields, .. } = &api.models["Derived"].kind else {
+            panic!("Derived is a struct");
+        };
+        let name = fields.iter().find(|f| f.wire == "name").unwrap();
+        assert_eq!(
+            (name.constraints.min_length, name.constraints.max_length),
+            (Some(1), Some(5))
         );
         assert_eq!(api.operations[0].params[0].ty, Ty::Vec(Box::new(Ty::I64)));
     }

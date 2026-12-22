@@ -531,6 +531,9 @@ pub enum ModelKind {
     },
     Untagged {
         variants: Vec<UntaggedVariant>,
+        /// A `oneOf` without a discriminator: a value that two variants accept is rejected.
+        /// (`anyOf`, and unions told apart by a tag, take the first variant that matches.)
+        exclusive: bool,
     },
     Alias(Ty),
     /// A recursive alias, emitted as a transparent tuple struct.

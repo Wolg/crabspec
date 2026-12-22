@@ -30,10 +30,14 @@ impl<'de> Deserialize<'de> for ProductsShowOkBodyIncludedItem {
             && let Ok(v) = <CategoryResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CategoryResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -42,10 +46,14 @@ impl<'de> Deserialize<'de> for ProductsShowOkBodyIncludedItem {
             && let Ok(v) = <PlanResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PlanResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

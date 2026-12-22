@@ -37,7 +37,7 @@ crabspec check src/api
 
 `crabspec explain <code>` gives the OpenAPI shape to aim for; express it in TypeSpec:
 
-- `union-untagged` / `oneof-ambiguous`: use `@discriminator("kind")` on a base model that the variants extend, so each variant carries the tag.
+- `oneof-ambiguous`: use `@discriminator("kind")` on a base model that the variants extend, so each variant carries the tag.
 - `unsupported-keyword` for `not`, `if`, `patternProperties`: restate the constraint with properties, enums or a discriminator.
 - `raw-request-body`: use a model body with `application/json` unless raw bytes are intended (`@header contentType: "application/octet-stream"` for uploads).
 

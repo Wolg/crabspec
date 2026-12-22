@@ -1281,7 +1281,30 @@ pub struct UnionScope {
     outermost: bool,
 }
 
+thread_local! {
+    static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
+/// clients decode responses this way, so a server's ambiguous answer still decodes.
+#[doc(hidden)]
+pub fn lenient_unions<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNION_LENIENT.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(UNION_LENIENT.with(|l| l.replace(true)));
+    f()
+}
+
 impl UnionScope {
+    /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
+    pub fn lenient() -> bool {
+        UNION_LENIENT.with(|l| l.get())
+    }
+
     pub fn enter() -> Self {
         let depth = UNION_DEPTH.with(|d| {
             let depth = d.get();

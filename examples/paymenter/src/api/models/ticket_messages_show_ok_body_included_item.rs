@@ -31,10 +31,14 @@ impl<'de> Deserialize<'de> for TicketMessagesShowOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -43,10 +47,14 @@ impl<'de> Deserialize<'de> for TicketMessagesShowOkBodyIncludedItem {
             && let Ok(v) = <TicketResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::TicketResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -55,10 +63,14 @@ impl<'de> Deserialize<'de> for TicketMessagesShowOkBodyIncludedItem {
             && let Ok(v) = <TicketAttachmentResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::TicketAttachmentResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

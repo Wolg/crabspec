@@ -162,7 +162,7 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `head-response-body` | other | A HEAD response declaring a body | Remove `content` from the HEAD operation's responses (keep the headers). |
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
-| `oneof-ambiguous` | ignored-constraint | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
 | `path-fragment` | other | A path containing a `#` fragment | Remove the fragment from the path. |
@@ -185,7 +185,6 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `union-inline-members` | ignored-constraint | A discriminated union with inline members | Move each inline member to `components/schemas` and `$ref` it. |
 | `union-nullable-member` | rejects-valid-input | A nullable member inside a union | Make the union itself nullable (`oneOf: [..., {type: 'null'}]` at the property) instead of a member. |
 | `union-tag-mismatch` | other | A variant whose tag disagrees with the mapping | Make the variant's tag value and the mapping agree. |
-| `union-untagged` | ignored-constraint | An untagged union | Add a `discriminator` with a required property every variant has. |
 | `unsupported-keyword` | ignored-constraint, lost-type | A schema keyword crabspec doesn't implement | Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler. |
 | `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | Describe the webhook receiver as `paths` of its own spec, or send webhooks with a generated client. Remove `webhooks` to silence it. |
 <!-- diagnostic-codes:end -->

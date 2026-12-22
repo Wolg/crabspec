@@ -157,9 +157,9 @@ pub const CODES: &[CodeInfo] = &[
     },
     CodeInfo {
         code: "oneof-ambiguous",
-        impacts: IGNORED,
+        impacts: OTHER,
         title: "A `oneOf` whose variants can match the same value",
-        cause: "The variants have no distinguishing required property (or are integer vs number, or a free-form object beside another); the first that parses wins, so a value matching both is accepted instead of rejected.",
+        cause: "The variants have no distinguishing required property (or are integer vs number, or a free-form object beside another). A value matching both is rejected with `422`, as `oneOf` requires, which is rarely what the spec means. (Before 0.6.0 the first variant that parsed won.)",
         fix: "Add a `discriminator` with a required property, or make each variant require a property the others don't have.",
         example: "Pet:\n  oneOf:\n    - $ref: '#/components/schemas/Cat'\n    - $ref: '#/components/schemas/Dog'\n  discriminator: {propertyName: kind}",
     },
@@ -338,14 +338,6 @@ pub const CODES: &[CodeInfo] = &[
         cause: "The variant's discriminator property has a `const`/`enum` value different from the mapping's; the mapping wins.",
         fix: "Make the variant's tag value and the mapping agree.",
         example: "Cat:\n  properties:\n    kind: {const: cat}",
-    },
-    CodeInfo {
-        code: "union-untagged",
-        impacts: IGNORED,
-        title: "An untagged union",
-        cause: "Without a discriminator, the first variant that parses wins; exclusivity (`oneOf`) is not checked.",
-        fix: "Add a `discriminator` with a required property every variant has.",
-        example: "oneOf:\n  - $ref: '#/components/schemas/Cat'\n  - $ref: '#/components/schemas/Dog'\ndiscriminator: {propertyName: kind}",
     },
     CodeInfo {
         code: "unsupported-keyword",

@@ -370,7 +370,9 @@ pub fn basic(username: &str, password: &str) -> String {
 /// A JSON response body.
 #[doc(hidden)]
 pub fn json<T: DeserializeOwned>(response: &http::Response<Bytes>) -> Result<T, ClientError> {
-    serde_json::from_slice(response.body()).map_err(|e| decode(response, format!("body: {e}")))
+    // A server's answer that two `oneOf` variants accept still decodes (the first wins).
+    super::rt::lenient_unions(|| serde_json::from_slice(response.body()))
+        .map_err(|e| decode(response, format!("body: {e}")))
 }
 
 /// A raw response body.

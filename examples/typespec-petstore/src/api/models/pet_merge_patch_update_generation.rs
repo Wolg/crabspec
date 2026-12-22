@@ -28,10 +28,14 @@ impl<'de> Deserialize<'de> for PetMergePatchUpdateGeneration {
             && let Ok(v) = <GenerationNumber as Deserialize>::deserialize(&value)
         {
             let candidate = Self::GenerationNumber(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && let Ok(v) = <PetMergePatchUpdateGenerationVariant2 as Deserialize>::deserialize(
@@ -39,10 +43,14 @@ impl<'de> Deserialize<'de> for PetMergePatchUpdateGeneration {
             )
         {
             let candidate = Self::PetMergePatchUpdateGenerationVariant2(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

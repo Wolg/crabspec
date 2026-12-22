@@ -60,7 +60,7 @@ pub fn keep_constrained_as_strings(api: &mut Api) {
                     *ty = fixed;
                 }
             }
-            ModelKind::Untagged { variants } => {
+            ModelKind::Untagged { variants, .. } => {
                 for v in variants.iter_mut() {
                     if let Some(ty) = fix(&v.ty, &v.constraints, &models, 0) {
                         v.ty = ty;
@@ -110,7 +110,9 @@ pub fn used(api: &Api) -> BTreeSet<TypedFormat> {
                     walk(ty, &mut out);
                 }
             }
-            ModelKind::Untagged { variants } => variants.iter().for_each(|v| walk(&v.ty, &mut out)),
+            ModelKind::Untagged { variants, .. } => {
+                variants.iter().for_each(|v| walk(&v.ty, &mut out))
+            }
             ModelKind::Alias(ty) | ModelKind::Newtype(ty) => walk(ty, &mut out),
             _ => {}
         }

@@ -1005,7 +1005,7 @@ fn the_skills_golden_path() {
     assert!(missing.to_string().contains("\"ping\""), "{missing}");
     assert!(json["next"][0].as_str().unwrap().contains("no handler"));
 
-    let json = stdout_json(&ok(&["explain", "union-untagged", "--format", "json"]));
+    let json = stdout_json(&ok(&["explain", "oneof-ambiguous", "--format", "json"]));
     assert!(
         json["code"]["fix"]
             .as_str()

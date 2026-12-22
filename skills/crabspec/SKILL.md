@@ -100,7 +100,7 @@ Exit 0: up to date. Exit 1: stale; run `crabspec generate -o src/api`. Files lis
 Generation prints warnings for parts of the spec the generated code can't enforce. Each has a stable code, a JSON Pointer into the spec, and an impact. Look one up:
 
 ```sh
-crabspec explain union-untagged
+crabspec explain oneof-ambiguous
 ```
 
 To fix one, change the spec as `explain` says, regenerate, and confirm the warning is gone. Impacts `ignored-constraint`, `lost-type`, `rejects-valid-input` and `skipped-operation` weaken the contract; `other` is a note. To make contract loss fail:

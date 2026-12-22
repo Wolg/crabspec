@@ -3,7 +3,7 @@
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -1292,7 +1292,30 @@ pub struct UnionScope {
     outermost: bool,
 }
 
+thread_local! {
+    static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
+/// clients decode responses this way, so a server's ambiguous answer still decodes.
+#[doc(hidden)]
+pub fn lenient_unions<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNION_LENIENT.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(UNION_LENIENT.with(|l| l.replace(true)));
+    f()
+}
+
 impl UnionScope {
+    /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
+    pub fn lenient() -> bool {
+        UNION_LENIENT.with(|l| l.get())
+    }
+
     pub fn enter() -> Self {
         let depth = UNION_DEPTH.with(|d| {
             let depth = d.get();
@@ -1905,6 +1928,69 @@ impl ProblemRenderer for DefaultRenderer {
     #[inline]
     fn render(&self, problem: Problem) -> Response {
         problem.into_response()
+    }
+}
+
+/// Laravel's validation error body, for clients written against a Laravel API (and for ports
+/// of one): `{"message": "The title field is required. (and 1 more error)", "errors":
+/// {"title": ["The title field is required."], "tags.1": ["The tags.1 field must be at most 3
+/// characters long."]}}`.
+///
+/// - Missing, malformed and invalid parameters and bodies answer `422`, as Laravel's
+///   validator does, with each field under its dotted name (`filter.user_id`, `items.0.name`).
+///   A problem with a body's root value is under `body`.
+/// - `401` answers `{"message": "Unauthenticated."}` and `403` `{"message": "This action is
+///   unauthorized."}`, Laravel's texts.
+/// - Everything else (`400` for a body that isn't JSON, `404`, `413`, `415`) answers
+///   `{"message": ...}` with crabspec's status.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LaravelRenderer;
+
+impl ProblemRenderer for LaravelRenderer {
+    fn render(&self, problem: Problem) -> Response {
+        let mut errors: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut first = None;
+        let mut count = 0;
+        for error in &problem.errors {
+            if error.code == ErrorCode::TooManyErrors {
+                continue;
+            }
+            let key = if error.segments.is_empty() {
+                "body".to_string()
+            } else {
+                error.segments.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+            };
+            let field = key.replace('_', " ");
+            let message = match error.code {
+                ErrorCode::Required => format!("The {field} field is required."),
+                ErrorCode::UnknownProperty => format!("The {field} field is prohibited."),
+                _ if error.message.starts_with("must ") || error.message.starts_with("is ") => {
+                    format!("The {field} field {}.", error.message.trim_end_matches('.'))
+                }
+                _ => format!("The {field} field is invalid: {}.", error.message.trim_end_matches('.')),
+            };
+            first.get_or_insert_with(|| message.clone());
+            count += 1;
+            errors.entry(key).or_default().push(message);
+        }
+        let validation = matches!(
+            problem.kind,
+            ProblemKind::MissingParameter | ProblemKind::MalformedParameter | ProblemKind::InvalidParameters | ProblemKind::MissingBody | ProblemKind::BodyMismatch | ProblemKind::InvalidBody
+        );
+        let (status, body) = match problem.kind {
+            _ if validation => {
+                let message = match (first, count) {
+                    (None, _) => problem.title,
+                    (Some(first), 1) => first,
+                    (Some(first), n) => format!("{first} (and {} more error{})", n - 1, if n == 2 { "" } else { "s" }),
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({ "message": message, "errors": errors }))
+            }
+            ProblemKind::Unauthenticated => (problem.status, serde_json::json!({ "message": "Unauthenticated." })),
+            ProblemKind::Forbidden => (problem.status, serde_json::json!({ "message": "This action is unauthorized." })),
+            _ => (problem.status, serde_json::json!({ "message": problem.title })),
+        };
+        (status, axum::Json(body)).into_response()
     }
 }
 

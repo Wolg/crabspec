@@ -400,8 +400,9 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
         discriminated: bool,
     ) -> ModelKind {
-        // An untagged `oneOf` takes the first variant that parses: where two variants can match
-        // one value, it accepts what `oneOf` rejects.
+        // An untagged `oneOf` rejects a value that more than one variant accepts. Where two
+        // variants can clearly match one value, that is likely a mistake in the spec.
+        let exclusive = key == "oneOf" && !discriminated;
         let ambiguous = (key == "oneOf" && !discriminated)
             .then(|| crate::overlap::oneof_ambiguity(self.doc, members))
             .flatten();
@@ -454,23 +455,16 @@ impl<'a> Lowerer<'a> {
         // serde tries untagged variants in order: keep "any JSON" last so it can't shadow others.
         variants.sort_by_key(|v| v.ty == Ty::Json);
         if let Some((a, b, reason)) = ambiguous {
-            self.warn_once(crate::diagnostics::Diagnostic::new("oneof-ambiguous", crate::diagnostics::Impact::IgnoredConstraint, format!(
-                "{name}: `oneOf` variants {} and {} can match the same value ({reason}); the first that parses wins, so a value matching both is accepted instead of rejected",
+            self.warn_once(crate::diagnostics::Diagnostic::new("oneof-ambiguous", crate::diagnostics::Impact::Other, format!(
+                "{name}: `oneOf` variants {} and {} can match the same value ({reason}); a value matching both is rejected, as `oneOf` requires",
                 a + 1,
                 b + 1
             )).at(ptr));
-        } else if key == "anyOf"
-            || variants
-                .iter()
-                .filter(|v| matches!(v.ty, Ty::Named(_)))
-                .count()
-                > 1
-        {
-            self.warnings.push(crate::diagnostics::Diagnostic::new("union-untagged", crate::diagnostics::Impact::IgnoredConstraint, format!(
-                "{name}: untagged union; the first variant that parses wins (exclusivity is not checked)"
-            )).at(ptr));
         }
-        ModelKind::Untagged { variants }
+        ModelKind::Untagged {
+            variants,
+            exclusive,
+        }
     }
 
     fn enumeration(&mut self, values: &[Value], s: &Value, name: &str) -> ModelKind {
@@ -597,10 +591,10 @@ impl<'a> Lowerer<'a> {
 
     fn structure(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
         let mut props: indexmap::IndexMap<String, (Value, String)> = indexmap::IndexMap::new();
+        let mut earlier: HashMap<String, Vec<(Value, String)>> = HashMap::new();
         let mut required: HashSet<String> = HashSet::new();
         let mut additional: Option<(Value, String)> = None;
         let mut closed = false;
-        let mut overlaps = Vec::new();
         let mut visited = HashSet::new();
         self.collect_fields(
             s,
@@ -610,19 +604,33 @@ impl<'a> Lowerer<'a> {
                 required: &mut required,
                 additional: &mut additional,
                 closed: &mut closed,
-                overlaps: &mut overlaps,
+                earlier: &mut earlier,
             },
             &mut visited,
         );
-        for (wire, earlier, later) in overlaps {
-            self.warn_once(
-                crate::diagnostics::Diagnostic::new(
-                    "allof-overlap",
-                    crate::diagnostics::Impact::IgnoredConstraint,
-                    format!("property `{wire}` is defined by more than one `allOf` member; the definition at {later} replaces the one at {earlier}, whose constraints are not enforced"),
-                )
-                .at(later),
-            );
+        // Each earlier definition of a property is intersected with the one that replaced it
+        // where the difference is only constraints crabspec checks (bounds, lengths, patterns,
+        // formats, ...): both then apply. Anything else (another type, nested properties, an
+        // enum the later one doesn't narrow) is reported, and the later definition wins.
+        let mut merges: HashMap<String, Vec<Value>> = HashMap::new();
+        for (wire, (later, later_ptr)) in &props {
+            for (schema, earlier_ptr) in earlier.get(wire).into_iter().flatten() {
+                if !crate::overlap::allof_drops(self.doc, schema, later) {
+                    continue;
+                }
+                if crate::overlap::mergeable(self.doc, schema, later) {
+                    merges.entry(wire.clone()).or_default().push(schema.clone());
+                    continue;
+                }
+                self.warn_once(
+                    crate::diagnostics::Diagnostic::new(
+                        "allof-overlap",
+                        crate::diagnostics::Impact::IgnoredConstraint,
+                        format!("property `{wire}` is defined by more than one `allOf` member; the definition at {later_ptr} replaces the one at {earlier_ptr}, whose constraints are not enforced"),
+                    )
+                    .at(later_ptr.as_str()),
+                );
+            }
         }
 
         let mut idents = HashSet::new();
@@ -651,7 +659,34 @@ impl<'a> Lowerer<'a> {
                 _ => name.to_string(),
             };
             let hint = format!("{owner}{}", pascal(&wire));
-            let (ty, nullable, constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
+            let (ty, mut nullable, mut constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
+            for earlier in merges.get(&wire).into_iter().flatten() {
+                let (resolved, earlier_nullable) = strip_null(earlier);
+                let extra = self.full_constraints(&resolved, &mut Vec::new());
+                // A typed format (`--format-types`) doesn't keep the text, so lengths and
+                // patterns can't be added to it.
+                let text_rules = extra.min_length.is_some()
+                    || extra.max_length.is_some()
+                    || !extra.patterns.is_empty();
+                if text_rules
+                    && matches!(
+                        crate::emit_models::resolve(&ty, &self.models),
+                        Ty::Format(_)
+                    )
+                {
+                    self.warn_once(
+                        crate::diagnostics::Diagnostic::new(
+                            "allof-overlap",
+                            crate::diagnostics::Impact::IgnoredConstraint,
+                            format!("property `{wire}` is defined by more than one `allOf` member; the lengths and patterns of an earlier definition can't apply to its typed format, and are not enforced"),
+                        )
+                        .at(prop_ptr.as_str()),
+                    );
+                    continue;
+                }
+                constraints.merge(extra);
+                nullable &= earlier_nullable || get_ref(&resolved).is_some();
+            }
             fields.push(Field {
                 ident: unique(&snake(&wire), &mut idents),
                 required: required.contains(&wire),
@@ -723,11 +758,8 @@ impl<'a> Lowerer<'a> {
         if let Some(Value::Object(own)) = s.get("properties") {
             for (wire, schema) in own {
                 let prop_ptr = format!("{ptr}/properties/{}", escape(wire));
-                if let Some((earlier, earlier_ptr)) = out.props.get(wire)
-                    && crate::overlap::allof_drops(self.doc, earlier, schema)
-                {
-                    out.overlaps
-                        .push((wire.clone(), earlier_ptr.clone(), prop_ptr.clone()));
+                if let Some(previous) = out.props.get(wire).cloned() {
+                    out.earlier.entry(wire.clone()).or_default().push(previous);
                 }
                 out.props.insert(wire.clone(), (schema.clone(), prop_ptr));
             }
@@ -1087,7 +1119,7 @@ impl<'a> Lowerer<'a> {
                 ModelKind::Tagged { variants, .. } => {
                     variants.iter().map(|v| Some(v.model.clone())).collect()
                 }
-                ModelKind::Untagged { variants } => {
+                ModelKind::Untagged { variants, .. } => {
                     variants.iter().map(|v| direct_name(&v.ty)).collect()
                 }
                 _ => continue,
@@ -1104,7 +1136,7 @@ impl<'a> Lowerer<'a> {
             match &mut self.models[&name].kind {
                 ModelKind::Struct { fields, .. } => fields[i].boxed = true,
                 ModelKind::Tagged { variants, .. } => variants[i].boxed = true,
-                ModelKind::Untagged { variants } => variants[i].boxed = true,
+                ModelKind::Untagged { variants, .. } => variants[i].boxed = true,
                 _ => {}
             }
         }
@@ -1143,7 +1175,7 @@ fn direct_targets(kind: &ModelKind) -> Vec<String> {
             fields.iter().filter_map(|f| direct_name(&f.ty)).collect()
         }
         ModelKind::Tagged { variants, .. } => variants.iter().map(|v| v.model.clone()).collect(),
-        ModelKind::Untagged { variants } => {
+        ModelKind::Untagged { variants, .. } => {
             variants.iter().filter_map(|v| direct_name(&v.ty)).collect()
         }
         ModelKind::Alias(ty) | ModelKind::Newtype(ty) => direct_name(ty).into_iter().collect(),
@@ -1157,9 +1189,8 @@ struct Collected<'a> {
     required: &'a mut HashSet<String>,
     additional: &'a mut Option<(Value, String)>,
     closed: &'a mut bool,
-    /// `(property, earlier pointer, later pointer)` for each property an `allOf` member
-    /// redefines in a way that drops the earlier definition's constraints.
-    overlaps: &'a mut Vec<(String, String, String)>,
+    /// Every definition of a property that a later `allOf` member replaced, in order.
+    earlier: &'a mut HashMap<String, Vec<(Value, String)>>,
 }
 
 /// `{type: object, additionalProperties: false}` without properties: only `{}` is valid, so

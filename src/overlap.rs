@@ -71,6 +71,61 @@ pub fn allof_drops(doc: &Value, earlier: &Value, later: &Value) -> bool {
     true
 }
 
+/// Whether an `allOf` member's property schema `earlier`, replaced by `later`, can be
+/// intersected with it by adding its constraints to `later`'s: every validation keyword of
+/// `earlier` either still holds under `later` or is a constraint crabspec checks that applies
+/// to `later`'s type (lengths and patterns to strings, bounds to numbers, ...). Array `items`
+/// are compared the same way. `false` when `earlier` adds anything else, or `later`'s type
+/// can't be told.
+pub fn mergeable(doc: &Value, earlier: &Value, later: &Value) -> bool {
+    mergeable_at(doc, earlier, later, 0)
+}
+
+fn mergeable_at(doc: &Value, earlier: &Value, later: &Value, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let (Some(old), Some(new)) = (deref(doc, earlier), deref(doc, later)) else {
+        return false;
+    };
+    let (old, new) = (strip_null(old).0, strip_null(new).0);
+    let (old, new) = (validation(&old), validation(&new));
+    let types: Vec<&str> = match new.get("type") {
+        Some(t) => type_names(t),
+        None => match fixed(&new) {
+            Some(values) => values
+                .iter()
+                .filter_map(|v| {
+                    ["string", "integer", "number", "boolean", "array", "object"]
+                        .into_iter()
+                        .find(|t| json_type_matches(t, v))
+                })
+                .collect(),
+            None => return false,
+        },
+    };
+    let only = |wanted: &[&str]| !types.is_empty() && types.iter().all(|t| wanted.contains(t));
+    old.iter().all(|(key, value)| {
+        if kept(key, value, &new) {
+            return true;
+        }
+        match key.as_str() {
+            "minLength" | "maxLength" | "pattern" | "format" => only(&["string"]),
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf" => {
+                only(&["integer", "number"])
+            }
+            "minItems" | "maxItems" | "uniqueItems" => only(&["array"]),
+            "items" => {
+                only(&["array"])
+                    && new
+                        .get("items")
+                        .is_some_and(|items| mergeable_at(doc, value, items, depth + 1))
+            }
+            _ => false,
+        }
+    })
+}
+
 /// Whether the earlier keyword `key: old` still holds under the later schema `new`: repeated,
 /// or replaced by something at least as strict (a higher minimum, a lower `maxLength`, a
 /// narrower `enum` or `type`, a multiple of the earlier `multipleOf`).
