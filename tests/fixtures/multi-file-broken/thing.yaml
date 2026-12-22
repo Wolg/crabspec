@@ -1,6 +1,6 @@
 Thing:
   type: object
-  minProperties: 1
+  propertyNames: {maxLength: 9}
   properties:
     part:
       $ref: parts/missing.yaml

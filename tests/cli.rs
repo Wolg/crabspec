@@ -426,7 +426,7 @@ components:
     Box:
       type: object
       properties: {name: {type: string}}
-      minProperties: 1
+      propertyNames: {maxLength: 9}
 ";
 
 #[test]
@@ -453,12 +453,12 @@ fn strict_fails_without_writing_and_report_lists_diagnostics() {
         "points to nothing in this document",
         "`callbacks` are not generated",
         "`webhooks` are not generated",
-        "schema keyword `minProperties` is not supported",
+        "schema keyword `propertyNames` is not supported",
     ] {
         assert!(err.contains(needle), "missing {needle:?} in:\n{err}");
     }
     let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
-    assert!(agents.contains("schema keyword 'minProperties' is not supported"));
+    assert!(agents.contains("schema keyword 'propertyNames' is not supported"));
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("report.json")).unwrap()).unwrap();
     let report = report.as_array().unwrap();
@@ -1435,7 +1435,7 @@ fn a_baseline_lets_strict_fail_only_on_new_diagnostics() {
 
     // The same keyword on another schema is new, though its code is in the baseline.
     let worse = LOSSY.to_string()
-        + "    Crate:\n      type: object\n      properties: {name: {type: string}}\n      minProperties: 2\n";
+        + "    Crate:\n      type: object\n      properties: {name: {type: string}}\n      propertyNames: {maxLength: 3}\n";
     std::fs::write(dir.join("lossy.yaml"), &worse).unwrap();
     let output = crabspec(
         &dir,
@@ -1468,7 +1468,7 @@ fn a_baseline_lets_strict_fail_only_on_new_diagnostics() {
     );
 
     // A fixed problem: reported as resolved, with a hint to re-record.
-    let fixed = LOSSY.replace("      minProperties: 1\n", "");
+    let fixed = LOSSY.replace("      propertyNames: {maxLength: 9}\n", "");
     std::fs::write(dir.join("lossy.yaml"), fixed).unwrap();
     let output = crabspec(
         &dir,
