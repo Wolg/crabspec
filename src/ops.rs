@@ -355,6 +355,58 @@ fn is_json(media: &str) -> bool {
     media == "application/json" || media.ends_with("+json") || media == "*/*"
 }
 
+/// Turns the properties a multipart `encoding` gives a file's content type into files
+/// (`Ty::Upload`, or an array of them), where their schema left them untyped or text.
+fn files_from_encoding(l: &mut Lowerer, ty: &Ty, content: &Value) {
+    let Some(Value::Object(encoding)) = content.get("encoding") else {
+        return;
+    };
+    let files: Vec<&String> = encoding
+        .iter()
+        .filter(|(_, e)| {
+            e.get("contentType")
+                .and_then(Value::as_str)
+                .is_some_and(|types| {
+                    types.split(',').all(|t| {
+                        let t = t
+                            .split(';')
+                            .next()
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_lowercase();
+                        !(t == "application/json" || t.ends_with("+json") || t.starts_with("text/"))
+                    })
+                })
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let Ty::Named(name) = crate::emit_models::resolve(ty, &l.models).clone() else {
+        return;
+    };
+    let Some(ModelKind::Struct { fields, .. }) = l.models.get_mut(&name).map(|m| &mut m.kind)
+    else {
+        return;
+    };
+    for field in fields.iter_mut().filter(|f| files.contains(&&f.wire)) {
+        field.ty = match &field.ty {
+            Ty::Json | Ty::String => Ty::Upload,
+            Ty::Vec(item) if matches!(**item, Ty::Json | Ty::String) => {
+                Ty::Vec(Box::new(Ty::Upload))
+            }
+            other => other.clone(),
+        };
+        // A file has no text to check.
+        if field.ty != Ty::String {
+            field.constraints.min_length = None;
+            field.constraints.max_length = None;
+            field.constraints.patterns.clear();
+        }
+    }
+}
+
 /// A media type crabspec decodes into the body's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Structured {
@@ -466,6 +518,16 @@ fn lower_body(
                 .unwrap_or_else(|| format!("{type_prefix}Body"));
             let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Write);
             constraints = c;
+            // A multipart `encoding` with a file's content type (`*/*`, `image/png`; not JSON or
+            // text) makes the property a file, whatever its schema says (TypeSpec writes
+            // `HttpPart<File>` as `{}` with `contentType: '*/*'`).
+            for (_, content, kind) in &structured {
+                if *kind == Structured::Multipart
+                    && content.get("schema").cloned().unwrap_or(Value::Bool(true)) == schema
+                {
+                    files_from_encoding(l, &ty, content);
+                }
+            }
             for (other, other_content, kind) in &structured {
                 let other_schema = other_content
                     .get("schema")

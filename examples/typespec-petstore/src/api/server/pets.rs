@@ -1094,7 +1094,10 @@ fn build_pets_upload_photo(
         None => return Err(rt::missing("path", "petId")),
     };
     static __SHAPE: rt::FormShape = rt::FormShape::Object(
-        &[("photo", &rt::FormShape::Any, true), ("caption", &rt::FormShape::Text, false)],
+        &[
+            ("photo", &rt::FormShape::File, true),
+            ("caption", &rt::FormShape::Text, false),
+        ],
     );
     static __ACCEPT: rt::BodyAccept = rt::BodyAccept {
         json: false,

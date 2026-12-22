@@ -5,7 +5,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct PetsUploadPhotoBody {
-    pub photo: serde_json::Value,
+    pub photo: rt::Upload,
     #[serde(
         default,
         deserialize_with = "rt::non_null",
