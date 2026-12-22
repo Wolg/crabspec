@@ -690,6 +690,20 @@ fn one_of_accepts_exactly_one_variant() {
 }
 
 #[test]
+fn key_rules_count_the_keys_sent() {
+    assert!(body::<Patch>(r#"{"name": "a"}"#).is_ok());
+    assert!(body::<Patch>(r#"{"card": "1", "cvv": "2"}"#).is_ok());
+    assert!(rejected_shape::<Patch>("{}").2.contains("at least 1 property"));
+    // Unknown keys count, though the struct doesn't keep them.
+    assert!(rejected_shape::<Patch>(r#"{"name": "a", "x": 1, "y": 2}"#).2.contains("at most 2 properties"));
+    assert!(rejected_shape::<Patch>(r#"{"card": "1"}"#).2.contains("`cvv`"));
+    // A client reads a server's answer leniently.
+    assert!(validation_extras::rt::lenient_unions(|| serde_json::from_str::<Patch>("{}")).is_ok());
+    assert!(body::<WithLabels>(r#"{"labels": {"a": "1", "b": "2"}}"#).is_ok());
+    assert_eq!(rejected::<WithLabels>(r#"{"labels": {"a": "1", "b": "2", "c": "3"}}"#).2, "must have at most 2 properties");
+}
+
+#[test]
 fn binary_text_with_a_length_is_checked() {
     assert!(body::<BinaryText>(r#"{"b": "abc"}"#).is_ok());
     assert_eq!(rejected::<BinaryText>(r#"{"b": "abcd"}"#).1, "body.b");
@@ -702,6 +716,10 @@ fn all_of_intersects_redefined_properties() {
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abcdef"}"#).1, "body.name");
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": -1}"#).1, "body.score");
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": 11}"#).1, "body.score");
+    assert!(body::<Widened>(r#"{"w": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<Widened>(r#"{"w": null}"#).0, 422);
+    assert!(body::<TwoNullable>(r#"{"v": 1}"#).is_ok());
+    assert_eq!(rejected_shape::<TwoNullable>(r#"{"v": null}"#).0, 422);
     assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
     assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
     assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");

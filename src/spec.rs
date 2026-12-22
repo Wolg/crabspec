@@ -222,16 +222,20 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
             continue;
         };
         let mut rest = Vec::new();
+        let mut null_matches = 0;
+        let outer_nullable = nullable;
         for member in members {
             if is_null_schema(member) {
-                nullable = true;
+                null_matches += 1;
                 continue;
             }
             let (inner, inner_nullable) = strip_null(member);
-            nullable |= inner_nullable;
+            null_matches += usize::from(inner_nullable);
             rest.push(inner);
         }
-        if rest.len() == members.len() && !nullable {
+        // `null` that two `oneOf` members accept matches both, so `oneOf` rejects it.
+        nullable = outer_nullable || (null_matches > 0 && (key == "anyOf" || null_matches == 1));
+        if rest.len() == members.len() && null_matches == 0 {
             continue;
         }
         out.remove(key);

@@ -303,6 +303,12 @@ pub fn check(
         }
         Ty::Map(inner) => {
             let map = value.as_object().ok_or("not an object")?;
+            let keys = map.len() as u64;
+            if c.min_properties.is_some_and(|min| keys < min)
+                || c.max_properties.is_some_and(|max| keys > max)
+            {
+                return Err(format!("has {keys} properties"));
+            }
             let item_c = c.items.as_deref().cloned().unwrap_or_default();
             map.values()
                 .try_for_each(|v| check(v, inner, false, &item_c, models, depth + 1))
@@ -342,8 +348,22 @@ pub fn check(
                     additional_constraints,
                     closed,
                     extra_keys,
+                    key_rules,
                 } => {
                     let map = value.as_object().ok_or("not an object")?;
+                    let keys = map.len() as u64;
+                    if key_rules.min.is_some_and(|min| keys < min)
+                        || key_rules.max.is_some_and(|max| keys > max)
+                    {
+                        return Err(format!("has {keys} properties"));
+                    }
+                    for (key, required) in &key_rules.dependent {
+                        if map.contains_key(key)
+                            && let Some(missing) = required.iter().find(|r| !map.contains_key(*r))
+                        {
+                            return Err(format!("`{missing}` is missing, which `{key}` requires"));
+                        }
+                    }
                     for field in fields {
                         match map.get(&field.wire) {
                             Some(v) => check(

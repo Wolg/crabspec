@@ -257,6 +257,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             additional_constraints,
             closed,
             extra_keys,
+            key_rules,
         } => {
             let field_defs = fields.iter().map(|f| field_def(f, &none, models));
             let (default_fns, accessors): (Vec<_>, Vec<_>) = fields
@@ -290,6 +291,17 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 quote!(rt::Closed(d, &[#(#extra_keys),*]))
             } else {
                 quote!(rt::MapOnly(d))
+            };
+            // `minProperties`, `maxProperties` and `dependentRequired`, on the keys as sent.
+            let reader = if key_rules.is_empty() {
+                reader
+            } else {
+                let (min, max) = (opt_u64(key_rules.min), opt_u64(key_rules.max));
+                let dependent = key_rules
+                    .dependent
+                    .iter()
+                    .map(|(key, required)| quote!((#key, &[#(#required),*])));
+                quote!(rt::Counted(#reader, &rt::KeyRules { min: #min, max: #max, dependent: &[#(#dependent),*] }))
             };
             // Typed formats in the extra keys' values are read and written through `rt::Wire`.
             let additional_wire = additional
@@ -763,7 +775,12 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 };
                 let variant = &v.ident;
                 // Exclusivity is checked at any depth (the work budget still applies).
-                let deep_exclusive = exclusive.then(|| quote!(&& !exclusive));
+                let deep_exclusive = if *exclusive {
+                    quote!(&& !exclusive)
+                } else {
+                    // Inside an exclusive union, every match counts: keep validating.
+                    quote!(&& !rt::UnionScope::under_exclusive())
+                };
                 let accept = if *exclusive {
                     quote! {
                         if !exclusive {
@@ -797,6 +814,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     quote! {
                         // Generated clients decode responses leniently: the first match wins.
                         let exclusive = !rt::UnionScope::lenient();
+                        let _exclusive_scope = exclusive.then(rt::UnionScope::exclusive);
                         let mut matched: Option<(&str, Self)> = None;
                     },
                     quote! {
@@ -1057,19 +1075,23 @@ pub fn constraint_checks(
             quote!(#count #unique #each)
         }
         Ty::Map(inner) => {
+            let count = (c.min_properties.is_some() || c.max_properties.is_some()).then(|| {
+                let (min, max) = (opt_u64(c.min_properties), opt_u64(c.max_properties));
+                quote!(rt::check_properties(&p, v.len(), #min, #max, #errors);)
+            });
             // Items are checked even without item constraints: float items still need their
             // finite check. An empty check list emits no loop.
             let items = c.items.as_deref().cloned().unwrap_or_default();
             let each = Some(constraint_checks(inner, &items, models, errors, patterns));
-            match each.filter(|checks| !checks.is_empty()) {
-                Some(checks) => quote! {
+            let each = each.filter(|checks| !checks.is_empty()).map(|checks| {
+                quote! {
                     for (k, v) in v.iter() {
                         let p = rt::Path::Field(&p, k);
                         #checks
                     }
-                },
-                None => quote!(),
-            }
+                }
+            });
+            quote!(#count #each)
         }
         // Null items pass; the others are checked as the inner type.
         Ty::Nullable(inner) => {

@@ -593,6 +593,7 @@ impl<'a> Lowerer<'a> {
     fn structure(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
         let mut props: indexmap::IndexMap<String, (Value, String)> = indexmap::IndexMap::new();
         let mut earlier: HashMap<String, Vec<(Value, String)>> = HashMap::new();
+        let mut key_rules = KeyRules::default();
         let mut required: HashSet<String> = HashSet::new();
         let mut additional: Option<(Value, String)> = None;
         let mut closed = false;
@@ -606,6 +607,7 @@ impl<'a> Lowerer<'a> {
                 additional: &mut additional,
                 closed: &mut closed,
                 earlier: &mut earlier,
+                key_rules: &mut key_rules,
             },
             &mut visited,
         );
@@ -660,7 +662,8 @@ impl<'a> Lowerer<'a> {
                 _ => name.to_string(),
             };
             let hint = format!("{owner}{}", pascal(&wire));
-            let (ty, mut nullable, mut constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
+            let (mut ty, mut nullable, mut constraints) =
+                self.ty_of(&schema, &prop_ptr, &hint, dir);
             for earlier in merges.get(&wire).into_iter().flatten() {
                 let (resolved, earlier_nullable) = strip_null(earlier);
                 let extra = self.full_constraints(&resolved, &mut Vec::new());
@@ -684,6 +687,10 @@ impl<'a> Lowerer<'a> {
                         .at(prop_ptr.as_str()),
                     );
                     continue;
+                }
+                // A file has no text to check: with lengths or patterns, it is a string.
+                if text_rules && ty == Ty::Upload {
+                    ty = Ty::String;
                 }
                 constraints.merge(extra);
                 nullable &= earlier_nullable || self.ref_nullable(&resolved, 0);
@@ -714,12 +721,16 @@ impl<'a> Lowerer<'a> {
             additional,
             additional_constraints,
             extra_keys,
+            key_rules,
         }
     }
 
     /// Whether the schema a `$ref` (chain) points to allows `null`.
     fn ref_nullable(&self, s: &Value, depth: usize) -> bool {
-        match get_ref(s).and_then(ref_pointer) {
+        match get_ref(s)
+            .or_else(|| single_ref_wrapper(s))
+            .and_then(ref_pointer)
+        {
             Some(target) if depth < 16 => {
                 let (target, nullable) = strip_null(self.resolve(target));
                 nullable || self.ref_nullable(&target, depth + 1)
@@ -779,6 +790,28 @@ impl<'a> Lowerer<'a> {
         if let Some(Value::Array(req)) = s.get("required") {
             out.required
                 .extend(req.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        // Every `allOf` member's key rules apply: the stricter bounds, all dependencies.
+        let rules = &mut *out.key_rules;
+        if let Some(min) = s.get("minProperties").and_then(Value::as_u64) {
+            rules.min = Some(rules.min.map_or(min, |m| m.max(min)));
+        }
+        if let Some(max) = s.get("maxProperties").and_then(Value::as_u64) {
+            rules.max = Some(rules.max.map_or(max, |m| m.min(max)));
+        }
+        if let Some(Value::Object(dependent)) = s.get("dependentRequired") {
+            for (key, required) in dependent {
+                let required: Vec<String> = required
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if !required.is_empty() {
+                    rules.dependent.push((key.clone(), required));
+                }
+            }
         }
         match s.get("additionalProperties") {
             Some(ap) if ap.is_object() => {
@@ -1216,6 +1249,7 @@ struct Collected<'a> {
     closed: &'a mut bool,
     /// Every definition of a property that a later `allOf` member replaced, in order.
     earlier: &'a mut HashMap<String, Vec<(Value, String)>>,
+    key_rules: &'a mut KeyRules,
 }
 
 /// `{type: object, additionalProperties: false}` without properties: only `{}` is valid, so
@@ -1258,6 +1292,8 @@ pub fn constraints(s: &Value) -> Constraints {
             .into_iter()
             .collect(),
         unique_items: bool_field(s, "uniqueItems"),
+        min_properties: int("minProperties"),
+        max_properties: int("maxProperties"),
         items: None,
     };
     if str_field(s, "type").is_none_or(|t| t == "string") {

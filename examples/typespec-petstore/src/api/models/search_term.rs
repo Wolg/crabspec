@@ -26,7 +26,7 @@ impl<'de> Deserialize<'de> for SearchTerm {
         let mut parsed: Option<Self> = None;
         if scope.attempt() && let Ok(v) = <String as Deserialize>::deserialize(&value) {
             let candidate = Self::String(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -40,7 +40,7 @@ impl<'de> Deserialize<'de> for SearchTerm {
             && let Ok(v) = <SearchFilter as Deserialize>::deserialize(&value)
         {
             let candidate = Self::SearchFilter(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

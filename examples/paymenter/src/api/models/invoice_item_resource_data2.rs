@@ -32,7 +32,7 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData2 {
             )
         {
             let candidate = Self::InvoiceResourceIdentifier(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -48,7 +48,7 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData2 {
             > as Deserialize>::deserialize(&value)
         {
             let candidate = Self::Object(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

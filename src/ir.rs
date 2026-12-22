@@ -220,6 +220,9 @@ pub struct Constraints {
     pub multiple_of: Vec<Divisor>,
     /// `uniqueItems: true`: no two items may be equal as JSON values.
     pub unique_items: bool,
+    /// `minProperties`/`maxProperties` of a map. (A struct's are in `KeyRules`.)
+    pub min_properties: Option<u64>,
+    pub max_properties: Option<u64>,
     /// Constraints on each array item or map value.
     pub items: Option<Box<Constraints>>,
 }
@@ -404,6 +407,8 @@ impl Constraints {
             }
         }
         self.unique_items |= other.unique_items;
+        self.min_properties = tighter(self.min_properties, other.min_properties, true);
+        self.max_properties = tighter(self.max_properties, other.max_properties, false);
         self.items = match (self.items.take(), other.items) {
             (Some(mut a), Some(b)) => {
                 a.merge(*b);
@@ -487,6 +492,22 @@ pub struct TaggedVariant {
     pub implicit_wire: bool,
 }
 
+/// `minProperties`, `maxProperties` and `dependentRequired` of an object, checked against the
+/// keys as sent (unknown keys too, which the struct doesn't keep).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    /// `(key, keys required when it is present)`.
+    pub dependent: Vec<(String, Vec<String>)>,
+}
+
+impl KeyRules {
+    pub fn is_empty(&self) -> bool {
+        *self == KeyRules::default()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UntaggedVariant {
     pub ident: String,
@@ -513,6 +534,8 @@ pub enum ModelKind {
         /// discriminator the struct doesn't declare, and properties dropped from this view
         /// (`readOnly` ones in an `...Input` model).
         extra_keys: Vec<String>,
+        /// Rules about which keys the object has, checked on the keys as sent.
+        key_rules: KeyRules,
     },
     StringEnum {
         variants: Vec<(String, String)>,

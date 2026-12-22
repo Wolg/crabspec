@@ -30,7 +30,7 @@ impl<'de> Deserialize<'de> for CategoriesShowOkBodyIncludedItem {
             && let Ok(v) = <ProductResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ProductResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -46,7 +46,7 @@ impl<'de> Deserialize<'de> for CategoriesShowOkBodyIncludedItem {
             && let Ok(v) = <CategoryResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CategoryResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

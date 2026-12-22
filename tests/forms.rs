@@ -151,6 +151,9 @@ async fn a_form_is_typed_like_json() {
             "nickname": null, "owner": {"name": "Ann"}, "visits": [{"day": 1}, {"day": 2}]
         })
     );
+    // An empty item of a nullable array is `null`.
+    let (status, pet) = send(FORM, "name=Rex&age=1&ids=1&ids=", "/pets").await;
+    assert_eq!((status, &pet["ids"]), (StatusCode::OK, &serde_json::json!([1, null])));
     // JSON still works.
     let (status, pet) = send("application/json", r#"{"name": "Rex", "age": 1}"#, "/pets").await;
     assert_eq!((status, pet), (StatusCode::OK, serde_json::json!({"name": "Rex", "age": 1})));
@@ -309,7 +312,7 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // A pet goes as JSON (the operation takes both); nullable `null` survives.
-    let pet = Pet { name: "Rex".into(), age: 2, weight: None, vaccinated: None, tags: Some(vec!["a".into()]), nickname: Presence::Null, owner: None, visits: None };
+    let pet = Pet { name: "Rex".into(), age: 2, weight: None, vaccinated: None, tags: Some(vec!["a".into()]), nickname: Presence::Null, ids: None, owner: None, visits: None };
     let CreatePetResponse::Ok(back) = client().default().create_pet(CreatePetRequest { body: pet.clone() }).await.unwrap();
     assert_eq!(back, pet);
 }

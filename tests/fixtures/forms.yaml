@@ -75,6 +75,9 @@ components:
         vaccinated: {type: boolean}
         tags: {type: array, items: {type: string}}
         nickname: {type: string, nullable: true}
+        ids:
+          type: array
+          items: {type: integer, nullable: true}
         owner:
           $ref: "#/components/schemas/Owner"
         visits:

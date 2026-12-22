@@ -34,7 +34,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <CouponResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CouponResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -50,7 +50,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -66,7 +66,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <OrderResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::OrderResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -82,7 +82,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <ProductResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ProductResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -98,7 +98,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <InvoiceResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::InvoiceResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -114,7 +114,7 @@ impl<'de> Deserialize<'de> for ServicesIndexOkBodyIncludedItem {
             && let Ok(v) = <PropertyResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PropertyResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

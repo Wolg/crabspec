@@ -28,7 +28,7 @@ impl<'de> Deserialize<'de> for Tree {
             && let Ok(v) = <LeafA as Deserialize>::deserialize(&value)
         {
             let candidate = Self::LeafA(Box::new(v));
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -42,7 +42,7 @@ impl<'de> Deserialize<'de> for Tree {
             && let Ok(v) = <LeafB as Deserialize>::deserialize(&value)
         {
             let candidate = Self::LeafB(Box::new(v));
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

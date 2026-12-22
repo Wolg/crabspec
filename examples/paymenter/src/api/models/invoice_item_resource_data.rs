@@ -33,7 +33,7 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             )
         {
             let candidate = Self::ServiceResourceIdentifier(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -51,7 +51,7 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             )
         {
             let candidate = Self::ServiceUpgradeResourceIdentifier(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -67,7 +67,7 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData {
             && let Ok(v) = <CreditResourceIdentifier as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CreditResourceIdentifier(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

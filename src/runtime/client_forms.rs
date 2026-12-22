@@ -100,6 +100,8 @@ fn form_pairs(key: String, value: &serde_json::Value, out: &mut Vec<(String, Str
         // An empty field, which the server reads as `null` where allowed.
         serde_json::Value::Null if !key.is_empty() => out.push((key, String::new())),
         serde_json::Value::Null => {}
+        // An empty object has no fields to send: it goes as JSON, which the server reads.
+        serde_json::Value::Object(fields) if fields.is_empty() && !key.is_empty() => out.push((key, "{}".to_string())),
         serde_json::Value::Object(fields) => {
             for (name, value) in fields {
                 let key = if key.is_empty() { name.clone() } else { format!("{key}[{name}]") };

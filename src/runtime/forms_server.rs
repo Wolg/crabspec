@@ -393,7 +393,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
             let mut object = serde_json::Map::new();
             if let FormShape::Object(fields) = shape {
                 for (name, field, required) in fields.iter() {
-                    if *required && matches!(field, FormShape::Array(_)) && !children.iter().any(|(k, _)| k == name) {
+                    if *required && matches!(field, FormShape::Array(_) | FormShape::Nullable(FormShape::Array(_))) && !children.iter().any(|(k, _)| k == name) {
                         object.insert(name.to_string(), Value::Array(Vec::new()));
                     }
                 }
@@ -425,7 +425,17 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
 fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
     use serde_json::Value;
     let shape = match shape {
-        FormShape::Nullable(inner) => *inner,
+        // An empty value is `null` where `null` is allowed.
+        FormShape::Nullable(inner) => {
+            let empty = match &item {
+                FormItem::Text(text) => text.is_empty(),
+                FormItem::Part { data, filename, .. } => data.is_empty() && filename.is_none(),
+            };
+            if empty {
+                return Ok(Value::Null);
+            }
+            *inner
+        }
         shape => shape,
     };
     let text = match item {

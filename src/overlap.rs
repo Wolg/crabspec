@@ -58,6 +58,13 @@ pub fn allof_drops(doc: &Value, earlier: &Value, later: &Value) -> bool {
     if earlier == later {
         return false;
     }
+    // A later definition that allows `null` where the earlier one didn't loosens it.
+    if let (Some(old), Some(new)) = (deref(doc, earlier), deref(doc, later))
+        && strip_null(new).1
+        && !strip_null(old).1
+    {
+        return true;
+    }
     let (old, new) = (validation(earlier), validation(later));
     if old.is_empty() || old.iter().all(|(k, v)| kept(k, v, &new)) {
         return false;

@@ -385,19 +385,29 @@ fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &V
 
 /// Parameters and headers are text: an array of them can't hold `null` items. Nullable items
 /// (`Option<T>`, see `Ty::Nullable`) are read as plain items instead, with a warning.
-fn no_files(ty: Ty) -> Ty {
-    match ty {
+fn no_files(ty: Ty, models: &Models) -> Ty {
+    fn has(ty: &Ty, models: &Models) -> bool {
+        match crate::emit_models::resolve(ty, models) {
+            Ty::Upload => true,
+            Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => has(inner, models),
+            _ => false,
+        }
+    }
+    if !has(&ty, models) {
+        return ty;
+    }
+    match crate::emit_models::resolve(&ty, models).clone() {
         Ty::Upload => Ty::String,
-        Ty::Vec(inner) => Ty::Vec(Box::new(no_files(*inner))),
-        Ty::Map(inner) => Ty::Map(Box::new(no_files(*inner))),
-        Ty::Nullable(inner) => Ty::Nullable(Box::new(no_files(*inner))),
+        Ty::Vec(inner) => Ty::Vec(Box::new(no_files(*inner, models))),
+        Ty::Map(inner) => Ty::Map(Box::new(no_files(*inner, models))),
+        Ty::Nullable(inner) => Ty::Nullable(Box::new(no_files(*inner, models))),
         other => other,
     }
 }
 
 fn non_null_items(l: &mut Lowerer, ty: Ty, what: &str, ptr: &str) -> Ty {
     // Parameters and headers are text: a `format: binary` one is a string.
-    let ty = no_files(ty);
+    let ty = no_files(ty, &l.models);
     match crate::emit_models::resolve(&ty, &l.models) {
         Ty::Vec(item) => match item.as_ref() {
             Ty::Nullable(inner) => {
@@ -461,6 +471,18 @@ fn lower_body(
                     .get("schema")
                     .cloned()
                     .unwrap_or(Value::Bool(true));
+                if other_schema != schema && *kind == Structured::Json {
+                    // Every JSON media type is read as JSON: with the first one's schema.
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::IgnoredConstraint,
+                            format!("{type_prefix}: the `{other}` request body has another schema than `{primary}`; it is read with `{primary}`'s schema"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                    continue;
+                }
                 if other_schema != schema {
                     l.warnings.push(
                         crate::diagnostics::Diagnostic::new(

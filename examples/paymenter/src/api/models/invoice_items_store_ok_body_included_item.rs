@@ -38,7 +38,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <ServiceResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ServiceResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <CouponResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CouponResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -70,7 +70,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -86,7 +86,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <OrderResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::OrderResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -102,7 +102,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <ProductResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ProductResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -118,7 +118,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <InvoiceResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::InvoiceResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -134,7 +134,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <PropertyResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PropertyResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -150,7 +150,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <ServiceUpgradeResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ServiceUpgradeResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -166,7 +166,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <CreditResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CreditResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -182,7 +182,7 @@ impl<'de> Deserialize<'de> for InvoiceItemsStoreOkBodyIncludedItem {
             && let Ok(v) = <InvoiceItemResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::InvoiceItemResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

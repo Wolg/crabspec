@@ -146,6 +146,8 @@ pub enum ErrorCode {
     MinItems,
     MaxItems,
     UniqueItems,
+    MinProperties,
+    MaxProperties,
     Pattern,
     Format,
     /// The last entry when more than [`MAX_ERRORS`] were found.
@@ -167,6 +169,8 @@ impl ErrorCode {
             ErrorCode::MinItems => "min_items",
             ErrorCode::MaxItems => "max_items",
             ErrorCode::UniqueItems => "unique_items",
+            ErrorCode::MinProperties => "min_properties",
+            ErrorCode::MaxProperties => "max_properties",
             ErrorCode::Pattern => "pattern",
             ErrorCode::Format => "format",
             ErrorCode::TooManyErrors => "too_many_errors",
@@ -293,6 +297,10 @@ fn push_as(errors: &mut Vec<ValidationError>, path: &Path<'_>, code: ErrorCode, 
 }
 
 /// `1 character`, `2 characters`.
+fn properties(n: u64) -> String {
+    if n == 1 { "1 property".to_string() } else { format!("{n} properties") }
+}
+
 fn count(n: u64, unit: &str) -> String {
     if n == 1 { format!("1 {unit}") } else { format!("{n} {unit}s") }
 }
@@ -319,6 +327,18 @@ pub fn check_items(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u6
     }
     if let Some(max) = max.filter(|max| len > *max) {
         push_as(errors, path, ErrorCode::MaxItems, format!("must have at most {}", count(max, "item")));
+    }
+}
+
+#[doc(hidden)]
+pub fn check_properties(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
+    let len = len as u64;
+    if let Some(min) = min.filter(|min| len < *min) {
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must have at least {}", properties(min)) };
+        push_as(errors, path, ErrorCode::MinProperties, message);
+    }
+    if let Some(max) = max.filter(|max| len > *max) {
+        push_as(errors, path, ErrorCode::MaxProperties, format!("must have at most {}", properties(max)));
     }
 }
 
@@ -1240,6 +1260,103 @@ fn spend(amount: u64) -> bool {
 #[doc(hidden)]
 pub struct MapOnly<D>(pub D);
 
+/// `minProperties`, `maxProperties` and `dependentRequired` of a struct.
+#[doc(hidden)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    pub dependent: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// Reads a struct through `D` (`MapOnly` or `Closed`), checking `KeyRules` against the keys
+/// sent, unknown ones included. Off while a generated client decodes a response.
+#[doc(hidden)]
+pub struct Counted<D>(pub D, pub &'static KeyRules);
+
+struct CountedVisitor<V> {
+    inner: V,
+    rules: &'static KeyRules,
+}
+
+struct CountedMap<'k, A> {
+    inner: A,
+    keys: &'k mut Vec<String>,
+}
+
+struct KeySeed<'k, S> {
+    seed: S,
+    keys: &'k mut Vec<String>,
+}
+
+impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> for KeySeed<'_, S> {
+    type Value = S::Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
+        let key = String::deserialize(d)?;
+        self.keys.push(key.clone());
+        self.seed.deserialize(serde::de::IntoDeserializer::<D::Error>::into_deserializer(key))
+    }
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for CountedMap<'_, A> {
+    type Error = A::Error;
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+        self.inner.next_key_seed(KeySeed { seed, keys: self.keys })
+    }
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.inner.next_value_seed(seed)
+    }
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
+}
+
+impl<'de, V: serde::de::Visitor<'de>> serde::de::Visitor<'de> for CountedVisitor<V> {
+    type Value = V::Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.expecting(f)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+        let mut keys = Vec::new();
+        let value = self.inner.visit_map(CountedMap { inner: map, keys: &mut keys })?;
+        if UnionScope::lenient() {
+            return Ok(value);
+        }
+        let n = keys.len() as u64;
+        if let Some(min) = self.rules.min.filter(|min| n < *min) {
+            return Err(serde::de::Error::custom(format_args!("must have at least {}", properties(min))));
+        }
+        if let Some(max) = self.rules.max.filter(|max| n > *max) {
+            return Err(serde::de::Error::custom(format_args!("must have at most {}", properties(max))));
+        }
+        for (key, required) in self.rules.dependent {
+            if keys.iter().any(|k| k == key)
+                && let Some(missing) = required.iter().find(|r| !keys.iter().any(|k| k == *r))
+            {
+                return Err(serde::de::Error::custom(format_args!("missing field `{missing}`, required when `{key}` is present")));
+            }
+        }
+        Ok(value)
+    }
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for Counted<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_any(visitor)
+    }
+    fn deserialize_map<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_map(CountedVisitor { inner: visitor, rules: self.1 })
+    }
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, fields: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_struct(name, fields, CountedVisitor { inner: visitor, rules: self.1 })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct enum identifier ignored_any
+    }
+}
+
 macro_rules! forward {
     ($($method:ident),* $(,)?) => {$(
         fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1294,6 +1411,17 @@ pub struct UnionScope {
 
 thread_local! {
     static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UNION_EXCLUSIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks an exclusive union (`oneOf`) being decoded; see [`UnionScope::under_exclusive`].
+#[doc(hidden)]
+pub struct ExclusiveScope;
+
+impl Drop for ExclusiveScope {
+    fn drop(&mut self) {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get().saturating_sub(1)));
+    }
 }
 
 /// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
@@ -1314,6 +1442,18 @@ impl UnionScope {
     /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
     pub fn lenient() -> bool {
         UNION_LENIENT.with(|l| l.get())
+    }
+
+    /// Enters an exclusive union: until the guard drops, nested unions validate every
+    /// candidate at any depth, since each match counts.
+    pub fn exclusive() -> ExclusiveScope {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get() + 1));
+        ExclusiveScope
+    }
+
+    /// Whether an exclusive union is being decoded around this one.
+    pub fn under_exclusive() -> bool {
+        UNION_EXCLUSIVE.with(|e| e.get() > 0)
     }
 
     pub fn enter() -> Self {

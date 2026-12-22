@@ -30,7 +30,7 @@ impl<'de> Deserialize<'de> for OrdersIndexOkBodyIncludedItem {
             && let Ok(v) = <ServiceResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ServiceResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -46,7 +46,7 @@ impl<'de> Deserialize<'de> for OrdersIndexOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

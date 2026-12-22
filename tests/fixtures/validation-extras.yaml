@@ -258,6 +258,42 @@ components:
         - type: object
           properties:
             x: {type: string, nullable: true}
+    # A later definition that allows `null` doesn't loosen an earlier one.
+    WidenBase:
+      type: object
+      properties:
+        w: {type: string}
+    Widened:
+      allOf:
+        - $ref: "#/components/schemas/WidenBase"
+        - type: object
+          properties:
+            w: {type: [string, "null"]}
+    # `null` matches both members, so `oneOf` rejects it.
+    TwoNullable:
+      type: object
+      properties:
+        v:
+          oneOf: [{type: [string, "null"]}, {type: [integer, "null"]}]
+    # Key rules, checked on the keys as sent.
+    Patch:
+      type: object
+      minProperties: 1
+      maxProperties: 2
+      properties:
+        name: {type: string}
+        card: {type: string}
+        cvv: {type: string}
+      dependentRequired:
+        card: [cvv]
+    CappedLabels:
+      type: object
+      additionalProperties: {type: string}
+      maxProperties: 2
+    WithLabels:
+      type: object
+      properties:
+        labels: {$ref: "#/components/schemas/CappedLabels"}
     # anyOf: any match will do.
     AnyKey:
       anyOf:

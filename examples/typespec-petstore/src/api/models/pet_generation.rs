@@ -28,7 +28,7 @@ impl<'de> Deserialize<'de> for PetGeneration {
             && let Ok(v) = <GenerationNumber as Deserialize>::deserialize(&value)
         {
             let candidate = Self::GenerationNumber(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {
@@ -41,7 +41,7 @@ impl<'de> Deserialize<'de> for PetGeneration {
             && let Ok(v) = <PetGenerationVariant2 as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PetGenerationVariant2(v);
-            if !scope.explore() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
             if rt::Validate::validate(&candidate).is_ok() {

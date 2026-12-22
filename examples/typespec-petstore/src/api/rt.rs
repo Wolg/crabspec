@@ -146,6 +146,8 @@ pub enum ErrorCode {
     MinItems,
     MaxItems,
     UniqueItems,
+    MinProperties,
+    MaxProperties,
     Pattern,
     Format,
     /// The last entry when more than [`MAX_ERRORS`] were found.
@@ -167,6 +169,8 @@ impl ErrorCode {
             ErrorCode::MinItems => "min_items",
             ErrorCode::MaxItems => "max_items",
             ErrorCode::UniqueItems => "unique_items",
+            ErrorCode::MinProperties => "min_properties",
+            ErrorCode::MaxProperties => "max_properties",
             ErrorCode::Pattern => "pattern",
             ErrorCode::Format => "format",
             ErrorCode::TooManyErrors => "too_many_errors",
@@ -293,6 +297,10 @@ fn push_as(errors: &mut Vec<ValidationError>, path: &Path<'_>, code: ErrorCode, 
 }
 
 /// `1 character`, `2 characters`.
+fn properties(n: u64) -> String {
+    if n == 1 { "1 property".to_string() } else { format!("{n} properties") }
+}
+
 fn count(n: u64, unit: &str) -> String {
     if n == 1 { format!("1 {unit}") } else { format!("{n} {unit}s") }
 }
@@ -319,6 +327,18 @@ pub fn check_items(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u6
     }
     if let Some(max) = max.filter(|max| len > *max) {
         push_as(errors, path, ErrorCode::MaxItems, format!("must have at most {}", count(max, "item")));
+    }
+}
+
+#[doc(hidden)]
+pub fn check_properties(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
+    let len = len as u64;
+    if let Some(min) = min.filter(|min| len < *min) {
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must have at least {}", properties(min)) };
+        push_as(errors, path, ErrorCode::MinProperties, message);
+    }
+    if let Some(max) = max.filter(|max| len > *max) {
+        push_as(errors, path, ErrorCode::MaxProperties, format!("must have at most {}", properties(max)));
     }
 }
 
@@ -1240,6 +1260,103 @@ fn spend(amount: u64) -> bool {
 #[doc(hidden)]
 pub struct MapOnly<D>(pub D);
 
+/// `minProperties`, `maxProperties` and `dependentRequired` of a struct.
+#[doc(hidden)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    pub dependent: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// Reads a struct through `D` (`MapOnly` or `Closed`), checking `KeyRules` against the keys
+/// sent, unknown ones included. Off while a generated client decodes a response.
+#[doc(hidden)]
+pub struct Counted<D>(pub D, pub &'static KeyRules);
+
+struct CountedVisitor<V> {
+    inner: V,
+    rules: &'static KeyRules,
+}
+
+struct CountedMap<'k, A> {
+    inner: A,
+    keys: &'k mut Vec<String>,
+}
+
+struct KeySeed<'k, S> {
+    seed: S,
+    keys: &'k mut Vec<String>,
+}
+
+impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> for KeySeed<'_, S> {
+    type Value = S::Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
+        let key = String::deserialize(d)?;
+        self.keys.push(key.clone());
+        self.seed.deserialize(serde::de::IntoDeserializer::<D::Error>::into_deserializer(key))
+    }
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for CountedMap<'_, A> {
+    type Error = A::Error;
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+        self.inner.next_key_seed(KeySeed { seed, keys: self.keys })
+    }
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.inner.next_value_seed(seed)
+    }
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
+}
+
+impl<'de, V: serde::de::Visitor<'de>> serde::de::Visitor<'de> for CountedVisitor<V> {
+    type Value = V::Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.expecting(f)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+        let mut keys = Vec::new();
+        let value = self.inner.visit_map(CountedMap { inner: map, keys: &mut keys })?;
+        if UnionScope::lenient() {
+            return Ok(value);
+        }
+        let n = keys.len() as u64;
+        if let Some(min) = self.rules.min.filter(|min| n < *min) {
+            return Err(serde::de::Error::custom(format_args!("must have at least {}", properties(min))));
+        }
+        if let Some(max) = self.rules.max.filter(|max| n > *max) {
+            return Err(serde::de::Error::custom(format_args!("must have at most {}", properties(max))));
+        }
+        for (key, required) in self.rules.dependent {
+            if keys.iter().any(|k| k == key)
+                && let Some(missing) = required.iter().find(|r| !keys.iter().any(|k| k == *r))
+            {
+                return Err(serde::de::Error::custom(format_args!("missing field `{missing}`, required when `{key}` is present")));
+            }
+        }
+        Ok(value)
+    }
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for Counted<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_any(visitor)
+    }
+    fn deserialize_map<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_map(CountedVisitor { inner: visitor, rules: self.1 })
+    }
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, fields: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_struct(name, fields, CountedVisitor { inner: visitor, rules: self.1 })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct enum identifier ignored_any
+    }
+}
+
 macro_rules! forward {
     ($($method:ident),* $(,)?) => {$(
         fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1294,6 +1411,17 @@ pub struct UnionScope {
 
 thread_local! {
     static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UNION_EXCLUSIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks an exclusive union (`oneOf`) being decoded; see [`UnionScope::under_exclusive`].
+#[doc(hidden)]
+pub struct ExclusiveScope;
+
+impl Drop for ExclusiveScope {
+    fn drop(&mut self) {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get().saturating_sub(1)));
+    }
 }
 
 /// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
@@ -1314,6 +1442,18 @@ impl UnionScope {
     /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
     pub fn lenient() -> bool {
         UNION_LENIENT.with(|l| l.get())
+    }
+
+    /// Enters an exclusive union: until the guard drops, nested unions validate every
+    /// candidate at any depth, since each match counts.
+    pub fn exclusive() -> ExclusiveScope {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get() + 1));
+        ExclusiveScope
+    }
+
+    /// Whether an exclusive union is being decoded around this one.
+    pub fn under_exclusive() -> bool {
+        UNION_EXCLUSIVE.with(|e| e.get() > 0)
     }
 
     pub fn enter() -> Self {
@@ -3098,7 +3238,7 @@ pub fn base64_encode(bytes: &[u8], out: &mut dyn std::fmt::Write) -> std::fmt::R
 /// `Content-Type` when the part had them. To send one, build it with [`Upload::new`] and the
 /// `with_` methods. Outside a multipart body (a JSON body, a form), a file is text: it is
 /// written as a string (invalid UTF-8 replaced) and read from one.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Upload {
     pub filename: Option<String>,
     pub content_type: Option<String>,
@@ -3127,8 +3267,9 @@ impl Validate for Upload {
 }
 
 thread_local! {
-    /// The files of the multipart body being decoded or encoded, and the request's marker.
-    static UPLOADS: std::cell::RefCell<Option<(String, Vec<Upload>)>> = const { std::cell::RefCell::new(None) };
+    /// The files of the multipart body being decoded (`false`) or encoded (`true`), and the
+    /// request's marker.
+    static UPLOADS: std::cell::RefCell<Option<(String, Vec<Upload>, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// A marker no client can guess: files travel through `serde_json::Value` as
@@ -3144,13 +3285,13 @@ fn upload_marker() -> String {
 /// takes `uploads[i]`.
 #[doc(hidden)]
 pub fn with_uploads<T>(marker: &str, uploads: Vec<Upload>, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<(String, Vec<Upload>)>);
+    struct Restore(Option<(String, Vec<Upload>, bool)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             UPLOADS.with(|u| *u.borrow_mut() = self.0.take());
         }
     }
-    let _restore = Restore(UPLOADS.with(|u| u.borrow_mut().replace((marker.to_string(), uploads))));
+    let _restore = Restore(UPLOADS.with(|u| u.borrow_mut().replace((marker.to_string(), uploads, false))));
     f()
 }
 
@@ -3159,9 +3300,9 @@ pub fn with_uploads<T>(marker: &str, uploads: Vec<Upload>, f: impl FnOnce() -> T
 #[doc(hidden)]
 pub fn collect_uploads<T>(f: impl FnOnce() -> T) -> (T, String, Vec<Upload>) {
     let marker = upload_marker();
-    let previous = UPLOADS.with(|u| u.borrow_mut().replace((marker.clone(), Vec::new())));
+    let previous = UPLOADS.with(|u| u.borrow_mut().replace((marker.clone(), Vec::new(), true)));
     let out = f();
-    let (_, uploads) = UPLOADS.with(|u| std::mem::replace(&mut *u.borrow_mut(), previous)).unwrap_or_default();
+    let (_, uploads, _) = UPLOADS.with(|u| std::mem::replace(&mut *u.borrow_mut(), previous)).unwrap_or_default();
     (out, marker, uploads)
 }
 
@@ -3180,7 +3321,7 @@ pub fn new_upload_marker() -> String {
 impl Serialize for Upload {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let marked = UPLOADS.with(|u| {
-            u.borrow_mut().as_mut().map(|(marker, uploads)| {
+            u.borrow_mut().as_mut().filter(|(_, _, collecting)| *collecting).map(|(marker, uploads, _)| {
                 uploads.push(self.clone());
                 format!("{marker}{}", uploads.len() - 1)
             })
@@ -3196,7 +3337,7 @@ impl<'de> Deserialize<'de> for Upload {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = String::deserialize(d)?;
         let found = UPLOADS.with(|u| {
-            u.borrow().as_ref().and_then(|(marker, uploads)| upload_index(&text, marker).and_then(|i| uploads.get(i).cloned()))
+            u.borrow().as_ref().filter(|(_, _, collecting)| !*collecting).and_then(|(marker, uploads, _)| upload_index(&text, marker).and_then(|i| uploads.get(i).cloned()))
         });
         Ok(found.unwrap_or_else(|| Upload::new(text.into_bytes())))
     }
@@ -3220,7 +3361,9 @@ pub enum FormShape {
     Nullable(&'static FormShape),
     Array(&'static FormShape),
     Map(&'static FormShape),
-    Object(&'static [(&'static str, &'static FormShape)]),
+    /// Properties: name, shape, and whether it is required. A required array left out is
+    /// empty (a form can't send an empty array, as with unchecked checkboxes).
+    Object(&'static [(&'static str, &'static FormShape, bool)]),
 }
 
 /// The media types a structured body is accepted in, besides JSON.
@@ -3235,6 +3378,9 @@ pub struct BodyAccept {
 const MAX_FORM_FIELDS: usize = 10_000;
 /// At most this deep a key's brackets nest (`a[b][c]`).
 const MAX_FORM_DEPTH: usize = 32;
+/// At most this many keys and nested keys in all, so deep keys can't make memory grow far
+/// beyond the body's size.
+const MAX_FORM_NODES: usize = 50_000;
 
 /// A body accepted as JSON, a form or multipart (whichever its `Content-Type` says and the
 /// operation accepts), decoded into `T` and validated like a JSON body.
@@ -3365,7 +3511,7 @@ impl FormNode {
         FormNode::Branch(Vec::new(), HashMap::new())
     }
 
-    fn insert(&mut self, path: &[String], item: FormItem) -> Result<(), String> {
+    fn insert(&mut self, path: &[String], item: FormItem, nodes: &mut usize) -> Result<(), String> {
         const CLASH: &str = "a key is used both for a value and for nested values";
         match (self, path) {
             (FormNode::Leaf(items), []) => {
@@ -3376,13 +3522,17 @@ impl FormNode {
                 let i = match index.get(first) {
                     Some(&i) => i,
                     None => {
+                        *nodes += 1;
+                        if *nodes > MAX_FORM_NODES {
+                            return Err(format!("more than {MAX_FORM_NODES} keys"));
+                        }
                         index.insert(first.clone(), children.len());
                         let child = if rest.is_empty() { FormNode::Leaf(Vec::new()) } else { FormNode::branch() };
                         children.push((first.clone(), child));
                         children.len() - 1
                     }
                 };
-                children[i].1.insert(rest, item)
+                children[i].1.insert(rest, item, nodes)
             }
             _ => Err(CLASH.into()),
         }
@@ -3450,6 +3600,7 @@ fn percent_decode(text: &str) -> Result<String, String> {
 fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Value, Problem> {
     let text = std::str::from_utf8(bytes).map_err(|_| form_malformed("form data", "it isn't UTF-8"))?;
     let mut root = FormNode::branch();
+    let mut nodes = 0;
     for (count, pair) in text.split('&').filter(|p| !p.is_empty()).enumerate() {
         if count >= MAX_FORM_FIELDS {
             return Err(form_malformed("form data", format!("more than {MAX_FORM_FIELDS} fields")));
@@ -3458,7 +3609,7 @@ fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Va
         let key = percent_decode(key).map_err(|e| form_malformed("form data", e))?;
         let value = percent_decode(value).map_err(|e| form_malformed("form data", e))?;
         let path = form_key(&key).map_err(|e| form_malformed("form data", e))?;
-        root.insert(&path, FormItem::Text(value)).map_err(|e| form_malformed("form data", format!("`{key}`: {e}")))?;
+        root.insert(&path, FormItem::Text(value), &mut nodes).map_err(|e| form_malformed("form data", format!("`{key}`: {e}")))?;
     }
     let mut files = Vec::new();
     form_json(root, shape, "", &mut files).map_err(|e| form_malformed("form data", e))
@@ -3468,9 +3619,10 @@ fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Va
 fn multipart_value(bytes: &Bytes, boundary: &str, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
     let parts = multipart_parts(bytes, boundary).map_err(|e| form_malformed("multipart", e))?;
     let mut root = FormNode::branch();
+    let mut nodes = 0;
     for (name, item) in parts {
         let path = form_key(&name).map_err(|e| form_malformed("multipart", e))?;
-        root.insert(&path, item).map_err(|e| form_malformed("multipart", format!("`{name}`: {e}")))?;
+        root.insert(&path, item, &mut nodes).map_err(|e| form_malformed("multipart", format!("`{name}`: {e}")))?;
     }
     let mut files = Vec::new();
     let value = form_json(root, shape, marker, &mut files).map_err(|e| form_malformed("multipart", e))?;
@@ -3569,7 +3721,9 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
         (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, .. }] if data.is_empty()) => Ok(Value::Null),
         (FormShape::Nullable(inner), node) => form_json(node, inner, marker, files),
         // A whole array sent as one JSON part (the default for multipart).
-        (FormShape::Array(_), FormNode::Leaf(mut items)) if matches!(items.as_slice(), [FormItem::Part { content_type: Some(t), .. }] if is_json_media(t)) => {
+        (FormShape::Array(inner), FormNode::Leaf(mut items))
+            if !matches!(inner, FormShape::File | FormShape::Nullable(FormShape::File)) && matches!(items.as_slice(), [FormItem::Part { content_type: Some(t), .. }] if is_json_media(t)) =>
+        {
             let value = form_item(items.pop().expect("one item"), shape, marker, files)?;
             Ok(if value.is_array() { value } else { Value::Array(vec![value]) })
         }
@@ -3581,9 +3735,16 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
         }
         (shape, FormNode::Branch(children, _)) => {
             let mut object = serde_json::Map::new();
+            if let FormShape::Object(fields) = shape {
+                for (name, field, required) in fields.iter() {
+                    if *required && matches!(field, FormShape::Array(_) | FormShape::Nullable(FormShape::Array(_))) && !children.iter().any(|(k, _)| k == name) {
+                        object.insert(name.to_string(), Value::Array(Vec::new()));
+                    }
+                }
+            }
             for (key, node) in children {
                 let inner = match shape {
-                    FormShape::Object(fields) => fields.iter().find(|(name, _)| *name == key).map_or(&FormShape::Any, |(_, s)| *s),
+                    FormShape::Object(fields) => fields.iter().find(|(name, _, _)| *name == key).map_or(&FormShape::Any, |(_, s, _)| *s),
                     FormShape::Map(inner) => *inner,
                     _ => &FormShape::Any,
                 };
@@ -3608,7 +3769,17 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
 fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
     use serde_json::Value;
     let shape = match shape {
-        FormShape::Nullable(inner) => *inner,
+        // An empty value is `null` where `null` is allowed.
+        FormShape::Nullable(inner) => {
+            let empty = match &item {
+                FormItem::Text(text) => text.is_empty(),
+                FormItem::Part { data, filename, .. } => data.is_empty() && filename.is_none(),
+            };
+            if empty {
+                return Ok(Value::Null);
+            }
+            *inner
+        }
         shape => shape,
     };
     let text = match item {
