@@ -233,8 +233,8 @@ crabspec diff <OLD> <NEW> [--format <FORMAT>]
 
 Compares two versions of a spec and lists what changed, breaking changes first. A change is **breaking** when a client or server built from the old spec can stop working:
 
-- a request the old spec allowed is now rejected: an operation, media type or security alternative removed; a new required parameter, body or property; an optional one made required; a narrower type; a tighter constraint (`maxLength` lowered, `minimum` raised, a `pattern` or `enum` added, enum values removed); authentication added;
-- a response can now hold what the old spec ruled out: a wider type, a property no longer required (or removed while required), a new enum value, a new property on a closed object, a required response header that may be missing.
+- a request the old spec allowed is now rejected: an operation, media type or security alternative removed; a new required parameter, body or property; an optional one made required; a parameter written another way (`style`, `explode`); a narrower type; a tighter constraint (`maxLength` lowered, `minimum` raised, a `pattern` or `enum` added, enum values removed); authentication added;
+- a response can now hold what the old spec ruled out: a wider type, a property no longer required (or removed while required), a new enum value, a new property on a closed object, a required response header that may be missing or whose type widened.
 
 The rest (added operations and optional parameters, looser requests, narrower responses, new responses) is compatible. Schemas are compared through `$ref`s, with `allOf` merged, and recursive schemas end; union variants are matched by `$ref` name, else by position. Path parameters are matched by position, so renaming one (`/pets/{id}` to `/pets/{petId}`) changes nothing. OpenAPI 3.0 and 3.1 spellings of the same thing (`nullable: true` and `type: [string, "null"]`, `exclusiveMinimum: true` and a numeric one) compare equal, and raw bodies (CSV, images) are compared by media type only. A change crabspec can't judge precisely (a `oneOf` added to a schema, a pattern replaced by another) is reported as breaking, saying so.
 

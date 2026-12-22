@@ -198,6 +198,22 @@ fn parameters<'v>(doc: &'v Value, op: &Op<'v>) -> BTreeMap<(String, String), (&'
     out
 }
 
+/// A parameter's effective `style` and `explode`, with OpenAPI's defaults.
+fn serialization(p: &Value, location: &str) -> (String, bool) {
+    let style = p
+        .get("style")
+        .and_then(Value::as_str)
+        .unwrap_or(match location {
+            "query" | "cookie" => "form",
+            _ => "simple",
+        });
+    let explode = p
+        .get("explode")
+        .and_then(Value::as_bool)
+        .unwrap_or(style == "form");
+    (style.to_string(), explode)
+}
+
 /// Which `{...}` of the path template names `name`.
 fn path_position(path: &str, name: &str) -> Option<usize> {
     let wanted = format!("{{{name}}}");
@@ -336,6 +352,17 @@ impl<'a> Differ<'a> {
                             op,
                             nptr.clone(),
                             format!("{label} is now optional"),
+                        );
+                    }
+                    // How the value is written (`ids=1,2` or `ids=1&ids=2`): another way
+                    // breaks clients written for the old one.
+                    if serialization(p, location) != serialization(np, location) {
+                        self.push(
+                            true,
+                            "parameter-style-changed",
+                            op,
+                            nptr.clone(),
+                            format!("{label} is now written another way (`style`/`explode`)"),
                         );
                     }
                     if let (Some(os), Some(ns)) = (p.get("schema"), np.get("schema")) {
@@ -634,6 +661,16 @@ impl<'a> Differ<'a> {
                         .map(|h| resolve(self.new, h));
                     if required(h) && !nh.is_some_and(required) {
                         self.push(true, "response-header-removed", op, format!("{nptr}/headers/{}", escape(header)), format!("the `{status}` response's required header `{header}` may now be missing"));
+                    }
+                    if let (Some(os), Some(ns)) =
+                        (h.get("schema"), nh.and_then(|nh| nh.get("schema")))
+                    {
+                        let at = format!("the `{status}` response's header `{header}`");
+                        let (optr, nptr) = (
+                            format!("{optr}/headers/{}/schema", escape(header)),
+                            format!("{nptr}/headers/{}/schema", escape(header)),
+                        );
+                        self.schema(op, &at, os, &optr, ns, &nptr, Side::Response, 0);
                     }
                 }
             }
@@ -1614,6 +1651,27 @@ components:
         let found = changes(&spec(20), &spec(10));
         assert!(
             found.iter().any(|c| c.0 && c.2.contains("maxLength")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn parameter_styles_and_header_schemas() {
+        let spec = |explode: bool, header: &str| {
+            format!(
+                "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths:\n  /x:\n    get:\n      parameters:\n        - {{name: ids, in: query, explode: {explode}, schema: {{type: array, items: {{type: integer}}}}}}\n      responses:\n        '200':\n          description: ok\n          headers:\n            X-Count: {{required: true, schema: {{type: {header}}}}}\n"
+            )
+        };
+        let found = changes(&spec(false, "integer"), &spec(true, "integer"));
+        assert!(
+            found
+                .iter()
+                .any(|c| c.0 && c.1 == "parameter-style-changed"),
+            "{found:?}"
+        );
+        let found = changes(&spec(false, "integer"), &spec(false, "string"));
+        assert!(
+            found.iter().any(|c| c.0 && c.1 == "type-changed"),
             "{found:?}"
         );
     }
