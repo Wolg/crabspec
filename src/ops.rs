@@ -503,6 +503,7 @@ fn lower_body(
         .unwrap_or(false);
     let mut constraints = Constraints::default();
     let mut media = BodyMedia::default();
+    let mut xml_media: Option<String> = None;
     let empty = serde_json::Map::new();
     let content = body
         .get("content")
@@ -568,7 +569,17 @@ fn lower_body(
                     Structured::Json => media.json = true,
                     Structured::Form => media.form = true,
                     Structured::Multipart => media.multipart = true,
-                    Structured::Xml => media.xml = true,
+                    Structured::Xml => {
+                        media.xml = true;
+                        xml_media.get_or_insert_with(|| {
+                            other
+                                .split(';')
+                                .next()
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string()
+                        });
+                    }
                 }
             }
             for other in content.keys() {
@@ -605,6 +616,7 @@ fn lower_body(
     RequestBody {
         kind,
         media,
+        xml_media,
         required,
         constraints,
     }

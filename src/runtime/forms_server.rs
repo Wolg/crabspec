@@ -752,44 +752,57 @@ fn xml_json(element: &XmlElement, shape: &'static FormShape) -> Result<serde_jso
             }
             xml_json(element, inner)
         }
-        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) | FormShape::Any if !element.children.is_empty() || !element.attributes.is_empty() => {
-            let mut groups: Vec<(&str, Vec<&XmlElement>)> = Vec::new();
-            for child in &element.children {
-                match groups.iter_mut().find(|(n, _)| *n == child.name) {
-                    Some((_, list)) => list.push(child),
-                    None => groups.push((&child.name, vec![child])),
-                }
-            }
-            let mut object = serde_json::Map::new();
-            for (key, value) in &element.attributes {
-                if key == "nil" {
-                    continue;
-                }
-                let field = field_shape(shape, key);
-                object.insert(key.clone(), form_item(FormItem::Text(value.clone()), field, "", &mut Vec::new())?);
-            }
-            for (name, list) in groups {
-                let field = field_shape(shape, name);
-                let value = match field {
-                    FormShape::Array(inner) | FormShape::Nullable(FormShape::Array(inner)) => xml_array(&list, inner)?,
-                    _ if list.len() > 1 => Value::Array(list.iter().map(|e| xml_json(e, field)).collect::<Result<_, _>>()?),
-                    _ => xml_json(list[0], field)?,
-                };
-                object.insert(name.to_string(), value);
-            }
-            if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
-                for (name, field, required) in fields.iter() {
-                    if *required && matches!(field, FormShape::Array(_)) && !object.contains_key(*name) {
-                        object.insert(name.to_string(), Value::Array(Vec::new()));
-                    }
-                }
-            }
-            Ok(Value::Object(object))
+        // An object (even an empty element: `{}`), or untyped content with structure.
+        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) => xml_object(element, shape),
+        FormShape::Any if !element.children.is_empty() || !element.attributes.is_empty() => xml_object(element, shape),
+        // An element whose shape is an array holds the items (a root array, nested arrays).
+        FormShape::Array(inner) => element.children.iter().map(|e| xml_json(e, inner)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+        // A scalar: its text, read as the shape says (whitespace kept in strings).
+        shape => {
+            let text = if matches!(shape, FormShape::Text | FormShape::Any) { element.text.clone() } else { element.text.trim().to_string() };
+            form_item(FormItem::Text(text), shape, "", &mut Vec::new())
         }
-        FormShape::Array(inner) => xml_array(&[element], inner),
-        // A scalar (or an empty element for an object): its text, read as the shape says.
-        shape => form_item(FormItem::Text(element.text.trim().to_string()), shape, "", &mut Vec::new()),
     }
+}
+
+/// An object from an element's attributes and child elements.
+fn xml_object(element: &XmlElement, shape: &'static FormShape) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    let mut groups: Vec<(&str, Vec<&XmlElement>)> = Vec::new();
+    for child in &element.children {
+        match groups.iter_mut().find(|(n, _)| *n == child.name) {
+            Some((_, list)) => list.push(child),
+            None => groups.push((&child.name, vec![child])),
+        }
+    }
+    let mut object = serde_json::Map::new();
+    for (key, value) in &element.attributes {
+        if key == "nil" {
+            continue;
+        }
+        let field = field_shape(shape, key);
+        object.insert(key.clone(), form_item(FormItem::Text(value.clone()), field, "", &mut Vec::new())?);
+    }
+    for (name, list) in groups {
+        let field = field_shape(shape, name);
+        let nil = |e: &XmlElement| e.attributes.iter().any(|(k, v)| k == "nil" && v == "true");
+        let value = match field {
+            // `xsi:nil` is `null`; validation then decides whether `null` is allowed.
+            _ if list.len() == 1 && nil(list[0]) => Value::Null,
+            FormShape::Array(inner) | FormShape::Nullable(FormShape::Array(inner)) => xml_array(&list, inner)?,
+            _ if list.len() > 1 => Value::Array(list.iter().map(|e| xml_json(e, field)).collect::<Result<_, _>>()?),
+            _ => xml_json(list[0], field)?,
+        };
+        object.insert(name.to_string(), value);
+    }
+    if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
+        for (name, field, required) in fields.iter() {
+            if *required && matches!(field, FormShape::Array(_)) && !object.contains_key(*name) {
+                object.insert(name.to_string(), Value::Array(Vec::new()));
+            }
+        }
+    }
+    Ok(Value::Object(object))
 }
 
 /// The shape of an object's property, by name.

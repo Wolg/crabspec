@@ -399,12 +399,20 @@ fn operation(
             } else {
                 quote!(xml)
             };
+            // XML in the media type the spec names.
+            let media = (encode.to_string() == "xml").then(|| {
+                let media = b
+                    .xml_media
+                    .clone()
+                    .unwrap_or_else(|| "application/xml".into());
+                quote!(, #media)
+            });
             if b.required {
                 let value = arg(ty, models, quote!(&request.body));
-                quote!(call.#encode(#value)?;)
+                quote!(call.#encode(#value #media)?;)
             } else {
                 let value = arg(ty, models, quote!(body));
-                quote!(if let Some(body) = &request.body { call.#encode(#value)?; })
+                quote!(if let Some(body) = &request.body { call.#encode(#value #media)?; })
             }
         }
         BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),

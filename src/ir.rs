@@ -644,6 +644,9 @@ pub struct RequestBody {
     pub kind: BodyKind,
     /// For a structured body: the media types it is accepted in.
     pub media: BodyMedia,
+    /// The XML media type the spec names (`text/xml`, `application/atom+xml`), which the
+    /// client sends.
+    pub xml_media: Option<String>,
     pub required: bool,
     /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
     /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.

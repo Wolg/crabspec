@@ -71,20 +71,18 @@ impl Call {
 impl Call {
     /// An `application/xml` body: a `root` element, properties as child elements, arrays as
     /// repeated elements, `null` left out.
-    pub fn xml<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ClientError> {
+    pub fn xml<T: Serialize + ?Sized>(&mut self, value: &T, content_type: &'static str) -> Result<(), ClientError> {
         let value = serde_json::to_value(value).map_err(|e| ClientError::Request(format!("request body: {e}")))?;
-        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+        // `xsi:nil` marks `null` array items; the namespace is declared on the root.
+        let mut inner = String::new();
         match &value {
-            // One root element holds the items.
-            serde_json::Value::Array(items) => {
-                out.push_str("<root>");
-                items.iter().for_each(|item| xml_element("item", item, &mut out));
-                out.push_str("</root>");
-            }
-            value => xml_element("root", value, &mut out),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| xml_item("item", item, &mut inner)),
+            serde_json::Value::Object(fields) => fields.iter().for_each(|(k, v)| xml_element(k, v, &mut inner)),
+            scalar => xml_item("value", scalar, &mut inner),
         }
+        let out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><root xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">{inner}</root>");
         self.body = Bytes::from(out);
-        self.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+        self.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         Ok(())
     }
 }
@@ -101,12 +99,29 @@ fn xml_escape(text: &str, out: &mut String) {
     }
 }
 
+/// An array item: `null` is an element marked `xsi:nil`, so the item keeps its place.
+fn xml_item(name: &str, value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Null => {
+            let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+            out.push_str(&format!("<{name} xsi:nil=\"true\"/>"));
+        }
+        // An array inside an array: one element holding its items.
+        serde_json::Value::Array(items) => {
+            out.push_str(&format!("<{name}>"));
+            items.iter().for_each(|item| xml_item("item", item, out));
+            out.push_str(&format!("</{name}>"));
+        }
+        value => xml_element(name, value, out),
+    }
+}
+
 fn xml_element(name: &str, value: &serde_json::Value, out: &mut String) {
     // Element names are the schema's property names; anything else becomes `_`.
     let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
     match value {
         serde_json::Value::Null => {}
-        serde_json::Value::Array(items) => items.iter().for_each(|item| xml_element(&name, item, out)),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| xml_item(&name, item, out)),
         serde_json::Value::Object(fields) => {
             out.push_str(&format!("<{name}>"));
             for (key, value) in fields {

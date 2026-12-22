@@ -218,6 +218,15 @@ async fn xml_is_typed_like_json() {
     assert_eq!(send("application/xml", "<Pet><name>Rex</Pet>", "/pets").await.0, StatusCode::BAD_REQUEST);
     let xxe = r#"<?xml version="1.0"?><!DOCTYPE p [<!ENTITY x SYSTEM "file:///etc/passwd">]><Pet><name>&x;</name><age>1</age></Pet>"#;
     assert_eq!(send("application/xml", xxe, "/pets").await.0, StatusCode::BAD_REQUEST);
+    // Strings keep their spaces; an empty element for an object is `{}`; a nil array is null.
+    let (status, pet) = send("application/xml", r#"<Pet xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><name> A </name><age>1</age><owner/><nickname i:nil="true"/></Pet>"#, "/pets").await;
+    assert_eq!((status, &pet["name"], &pet["owner"], &pet["nickname"]), (StatusCode::OK, &serde_json::json!(" A "), &serde_json::json!({}), &serde_json::Value::Null), "{pet}");
+    // `xsi:nil` on a property that can't be null is rejected, as JSON `null` is.
+    let (status, _) = send("application/xml", r#"<Pet xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><name>A</name><age>1</age><tags i:nil="true"/></Pet>"#, "/pets").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // An empty root for an array body is an empty array.
+    let (status, pets) = send("text/xml", "<pets/>", "/pets/import").await;
+    assert_eq!((status, pets), (StatusCode::OK, serde_json::json!([])));
     // An array body: a root element of items.
     let (status, pets) = send("text/xml", "<pets><Pet><name>A</name><age>1</age></Pet><Pet><name>B</name><age>2</age></Pet></pets>", "/pets/import").await;
     assert_eq!((status, pets.as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{pets}");
@@ -393,7 +402,7 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // An XML-only operation is called with XML.
-    let one = Pet { name: "A&B <c>".into(), age: 1, weight: Some(2.5), vaccinated: Some(true), tags: Some(vec!["x".into(), "y".into()]), nickname: Presence::Absent, ids: None, owner: Some(Owner { name: Some("Ann".into()), phone: None }), scores: None, visits: Some(vec![Visit { day: 3 }]) };
+    let one = Pet { name: "A&B <c>".into(), age: 1, weight: Some(2.5), vaccinated: Some(true), tags: Some(vec!["x".into(), "y".into()]), nickname: Presence::Absent, ids: Some(vec![Some(1), None, Some(2)]), owner: Some(Owner { name: Some("Ann".into()), phone: None }), scores: None, visits: Some(vec![Visit { day: 3 }]) };
     let ImportPetsResponse::Ok(back) = client().default().import_pets(ImportPetsRequest { body: vec![one.clone(), one.clone()] }).await.unwrap();
     assert_eq!(back, vec![one.clone(), one]);
 
