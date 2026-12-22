@@ -488,18 +488,25 @@ pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -
 /// Checks a response body's root constraints (and, with a plan, `uniqueItems` on its JSON)
 /// when [`checked_response`] asks for it.
 #[doc(hidden)]
-pub fn check_response<T: Serialize + ?Sized>(body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+pub fn check_response<T: ?Sized>(body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
     RESPONSE_ERRORS.with(|e| {
         if let Some(errors) = e.borrow_mut().as_mut() {
             check(body, errors);
-            if let Some(plan) = plan
-                && let Ok(value) = serde_json::to_value(body)
-                && let Err((path, message)) = plan.check(&value)
-            {
-                let mut segments = Vec::new();
-                segments_from_str(&path, &mut segments);
-                errors.push(ValidationError { path: format!("response{}", dotted(&path)), message, location: None, segments, code: ErrorCode::UniqueItems });
-            }
+        }
+    });
+}
+
+/// `uniqueItems` on a response body's JSON, for items Rust values don't compare exactly.
+fn check_response_plan<T: Serialize + ?Sized>(body: &T, plan: Option<&'static UniquePlan>) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut()
+            && let Some(plan) = plan
+            && let Ok(value) = serde_json::to_value(body)
+            && let Err((path, message)) = plan.check(&value)
+        {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            errors.push(ValidationError { path: format!("response{}", dotted(&path)), message, location: None, segments, code: ErrorCode::UniqueItems });
         }
     });
 }
@@ -510,7 +517,8 @@ pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan:
     let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
     if on {
         let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
-        check_response(body, plan, check);
+        check_response(body, check);
+        check_response_plan(body, plan);
         RESPONSE_ERRORS.with(|e| {
             if let Some(errors) = e.borrow_mut().as_mut() {
                 let checked = errors.len() > before;

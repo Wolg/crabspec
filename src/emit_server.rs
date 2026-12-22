@@ -480,13 +480,16 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
             // Typed formats (`--format-types`) are written through `rt::Wire`; their root
             // constraints (`minItems`, ...) are checked when the router validates responses.
-            Some(wire) => {
-                let check = response_check(ty, &r.constraints, models);
-                quote!({
-                    rt::check_response(&body, None, #check);
-                    rt::json(#status, &rt::Ser::<#wire>::new(&body))
-                })
-            }
+            Some(wire) => match root_checks(ty, &r.constraints, models) {
+                Some((checks, _)) if !checks.is_empty() => {
+                    let check = response_check(ty, &r.constraints, models);
+                    quote!({
+                        rt::check_response(&body, #check);
+                        rt::json(#status, &rt::Ser::<#wire>::new(&body))
+                    })
+                }
+                _ => quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body))),
+            },
             // Checked against the schema when the router validates responses.
             None => {
                 let check = response_check(ty, &r.constraints, models);

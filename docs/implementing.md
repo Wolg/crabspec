@@ -114,6 +114,20 @@ Browsers send forms cross-site without asking (no CORS preflight). An operation 
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
 
+### Upgrading to 0.6.0: exclusive `oneOf`, intersected `allOf`, and files
+
+Requests that 0.5 accepted may now be rejected, as the spec says they should be:
+
+- An untagged `oneOf` rejects a value two variants accept (`{"a": 1, "b": 2}` against variants requiring `a` and `b`; `1` against `integer | number`). Where `oneof-ambiguous` was reported, the spec probably meant `anyOf`, or a discriminator.
+- A property redefined in an `allOf` member keeps the earlier definition's constraints (`maxLength: 5`, then `minLength: 1`: both apply).
+- `minProperties`, `maxProperties` and `dependentRequired` are checked on objects.
+
+Code changes:
+
+- `format: binary` fields are `rt::Upload` (`.bytes`, `.filename`, `.content_type`) instead of `String`; build one with `rt::Upload::new(bytes)`.
+- An operation that lists a form or multipart body beside JSON now takes it: the body struct is the same.
+- Baselines that accepted `union-untagged` or `oneof-ambiguous` (now a note) report those entries as resolved: re-record them.
+
 ### Upgrading to 0.5.0: specs split across files, `allOf` aliases, and the command line
 
 The command line changes for everyone:

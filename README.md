@@ -150,6 +150,10 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
 
+### Porting a Laravel API
+
+[Porting a Laravel API to Rust](docs/laravel.md): take the spec Scramble generates from your routes and FormRequests, keep Laravel's error shape (`rt::LaravelRenderer`), its forms, PHP-style arrays and uploads, port a tag at a time, and check with `crabspec diff` that clients see no change.
+
 ### Inside Laravel for Rust
 
 [Laravel for Rust](https://github.com/laravel/rust) is built on Axum, so a crabspec API mounts into a Laravel app with one catch-all route: Laravel serves the app and its middleware, and crabspec owns the API's routing, validation and types. See [`examples/laravel`](examples/laravel), tested in CI against Laravel's own test client, and [`examples/paymenter`](examples/paymenter): the admin API of [Paymenter](https://github.com/Paymenter/Paymenter), a real Laravel billing panel, generated from the OpenAPI spec Paymenter keeps current and served from Laravel for Rust.
@@ -193,6 +197,9 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Response headers are fields.
   - A range (`4XX`) or `default` response can't send a status another response declares: exact codes win over ranges and ranges over `default`, the order the client reads them in.
 - **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket. `--client-only` generates just the client and its types, without axum ([docs](docs/client.md)).
+- **Spec changes you can trust:** `crabspec diff old.yaml new.yaml` lists what changed and fails CI on changes that break existing clients or servers: a new required parameter or property, a narrower request type, a tighter constraint, a removed response property, a new enum value in a response ([docs](docs/cli.md#crabspec-diff)).
+- **Streaming events:** the client reads `text/event-stream` responses as they arrive with `<operation>_events` ([docs](docs/client.md#server-sent-events)); the server takes axum's `Sse`.
+- **Responses checked too, when you want:** `rt::ValidateResponses` makes a handler's answer that breaks the spec a `500` listing what is wrong, in tests or staging.
 - **Observable:** routes keep the spec's parameter names (`/pets/{petId}` in `TraceLayer` and metrics), and every response carries `rt::OperationInfo` with the operation id ([docs](docs/observability.md)).
 - **No overhead:**
   - Serialization happens inline. Validation allocates nothing for valid input.
@@ -206,7 +213,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 
 ## Status
 
-crabspec is **v0.5 and experimental**. Expect breaking changes. Not supported yet:
+crabspec is **v0.6 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
   - XML and other request bodies that aren't JSON, forms or multipart arrive as raw `Bytes`. Uploads are read whole, not streamed.

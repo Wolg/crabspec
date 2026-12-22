@@ -11,6 +11,7 @@ crabspec scaffold <SPEC | DIR> -o <OUT> [--api <PATH>] [--handlers <MANIFEST>] [
 crabspec handlers [SPEC] [--manifest <MANIFEST>] [--tag <TAG>]... [--operation <ID>]... [--check | --dry-run] [--format <FORMAT>]
 crabspec operations <SOURCE> [--tag <TAG>] [--operation <ID>] [--handlers <DIR>] [--format <FORMAT>]
 crabspec explain [CODE] [--format <FORMAT>]
+crabspec diff <OLD> <NEW> [--format <FORMAT>]
 crabspec skill install [--claude] [--agents] [--user] [--force] [--dry-run] [--format <FORMAT>]
 crabspec skill install --dir <DIR> [--force] [--dry-run] [--format <FORMAT>]
 crabspec skill print
@@ -23,6 +24,7 @@ crabspec skill print
 - `--baseline FILE`: a file written by `--report`. With `--strict`, only diagnostics not in it fail (matched by code, impact, file, pointer and message). Don't add entries to a baseline to make `--strict` pass unless the user agrees: fix the spec instead.
 - `operations`: `SOURCE` is a spec or a generated directory. `--handlers` reports `implemented`, `stub`, `missing` or `unknown` per operation.
 - `explain`: a diagnostic code's cause, fix and example; without a code, the list.
+- `diff`: what changed between two versions of a spec, breaking changes first (a request now rejected, a response that can hold something new). Exits 1 if any change is breaking; JSON `changes: [{breaking, code, operation, pointer, message}]`, `status: "breaking"`.
 - `skill install`: writes this skill to `.claude/skills/crabspec/` and `.agents/skills/crabspec/` (or only one with `--claude`/`--agents`; under your home with `--user`; into `DIR/crabspec/` with `--dir`). Files edited since installation are kept unless `--force`.
 - `--format-types`: `chrono` or `time`, `uuid`, `ip`, `bytes` (comma-separated).
 - `--module`: `module-dependency` warnings name only the dependencies missing from the enclosing crate's `Cargo.toml` (serde must have `derive`), with the line to add.
@@ -36,6 +38,7 @@ crabspec check src/api --format json
 crabspec scaffold openapi.yaml -o src/handlers --dry-run
 crabspec operations src/api --tag pets --format json
 crabspec explain dangling-ref --format json
+crabspec diff main-openapi.yaml openapi.yaml --format json
 ```
 
 ## JSON envelope
@@ -46,14 +49,14 @@ crabspec explain dangling-ref --format json
  "missing_handlers": [], "diagnostics": [], "next": ["output is stale: run `crabspec generate -o src/api`"]}
 ```
 
-`status`: `ok`, `stale`, `rejected` or `error` (then `error: {kind, message}`). `files` paths are relative to the directory written into. `diagnostics` entries: `{code, pointer, impact, message}` (plus `file` for another file of a multi-file spec). `operations` adds `operations: [...]`; `explain` adds `code: {...}`.
+`status`: `ok`, `stale`, `breaking` (`diff`), `rejected` or `error` (then `error: {kind, message}`). `files` paths are relative to the directory written into. `diagnostics` entries: `{code, pointer, impact, message}` (plus `file` for another file of a multi-file spec). `operations` adds `operations: [...]`; `explain` adds `code: {...}`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | ok (up to date) |
-| 1 | stale |
+| 1 | stale; `diff`: a breaking change |
 | 2 | usage error |
 | 3 | rejected by `--strict` |
 | 4 | invalid input |
