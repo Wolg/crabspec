@@ -728,6 +728,10 @@ impl<'a> Lowerer<'a> {
     /// A `oneOf` whose members accept `null` two or more times (inline, as `{type: null}`, or
     /// through a `$ref`) rejects `null`, unless the schema itself allows it.
     fn oneof_rejects_null(&self, schema: &Value) -> bool {
+        self.oneof_rejects_null_at(schema, 0)
+    }
+
+    fn oneof_rejects_null_at(&self, schema: &Value, depth: usize) -> bool {
         let Some(Value::Array(members)) = schema.get("oneOf") else {
             return false;
         };
@@ -742,7 +746,7 @@ impl<'a> Lowerer<'a> {
         members
             .iter()
             .filter(|m| {
-                crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, 0)
+                crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, depth)
             })
             .count()
             >= 2
@@ -755,7 +759,12 @@ impl<'a> Lowerer<'a> {
             .and_then(ref_pointer)
         {
             Some(target) if depth < 16 => {
-                let (target, nullable) = strip_null(self.resolve(target));
+                let original = self.resolve(target).clone();
+                // A `oneOf` that rejects `null` (matched by two members) doesn't allow it.
+                if depth < 8 && self.oneof_rejects_null_at(&original, depth + 1) {
+                    return false;
+                }
+                let (target, nullable) = strip_null(&original);
                 nullable || self.ref_nullable(&target, depth + 1)
             }
             _ => false,

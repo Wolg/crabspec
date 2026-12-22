@@ -292,6 +292,11 @@ components:
       type: object
       properties:
         v: {$ref: "#/components/schemas/NamedRefOrNull"}
+    OuterOneOf:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/NamedRefOrNull"}, {type: "null"}]
     # Key rules, checked on the keys as sent.
     Patch:
       type: object
