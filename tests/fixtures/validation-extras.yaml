@@ -275,6 +275,12 @@ components:
       properties:
         v:
           oneOf: [{type: [string, "null"]}, {type: [integer, "null"]}]
+    MaybeShort: {type: [string, "null"]}
+    RefNullable:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: [integer, "null"]}]
     # Key rules, checked on the keys as sent.
     Patch:
       type: object

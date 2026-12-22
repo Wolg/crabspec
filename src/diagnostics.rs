@@ -153,7 +153,7 @@ pub fn scan(doc: &Value, failures: &BTreeMap<String, String>) -> Vec<Diagnostic>
                         Diagnostic::new(
                             "webhooks-ignored",
                             Impact::SkippedOperation,
-                            "`webhooks` are not generated: no code sends or receives them",
+                            "`webhooks` are not generated: pass `--webhooks` to receive them",
                         )
                         .at(ptr),
                     );

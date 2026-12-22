@@ -1609,3 +1609,44 @@ fn diff_reports_breaking_changes_and_exits_1() {
         Some(4)
     );
 }
+
+#[test]
+fn webhooks_are_generated_to_receive_and_recorded() {
+    let dir = scratch("webhooks");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/webhooks.yaml"),
+        dir.join("spec.yaml"),
+    )
+    .unwrap();
+    // Without the flag: reported, not generated.
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "plain"]);
+    assert!(
+        stderr(&output).contains("pass `--webhooks`"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "spec.yaml",
+            "-o",
+            "hooks",
+            "--webhooks",
+            "--tag",
+            "webhooks",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let manifest = std::fs::read_to_string(dir.join("hooks/crabspec.json")).unwrap();
+    assert!(manifest.contains("\"webhooks\": true"), "{manifest}");
+    assert!(dir.join("hooks/src/server/webhooks.rs").exists());
+    assert!(!dir.join("hooks/src/server/payments.rs").exists());
+    // `check` follows the recorded selection.
+    assert_eq!(crabspec(&dir, &["check", "hooks"]).status.code(), Some(0));
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["operations", "hooks", "--format", "json"],
+    ));
+    assert_eq!(json["operations"].as_array().unwrap().len(), 2, "{json}");
+}

@@ -12,6 +12,10 @@
 - Response validation, opt in: `router_with_problems(app, rt::ValidateResponses(renderer))` checks handlers' JSON response bodies against the spec (constraints at the root and inside), answering a `500` (`ProblemKind::InvalidResponse`) that lists what is wrong. `ProblemRenderer::validate_responses` (default `false`).
 - `minProperties`, `maxProperties` and `dependentRequired` are enforced on objects, counting the keys as sent; `minProperties`/`maxProperties` on maps. `ErrorCode::MinProperties`, `MaxProperties`.
 - [Porting a Laravel API to Rust](docs/laravel.md): the spec from Scramble or L5-Swagger, FormRequest rules as spec constraints, Laravel-shaped errors, forms and uploads, porting a tag at a time, and checking parity.
+- Swagger 2.0 documents are read directly, converted to OpenAPI 3.0 as they are read: `definitions`, shared parameters and responses, `securityDefinitions`, `body` and `formData` parameters (`file` as `rt::Upload`), `consumes`/`produces`, `collectionFormat`, `x-nullable`, `host`/`basePath`. See [Recipes](docs/recipes.md#swagger-20-specs).
+- `--webhooks` (on `generate`, `scaffold`, `handlers`): the spec's `webhooks` become operations to receive, at `/<name>`, tagged `webhooks` (`--tag webhooks` for only them); recorded in `crabspec.json`. See [Receiving webhooks](docs/cli.md#receiving-webhooks).
+- Release binaries: each tag's GitHub release gets prebuilt `crabspec` for Linux (x86_64, arm64), macOS and Windows, with SHA-256 sums; `cargo binstall crabspec` and `mise use github:Wolg/crabspec` install them.
+- A `oneOf` whose members accept `null` through a `$ref` (two or more in all) rejects `null`, as it does for members written inline.
 - `media-type-ignored` diagnostic: a request body media type that isn't accepted (XML, plain text, a form with another schema), or another JSON media type read with the first one's schema.
 
 ### Changed (breaking)

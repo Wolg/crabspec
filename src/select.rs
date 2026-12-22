@@ -25,12 +25,63 @@ pub struct Selection {
     pub tags: Vec<String>,
     /// Operations with one of these `operationId`s, or trait method names.
     pub operations: Vec<String>,
+    /// Generate the spec's `webhooks` as operations to receive (`--webhooks`): each at
+    /// `/<name>`, tagged `webhooks`, so `--tag webhooks` keeps only them.
+    pub webhooks: bool,
 }
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
-        self.tags.is_empty() && self.operations.is_empty()
+        self.tags.is_empty() && self.operations.is_empty() && !self.webhooks
     }
+}
+
+/// Moves the spec's `webhooks` into `paths`, at `/<name>` (or `/webhooks/<name>` if that
+/// path is taken), each operation tagged `webhooks`.
+fn receive_webhooks(doc: &mut Value) -> Result<()> {
+    let Some(Value::Object(webhooks)) = doc.as_object_mut().and_then(|d| d.remove("webhooks"))
+    else {
+        return Ok(());
+    };
+    let root = doc.as_object_mut().expect("an object");
+    let paths = root
+        .entry("paths")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Value::Object(paths) = paths else {
+        bail!("`paths` is not an object");
+    };
+    for (name, mut item) in webhooks {
+        let segment: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "-._~".contains(c) {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let path = [format!("/{segment}"), format!("/webhooks/{segment}")]
+            .into_iter()
+            .find(|p| !paths.contains_key(p));
+        let Some(path) = path else {
+            bail!(
+                "webhook `{name}`: both `/{segment}` and `/webhooks/{segment}` are taken by paths"
+            );
+        };
+        if let Value::Object(item) = &mut item {
+            for method in METHODS {
+                if let Some(Value::Object(op)) = item.get_mut(method) {
+                    op.insert(
+                        "tags".into(),
+                        Value::Array(vec![Value::String("webhooks".into())]),
+                    );
+                }
+            }
+        }
+        paths.insert(path, item);
+    }
+    Ok(())
 }
 
 impl Spec {
@@ -38,7 +89,10 @@ impl Spec {
     /// (`$ref`s, discriminator mappings and subtypes, security schemes), keeping every pointer
     /// as it was. Fails, naming what is available, if a tag or operation matches nothing.
     pub fn select(&mut self, selection: &Selection) -> Result<()> {
-        if selection.is_empty() {
+        if selection.webhooks {
+            receive_webhooks(&mut self.doc)?;
+        }
+        if selection.tags.is_empty() && selection.operations.is_empty() {
             return Ok(());
         }
         let api = crate::lower_spec(self, FormatTypes::default());
@@ -751,6 +805,7 @@ components:
         spec.select(&Selection {
             tags: tags.iter().map(|s| s.to_string()).collect(),
             operations: operations.iter().map(|s| s.to_string()).collect(),
+            webhooks: false,
         })?;
         Ok(spec.doc)
     }
@@ -832,6 +887,7 @@ components:
         spec.select(&Selection {
             tags: tags.iter().map(|s| s.to_string()).collect(),
             operations: operations.iter().map(|s| s.to_string()).collect(),
+            webhooks: false,
         })?;
         Ok(spec.doc)
     }

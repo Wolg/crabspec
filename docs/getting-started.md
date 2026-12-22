@@ -5,10 +5,12 @@ This page takes a spec to a running server. The examples use a small Todo API; t
 ## Install
 
 ```sh
-cargo install crabspec
+cargo install crabspec            # from crates.io, compiled
+cargo binstall crabspec           # a prebuilt binary (cargo-binstall)
+mise use -g github:Wolg/crabspec  # a prebuilt binary, pinned per project with mise
 ```
 
-A crates.io release is coming soon.
+Prebuilt binaries for Linux (x86_64, arm64), macOS (Intel, Apple silicon) and Windows are attached to each [GitHub release](https://github.com/Wolg/crabspec/releases), with SHA-256 sums.
 
 ## 1. Generate the API
 

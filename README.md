@@ -71,7 +71,7 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [a tutorial](docs/tutorial.md) (auth, merge-patch, custom errors, the client, `--check`), [recipes](docs/recipes.md) (API reference page, tracing, client retries, Prism, Schemathesis), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
 
 ```sh
-cargo install crabspec
+cargo install crabspec      # or: cargo binstall crabspec, mise use github:Wolg/crabspec
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
 crabspec generate openapi.yaml -o my-api --client   # plus a typed client sharing the server's types
@@ -197,6 +197,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Response headers are fields.
   - A range (`4XX`) or `default` response can't send a status another response declares: exact codes win over ranges and ranges over `default`, the order the client reads them in.
 - **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket. `--client-only` generates just the client and its types, without axum ([docs](docs/client.md)).
+- **Any spec you have:** OpenAPI 3.0 and 3.1, TypeSpec (through its OpenAPI output), and Swagger 2.0, read directly. `--webhooks` generates receivers for an API's webhooks.
 - **Spec changes you can trust:** `crabspec diff old.yaml new.yaml` lists what changed and fails CI on changes that break existing clients or servers: a new required parameter or property, a narrower request type, a tighter constraint, a removed response property, a new enum value in a response ([docs](docs/cli.md#crabspec-diff)).
 - **Streaming events:** the client reads `text/event-stream` responses as they arrive with `<operation>_events` ([docs](docs/client.md#server-sent-events)); the server takes axum's `Sse`.
 - **Responses checked too, when you want:** `rt::ValidateResponses` makes a handler's answer that breaks the spec a `500` listing what is wrong, in tests or staging.

@@ -26,6 +26,7 @@ pub use diff::{Change, diff};
 mod select;
 mod shape;
 mod spec;
+mod swagger2;
 mod typed;
 
 use anyhow::{Context, Result};

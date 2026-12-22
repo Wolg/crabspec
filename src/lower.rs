@@ -834,6 +834,24 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let (s, mut nullable) = strip_null(schema);
+        // `null` that two `oneOf` members accept, a `$ref`'d one included, matches both: the
+        // `oneOf` rejects it.
+        if nullable
+            && let Some(Value::Array(members)) = schema.get("oneOf")
+            && !bool_field(schema, "nullable")
+            && !schema
+                .get("type")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.iter().any(|t| t == "null"))
+        {
+            let accepting = members
+                .iter()
+                .filter(|m| strip_null(m).1 || self.ref_nullable(m, 0))
+                .count();
+            if accepting >= 2 {
+                nullable = false;
+            }
+        }
         let constraints = self.full_constraints(&s, &mut Vec::new());
         if let Some(target) = get_ref(&s)
             .or_else(|| single_ref_wrapper(&s))

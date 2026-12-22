@@ -5,7 +5,7 @@ Full reference: https://crabspec.wolg.dev/docs/cli. Every command accepts `--for
 ## Commands
 
 ```text
-crabspec generate [SPEC] -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--tag <TAG>]... [--operation <ID>]... [--check | --dry-run] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
+crabspec generate [SPEC] -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--tag <TAG>]... [--operation <ID>]... [--webhooks] [--check | --dry-run] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
 crabspec check [DIR] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
 crabspec scaffold <SPEC | DIR> -o <OUT> [--api <PATH>] [--handlers <MANIFEST>] [--tag <TAG>]... [--operation <ID>]... [--dry-run] [--format <FORMAT>]
 crabspec handlers [SPEC] [--manifest <MANIFEST>] [--tag <TAG>]... [--operation <ID>]... [--check | --dry-run] [--format <FORMAT>]
@@ -26,6 +26,8 @@ crabspec skill print
 - `explain`: a diagnostic code's cause, fix and example; without a code, the list.
 - `diff`: what changed between two versions of a spec, breaking changes first (a request now rejected, a response that can hold something new). Exits 1 if any change is breaking; JSON `changes: [{breaking, code, operation, pointer, message}]`, `status: "breaking"`.
 - `skill install`: writes this skill to `.claude/skills/crabspec/` and `.agents/skills/crabspec/` (or only one with `--claude`/`--agents`; under your home with `--user`; into `DIR/crabspec/` with `--dir`). Files edited since installation are kept unless `--force`.
+- `--webhooks`: the spec's `webhooks` become operations to receive (tag `webhooks`, at `/<name>`); with `--tag webhooks`, only them. Recorded in `crabspec.json`.
+- Swagger 2.0 specs are read directly (converted to OpenAPI 3.0).
 - `--format-types`: `chrono` or `time`, `uuid`, `ip`, `bytes` (comma-separated).
 - `--module`: `module-dependency` warnings name only the dependencies missing from the enclosing crate's `Cargo.toml` (serde must have `derive`), with the line to add.
 

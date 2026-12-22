@@ -359,8 +359,8 @@ pub const CODES: &[CodeInfo] = &[
         code: "webhooks-ignored",
         impacts: SKIPPED,
         title: "The document's `webhooks` are not generated",
-        cause: "Nothing is generated to send or receive webhooks.",
-        fix: "Describe the webhook receiver as `paths` of its own spec, or send webhooks with a generated client. Remove `webhooks` to silence it.",
+        cause: "Without `--webhooks`, nothing is generated for webhooks: they are requests the API sends to its clients.",
+        fix: "To receive them, generate with `--webhooks` (each webhook becomes an operation at `/<name>`, tagged `webhooks`; add `--tag webhooks` for only them). Remove `webhooks` from the spec to silence it.",
         example: "paths:\n  /hooks/payment:\n    post: {operationId: paymentHook, responses: {'204': {description: received}}}",
     },
 ];

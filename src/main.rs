@@ -179,6 +179,10 @@ struct SelectArgs {
     /// `--tag`: an operation either picks is generated.
     #[arg(long = "operation", value_name = "ID")]
     operations: Vec<String>,
+    /// Also generate the spec's `webhooks`, as operations to receive: each at `/<name>`,
+    /// tagged `webhooks` (`--tag webhooks` keeps only them). Recorded in `crabspec.json`.
+    #[arg(long)]
+    webhooks: bool,
 }
 
 impl SelectArgs {
@@ -186,6 +190,7 @@ impl SelectArgs {
         crabspec::Selection {
             tags: self.tags.clone(),
             operations: self.operations.clone(),
+            webhooks: self.webhooks,
         }
     }
 }
@@ -685,6 +690,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         client_only: settings.client_only,
         tags: settings.selection.tags.clone(),
         operations: settings.selection.operations.clone(),
+        webhooks: settings.selection.webhooks,
     };
     // For `next` hints: relative to the working directory, never absolute.
     let regenerate = if from_manifest {

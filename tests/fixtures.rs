@@ -133,6 +133,7 @@ fn a_selection_compiles() {
     spec.select(&crabspec::Selection {
         tags: vec!["pets".into()],
         operations: vec!["search".into()],
+        webhooks: false,
     })
     .unwrap();
     generate_and_check_spec("torture-selected", &spec, "");
@@ -156,6 +157,30 @@ fn multi_file_spec_compiles() {
         &root.join("tests/fixtures/multi-file/openapi.yaml"),
         "",
     );
+}
+
+/// A spec's webhooks, generated to receive (`--webhooks --tag webhooks`): only the receivers.
+#[test]
+fn webhook_receivers_compile() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut spec = crabspec::Spec::load(&root.join("tests/fixtures/webhooks.yaml")).unwrap();
+    spec.select(&crabspec::Selection {
+        tags: vec!["webhooks".into()],
+        operations: vec![],
+        webhooks: true,
+    })
+    .unwrap();
+    let ops: Vec<String> = crabspec::operations_spec(&spec)
+        .into_iter()
+        .map(|o| format!("{} {}", o.method, o.path))
+        .collect();
+    assert_eq!(ops, ["POST /payment.succeeded", "POST /refund"]);
+    generate_and_check_spec("webhooks", &spec, "");
+}
+
+#[test]
+fn swagger_2_compiles() {
+    generate_and_check("swagger2");
 }
 
 #[test]
@@ -720,6 +745,8 @@ fn all_of_intersects_redefined_properties() {
     assert_eq!(rejected_shape::<Widened>(r#"{"w": null}"#).0, 422);
     assert!(body::<TwoNullable>(r#"{"v": 1}"#).is_ok());
     assert_eq!(rejected_shape::<TwoNullable>(r#"{"v": null}"#).0, 422);
+    assert!(body::<RefNullable>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<RefNullable>(r#"{"v": null}"#).0, 422);
     assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
     assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
     assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");

@@ -25,12 +25,17 @@ pub fn load(text: &str) -> Result<Value> {
 /// Checks the OpenAPI version of a parsed (and, for a multi-file spec, bundled) document and
 /// normalizes it.
 pub fn prepare(value: &mut Value) -> Result<()> {
+    if crate::swagger2::is_swagger2(value) {
+        crate::swagger2::convert(value);
+    }
     let version = value
         .get("openapi")
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !(version.starts_with("3.0") || version.starts_with("3.1")) {
-        bail!("unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1");
+        bail!(
+            "unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1, and Swagger 2.0"
+        );
     }
     normalize(value);
     Ok(())

@@ -141,14 +141,19 @@ Prism checks requests against the spec (a missing credential is a `401`, an empt
 
 ## Swagger 2.0 specs
 
-crabspec reads OpenAPI 3.0 and 3.1. Convert a Swagger 2.0 document first, with [swagger2openapi](https://github.com/Mermade/oas-kit):
+crabspec reads Swagger 2.0 documents directly, converting them to OpenAPI 3.0 as it reads them:
 
 ```sh
-npx swagger2openapi@7.0.8 swagger.yaml --yaml --outfile openapi.yaml
-crabspec generate openapi.yaml -o src/api --module
+crabspec generate swagger.yaml -o src/api --module
 ```
 
-Review the result once: `basePath` becomes a `servers` URL (crabspec routes the paths without it), `formData` parameters become a request body. Keep the converted file in the repository and convert again when the Swagger document changes, so `--check` has something stable to compare against.
+- `definitions`, shared `parameters` and `responses`, and `securityDefinitions` become components (`basic` is `http` basic; `oauth2` flows are renamed: `application` is `clientCredentials`, `accessCode` `authorizationCode`).
+- A `body` parameter becomes the request body, in each `consumes` media type; `formData` parameters become a form body, or a multipart one when one of them is a `file` (which is an `rt::Upload`) or `consumes` says `multipart/form-data`.
+- Responses get their `schema` in each `produces` media type; headers and parameters get a `schema`; `collectionFormat` becomes `style`/`explode` (`multi` is repeated keys, `csv` comma-separated).
+- `x-nullable: true` is `nullable`, a string `discriminator` the property it names.
+- `host` and `basePath` become a server URL. Routes are the paths without `basePath`: nest the router under it (`Router::new().nest("/v2", router)`) to keep the URLs.
+
+Diagnostics point into the converted document (`/components/schemas/Pet`, not `/definitions/Pet`). For anything the conversion doesn't cover, convert with [swagger2openapi](https://github.com/Mermade/oas-kit) first (`npx swagger2openapi@7.0.8 swagger.yaml --yaml --outfile openapi.yaml`) and review the result.
 
 ## Specs split across files
 
