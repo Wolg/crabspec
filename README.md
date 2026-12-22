@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Wolg/crabspec/actions/workflows/ci.yml/badge.svg)](https://github.com/Wolg/crabspec/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/crabspec.svg)](https://crates.io/crates/crabspec)
 
-**Generate an Axum server from your OpenAPI or TypeSpec spec.**
+**Generate an Axum server that checks requests against your OpenAPI contract.**
 
-crabspec turns an OpenAPI 3.0/3.1 document, or a [TypeSpec](https://typespec.io) design compiled to OpenAPI, into an idiomatic [Axum](https://github.com/tokio-rs/axum) server. The spec is the contract: crabspec generates the routing, parsing, validation and typed responses, and you (or your coding agent) write one plain `async fn` per operation.
+Start with OpenAPI 3.0/3.1 or a [TypeSpec](https://typespec.io) design. crabspec generates an idiomatic [Axum](https://github.com/tokio-rs/axum) server with validated requests, typed responses and authentication hooks. You (or your coding agent) write the business logic, one plain `async fn` per operation. When the API changes, regenerate: the compiler points at every handler the change affects, and anything crabspec can't enforce is reported, not silently dropped.
 
 > **Sam wants $7 trillion for compute. Start by not wasting yours.**
 >
@@ -181,6 +181,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - A bad credential is `401` (with `WWW-Authenticate`) and missing scopes are `403`. A bad token never quietly falls back to anonymous access.
   - Authentication runs before the request body is read.
 - **Start small:**
+  - `--tag pets --operation getUser` generates only those operations and the schemas they use, for migrating a service a part at a time or owning part of a shared spec. `crabspec.json` records the selection, so `check`, `scaffold` and `operations` follow it.
   - `crabspec scaffold` writes a stub for every operation that answers `501`, so a 70-operation API compiles before you've written a handler, and the compiler lists any operation the spec adds later.
   - `crabspec scaffold` writes the handler files you own: a stub per operation, written once and never overwritten.
   - TypeSpec's `Interface_operation` ids become `interface.operation()`, not `foods_api_search`.
@@ -188,7 +189,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 - **Typed responses:**
   - One enum per operation, with variants named after the status, built with constructors (`ok(body)`, `created(body, location)`, `not_found(err)`, `.with_etag(..)` for optional headers) that keep compiling when the spec adds an optional header.
   - Response headers are fields.
-  - Range responses (`4XX`) check the status class.
+  - A range (`4XX`) or `default` response can't send a status another response declares: exact codes win over ranges and ranges over `default`, the order the client reads them in.
 - **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket. `--client-only` generates just the client and its types, without axum ([docs](docs/client.md)).
 - **Observable:** routes keep the spec's parameter names (`/pets/{petId}` in `TraceLayer` and metrics), and every response carries `rt::OperationInfo` with the operation id ([docs](docs/observability.md)).
 - **No overhead:**
@@ -198,6 +199,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
   - Files for tags or schemas removed from the spec are deleted on regeneration (only if they still carry the marker).
   - `crabspec check <dir>` fails CI when the generated code is stale (options come from the `crabspec.json` that `generate` writes).
+  - `crabspec check <dir> --strict --baseline accepted.json` fails CI only on diagnostics you haven't accepted: record them once with `--report accepted.json`. The same problem on another endpoint is new.
 - **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns, the crates you pick with `--format-types`, and `reqwest` with `--client` (with `--client-only`: `reqwest`, `http` and `bytes`, and no `axum`).
 
 ## Status

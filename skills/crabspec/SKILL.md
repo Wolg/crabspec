@@ -112,6 +112,10 @@ crabspec generate openapi.yaml -o src/api --module --strict --report report.json
 
 `--strict` exits 3 and writes nothing. `--report` writes the diagnostics as JSON (also in the `diagnostics` field of `--format json`). All codes: [references/diagnostics.md](references/diagnostics.md).
 
+A project may pass `--baseline <file>` (a committed `--report` file): `--strict` then fails only on diagnostics not in it. A diagnostic you introduced must be fixed in the spec; don't re-record the baseline to hide it unless the user asks.
+
+The generated directory's `crabspec.json` may record `tags` or `operations`: the code covers only those operations. Adding an operation outside them needs `crabspec generate <spec> -o <dir> --tag ...` with the full new selection, then `crabspec scaffold <dir> -o <handlers>`.
+
 ## Exit codes
 
 0 ok, 1 stale (`--check`, `check`), 2 usage (bad flags, flags contradicting `crabspec.json`, unknown code), 3 rejected by `--strict`, 4 invalid input (spec can't be read or parsed), 5 I/O or internal error. The JSON output's `next` field lists actionable next steps.

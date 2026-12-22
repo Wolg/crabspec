@@ -164,7 +164,7 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
     let human = args.format == Format::Human;
     let mut outcome = Outcome::new("operations");
     // A generated directory: its spec, and its real file paths.
-    let (spec_path, file_prefix, kind) = if args.source.is_dir() {
+    let (spec_path, file_prefix, kind, selection) = if args.source.is_dir() {
         let Some(recorded) = manifest::read(&args.source).or_invalid()? else {
             return Err(invalid(format!(
                 "{} has no {}: pass the spec, or a directory `crabspec generate` wrote",
@@ -179,11 +179,23 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
         } else {
             "server"
         };
-        (args.source.join(&recorded.spec), base.to_string(), kind)
+        (
+            args.source.join(&recorded.spec),
+            base.to_string(),
+            kind,
+            recorded.selection(),
+        )
     } else {
-        (args.source.clone(), String::new(), "server")
+        (
+            args.source.clone(),
+            String::new(),
+            "server",
+            crabspec::Selection::default(),
+        )
     };
-    let spec = crabspec::Spec::load(&spec_path).or_invalid()?;
+    let mut spec = crabspec::Spec::load(&spec_path).or_invalid()?;
+    // Only what the directory was generated with.
+    spec.select(&selection).or_invalid()?;
     let all = crabspec::operations_spec(&spec);
     let tag_of = |op: &crabspec::OperationInfo| op.tag.clone().unwrap_or_else(|| op.module.clone());
     let mut selected: Vec<&crabspec::OperationInfo> = all.iter().collect();

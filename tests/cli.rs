@@ -1342,3 +1342,225 @@ fn human_dry_run_paths_are_short() {
     let summary = line.split_once(": ").unwrap().1;
     assert!(!summary.contains(dir.to_str().unwrap()), "{summary}");
 }
+
+#[test]
+fn a_tag_selection_is_recorded_and_every_command_follows_it() {
+    let dir = scratch("select");
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/client.yaml");
+    // An unknown tag fails before anything is written.
+    let output = crabspec(&dir, &["generate", spec, "-o", "none", "--tag", "nope"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("tags: account, events, items"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!dir.join("none").exists());
+
+    let output = crabspec(
+        &dir,
+        &["generate", spec, "-o", "api", "--module", "--tag", "Items"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let api = dir.join("api");
+    assert!(api.join("server/items.rs").exists());
+    assert!(!api.join("server/account.rs").exists() && !api.join("server/events.rs").exists());
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(api.join("crabspec.json")).unwrap()).unwrap();
+    assert_eq!(manifest["options"]["tags"], serde_json::json!(["Items"]));
+    assert!(manifest["options"].get("operations").is_none());
+    let agents = std::fs::read_to_string(api.join("AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("stubs for just the operations generated here"),
+        "{agents}"
+    );
+
+    // `check` and `generate -o` replay it; another selection must be spelled out in full.
+    let output = crabspec(&dir, &["check", "api"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let output = crabspec(&dir, &["generate", "-o", "api", "--tag", "events"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let output = crabspec(&dir, &["generate", "-o", "api", "--tag", "Items"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // `operations` and `scaffold` on the directory see only the selected operations.
+    let output = crabspec(&dir, &["operations", "api", "--format", "json"]);
+    let json = stdout_json(&output);
+    let ops = json["operations"].as_array().unwrap();
+    assert!(!ops.is_empty());
+    assert!(ops.iter().all(|op| op["tag"] == "items"), "{json}");
+    let output = crabspec(&dir, &["scaffold", "api", "-o", "handlers"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(dir.join("handlers/items.rs").exists());
+    assert!(!dir.join("handlers/account.rs").exists());
+    let output = crabspec(&dir, &["scaffold", "api", "-o", "h2", "--tag", "events"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+
+    // Dropping the selection (spec and options again) brings back the rest.
+    let output = crabspec(&dir, &["generate", spec, "-o", "api", "--module"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(api.join("server/account.rs").exists());
+    let manifest = std::fs::read_to_string(api.join("crabspec.json")).unwrap();
+    assert!(!manifest.contains("\"tags\""), "{manifest}");
+}
+
+#[test]
+fn a_baseline_lets_strict_fail_only_on_new_diagnostics() {
+    let dir = scratch("baseline");
+    std::fs::write(dir.join("lossy.yaml"), LOSSY).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--report",
+            "baseline.json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    // Everything accepted: strict passes, and the warnings say so.
+    let output = crabspec(
+        &dir,
+        &["check", "api", "--strict", "--baseline", "baseline.json"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("warning (baselined):"),
+        "{}",
+        stderr(&output)
+    );
+
+    // The same keyword on another schema is new, though its code is in the baseline.
+    let worse = LOSSY.to_string()
+        + "    Crate:\n      type: object\n      properties: {name: {type: string}}\n      minProperties: 2\n";
+    std::fs::write(dir.join("lossy.yaml"), &worse).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--strict",
+            "--baseline",
+            "baseline.json",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["baseline"]["new"], 1, "{json}");
+    assert_eq!(json["baseline"]["resolved"], 0, "{json}");
+    let new: Vec<&serde_json::Value> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["baselined"] == false)
+        .collect();
+    assert_eq!(new.len(), 1);
+    assert!(
+        new[0]["pointer"].as_str().unwrap().contains("Crate"),
+        "{json}"
+    );
+
+    // A fixed problem: reported as resolved, with a hint to re-record.
+    let fixed = LOSSY.replace("      minProperties: 1\n", "");
+    std::fs::write(dir.join("lossy.yaml"), fixed).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "lossy.yaml",
+            "-o",
+            "api",
+            "--strict",
+            "--baseline",
+            "baseline.json",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json = stdout_json(&output);
+    assert_eq!(json["baseline"]["resolved"], 1, "{json}");
+    assert!(json["next"].to_string().contains("re-record"), "{json}");
+
+    // Not a report: invalid input.
+    std::fs::write(dir.join("bad.json"), "{}").unwrap();
+    let output = crabspec(&dir, &["check", "api", "--baseline", "bad.json"]);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+}
+
+/// A handlers manifest for the whole spec works with a scaffold of part of it.
+#[test]
+fn a_selected_scaffold_accepts_a_whole_spec_handlers_manifest() {
+    let dir = scratch("select-handlers");
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    for file in ["todos.yaml", "todos.handlers.yaml"] {
+        std::fs::copy(format!("{fixtures}/{file}"), dir.join(file)).unwrap();
+    }
+    let output = crabspec(
+        &dir,
+        &[
+            "scaffold",
+            "todos.yaml",
+            "-o",
+            "handlers",
+            "--handlers",
+            "todos.handlers.yaml",
+            "--tag",
+            "labels",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(dir.join("handlers/labels.rs").exists());
+    assert!(!dir.join("handlers/todos.rs").exists());
+    // `handlers` generates bodies for the selected operations only.
+    let output = crabspec(
+        &dir,
+        &[
+            "handlers",
+            "--manifest",
+            "todos.handlers.yaml",
+            "--tag",
+            "labels",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let memory = dir.join("src/memory");
+    let generated: String = std::fs::read_dir(&memory)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(
+        generated.contains("Label") && !generated.contains("Todo"),
+        "{generated}"
+    );
+    // A name the spec doesn't have at all is still an error.
+    let manifest = std::fs::read_to_string(dir.join("todos.handlers.yaml")).unwrap()
+        + "  noSuchOperation: { mode: custom }\n";
+    std::fs::write(dir.join("todos.handlers.yaml"), manifest).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "scaffold",
+            "todos.yaml",
+            "-o",
+            "h2",
+            "--handlers",
+            "todos.handlers.yaml",
+            "--tag",
+            "labels",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("noSuchOperation"),
+        "{}",
+        stderr(&output)
+    );
+}

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 — 2026-12-22
+
+### Added
+- Selective generation: `--tag <TAG>` and `--operation <ID>` (both repeatable; an operation either picks is generated) on `generate` and `scaffold`. The spec is cut down, before anything is generated, to those operations and the components they reach (`$ref`s, discriminator mappings, schemas extending a polymorphic base, the security schemes they name), so models, routes, the client, `AGENTS.md` and diagnostics cover only that part. A tag matches any of an operation's tags or the module its trait is generated in (untagged operations also match `default`), case ignored; an id is an operationId or Rust method name. Unknown tags or ids are a usage error (exit 2) listing the valid ones, before anything is written. The selection is recorded in `crabspec.json` (`options.tags`, `options.operations`, only when given), so `crabspec check`, `generate -o`, `operations <dir>` and the new `scaffold <dir>` follow it. See [Generating part of a spec](docs/cli.md#generating-part-of-a-spec). Library: `Spec::select`, `crabspec::Selection`.
+- `crabspec scaffold <dir>`: given a generated directory instead of a spec, scaffolds with its spec and selection. `scaffold` and `handlers` also take `--tag`/`--operation`; a handlers manifest for the whole spec then skips the operations left out.
+- Diagnostic baselines: `--baseline <FILE>` on `generate` and `check` takes a file `--report` wrote. With `--strict`, only diagnostics not in it fail. A diagnostic matches an entry only with the same code, impact, file, pointer and message, each entry once, so the same problem on another endpoint, in another file or with a worse impact is new. The JSON output marks each diagnostic `baselined` and counts `accepted`, `new` and `resolved` entries; human output prints `warning (baselined):`. See [Accepting known diagnostics](docs/cli.md#accepting-known-diagnostics).
+
+### Fixed
+- A range (`4XX`) or `default` response could be sent with a status another response of the operation declares: `Other { status: 200, .. }` next to a declared `200` went out as a `200` with the error body, which the generated client (and any client matching exact codes first) then failed to parse. The server now applies the client's precedence (exact codes, then ranges, then `default`) and sends an empty `500` for a status that belongs to another response, as it already did for a status outside a range. A range response with a status outside its range now gets an empty `500` too, instead of a `500` carrying the body.
+
+### Changed
+- `pattern-unsupported` and `multiple-of-invalid`, reported once per pattern or divisor, name the places that use it (the first ten), such as `in Pet.name, Owner.name`, so a baseline that accepted it doesn't also accept a new place.
+- README: leads with contract checking; documents selective generation and baselines.
+
 ## 0.5.0 — 2026-12-18
 
 ### Added

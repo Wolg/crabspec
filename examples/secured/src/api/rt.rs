@@ -2036,10 +2036,15 @@ pub fn set_header(response: &mut Response, name: &'static str, value: &dyn fmt::
     }
 }
 
-/// Guards range responses such as `4XX`: a status outside the declared class becomes a 500.
+/// The status a range (`4XX`, `class` 4) or `default` (`class` 0) response may send: inside its
+/// class, and not one of the operation's exact codes or (for `default`) its ranges, since a client
+/// would read those back as the other response. `None` means the handler picked a status that
+/// belongs to another response.
 #[doc(hidden)]
-pub fn in_class(status: StatusCode, class: u16) -> StatusCode {
-    if status.as_u16() / 100 == class { status } else { StatusCode::INTERNAL_SERVER_ERROR }
+pub fn declared_status(status: StatusCode, class: u16, exact: &[u16], ranges: &[u16]) -> Option<StatusCode> {
+    let code = status.as_u16();
+    let inside = class == 0 || code / 100 == class;
+    (inside && !exact.contains(&code) && !ranges.contains(&(code / 100))).then_some(status)
 }
 
 /// A path parameter captured as `name`, with the literal text around it in its segment

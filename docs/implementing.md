@@ -161,7 +161,7 @@ pub enum DeleteResponse {
 
 - A response with a JSON body carries it; a response without one is a unit variant.
 - Response headers in the spec become fields next to `body`; optional headers are `Option`.
-- `default` becomes `Other { status, body }`, and ranges like `4XX` become `ClientError { status, ... }`: you pick the status. A status outside the range is sent as `500` instead.
+- `default` becomes `Other { status, body }`, and ranges like `4XX` become `ClientError { status, ... }`: you pick the status. It must be one a client reads back as that response: inside the range, and not a status another response declares (exact codes win over ranges, and ranges over `default`, as in the client). Otherwise an empty `500` is sent instead: `Other { status: StatusCode::OK, .. }` next to a declared `200` would make clients parse the error as the `200` body.
 - Non-JSON responses (files, server-sent events) carry a raw `axum::body::Body`.
 
 Because the enum only has the statuses the spec defines, a successful return can't use an undocumented status: it doesn't compile. (The error path below can return any status.)
