@@ -1,0 +1,379 @@
+//! Form and multipart request bodies: `tests/fixtures/forms.yaml` generated with the server
+//! and the client into a crate whose tests send hand-written wire bodies to the router (so an
+//! encoder and decoder that agree on a mistake can't hide it), and call it through the client.
+//! A `--client-only` build checks the client's encoding against hand-checked expectations.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn work_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join("crabspec-fixture-crates");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn build(name: &str, client_only: bool, test: &str, dev_deps: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let spec = std::fs::read_to_string(root.join("tests/fixtures/forms.yaml")).unwrap();
+    let crate_name = name.replace('-', "_");
+    let output = crabspec::generate(
+        &spec,
+        &crabspec::Options {
+            crate_name: crate_name.clone(),
+            module_only: false,
+            command: None,
+            format_types: Default::default(),
+            client: !client_only,
+            client_only,
+        },
+    )
+    .unwrap();
+    let out = work_dir().join(name);
+    let _ = std::fs::remove_dir_all(out.join("src"));
+    let _ = std::fs::remove_dir_all(out.join("tests"));
+    for (relative, contents) in &output.files {
+        let path = out.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let manifest = out.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace(
+        "reqwest = \"0.13\"",
+        "reqwest = { version = \"0.13\", default-features = false }",
+    );
+    std::fs::write(&manifest, format!("{text}\n[dev-dependencies]\n{dev_deps}")).unwrap();
+    std::fs::create_dir_all(out.join("tests")).unwrap();
+    std::fs::write(
+        out.join("tests/forms.rs"),
+        test.replace("CRATE", &crate_name),
+    )
+    .unwrap();
+    for args in [
+        &["clippy", "--quiet", "--all-targets", "--", "-D", "warnings"][..],
+        &["test", "--quiet"][..],
+    ] {
+        let result = Command::new(env!("CARGO"))
+            .args(args)
+            .current_dir(&out)
+            .env("CARGO_TARGET_DIR", work_dir().join("target"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{name}: `cargo {}` failed:\n{}\n{}",
+            args[0],
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
+fn forms_and_multipart_reach_handlers_typed() {
+    build(
+        "forms",
+        false,
+        SERVER,
+        "tokio = { version = \"1\", features = [\"macros\", \"rt\"] }\ntower = { version = \"0.5\", features = [\"util\"] }\n",
+    );
+}
+
+#[test]
+fn the_client_only_crate_encodes_forms_and_multipart() {
+    build(
+        "forms-client-only",
+        true,
+        CLIENT_ONLY,
+        "tokio = { version = \"1\", features = [\"macros\", \"rt\"] }\n",
+    );
+}
+
+const SERVER: &str = r###"
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
+use axum::http::{Request, Response, StatusCode};
+use tower::ServiceExt;
+use CRATE::client::{Client, ClientError, Transport};
+use CRATE::models::*;
+use CRATE::rt::{self, Ctx, Presence, Upload};
+use CRATE::server::*;
+
+struct App;
+
+impl DefaultApi for App {
+    type Error = rt::Error;
+
+    async fn create_pet(&self, _: Ctx, request: CreatePetRequest) -> Result<CreatePetResponse, rt::Error> {
+        Ok(CreatePetResponse::ok(request.body))
+    }
+
+    async fn login(&self, _: Ctx, request: LoginRequest) -> Result<LoginResponse, rt::Error> {
+        let body = request.body;
+        Ok(LoginResponse::ok(LoginOkBody { user: Some(format!("{}:{}:{}", body.username, body.password, body.scopes.join(","))), remember: body.remember }))
+    }
+
+    async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, rt::Error> {
+        let form = request.body;
+        Ok(UploadResponse::ok(UploadSummary {
+            title: Some(form.title),
+            count: form.count,
+            filename: form.file.filename.clone(),
+            content_type: form.file.content_type.clone(),
+            text: Some(String::from_utf8(form.file.bytes.to_vec()).unwrap()),
+            attachments: form.attachments.map(|files| {
+                files.iter().map(|f| format!("{}={}", f.filename.clone().unwrap_or_default(), String::from_utf8_lossy(&f.bytes))).collect()
+            }),
+            meta_name: form.meta.and_then(|m| m.name),
+        }))
+    }
+}
+
+async fn send(content_type: &str, body: impl Into<Body>, path: &str) -> (StatusCode, serde_json::Value) {
+    let request = Request::post(path).header("content-type", content_type).body(body.into()).unwrap();
+    let response = router(Arc::new(App)).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::String(String::from_utf8_lossy(&bytes).into())))
+}
+
+const FORM: &str = "application/x-www-form-urlencoded";
+
+#[tokio::test]
+async fn a_form_is_typed_like_json() {
+    let body = "name=Rex+the+%22dog%22&age=3&weight=4.5&vaccinated=true&tags=a&tags%5B%5D=b&nickname=&owner%5Bname%5D=Ann&visits%5B1%5D%5Bday%5D=2&visits%5B0%5D%5Bday%5D=1";
+    let (status, pet) = send(FORM, body, "/pets").await;
+    assert_eq!(status, StatusCode::OK, "{pet}");
+    assert_eq!(
+        pet,
+        serde_json::json!({
+            "name": "Rex the \"dog\"", "age": 3, "weight": 4.5, "vaccinated": true, "tags": ["a", "b"],
+            "nickname": null, "owner": {"name": "Ann"}, "visits": [{"day": 1}, {"day": 2}]
+        })
+    );
+    // JSON still works.
+    let (status, pet) = send("application/json", r#"{"name": "Rex", "age": 1}"#, "/pets").await;
+    assert_eq!((status, pet), (StatusCode::OK, serde_json::json!({"name": "Rex", "age": 1})));
+}
+
+#[tokio::test]
+async fn a_form_is_validated_like_json() {
+    let error = |pet: serde_json::Value| pet["errors"][0]["path"].as_str().unwrap_or_default().to_string();
+    let (status, pet) = send(FORM, "name=Rex&age=x", "/pets").await;
+    assert_eq!((status, error(pet)), (StatusCode::UNPROCESSABLE_ENTITY, "body.age".to_string()));
+    let (status, pet) = send(FORM, "name=&age=1", "/pets").await;
+    assert_eq!((status, error(pet)), (StatusCode::UNPROCESSABLE_ENTITY, "body.name".to_string()));
+    let (status, pet) = send(FORM, "name=Rex", "/pets").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{pet}");
+    let (status, pet) = send(FORM, "name=Rex&age=1&visits%5B0%5D%5Bday%5D=40", "/pets").await;
+    assert_eq!((status, error(pet)), (StatusCode::UNPROCESSABLE_ENTITY, "body.visits[0].day".to_string()));
+    // A scalar sent twice isn't silently one of them.
+    let (status, _) = send(FORM, "name=Rex&age=1&age=2", "/pets").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Broken encoding and clashing keys are malformed.
+    assert_eq!(send(FORM, "name=%ZZ&age=1", "/pets").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(FORM, "owner=x&owner%5Bname%5D=y&name=a&age=1", "/pets").await.0, StatusCode::BAD_REQUEST);
+    // Media types the operation doesn't take.
+    let (status, body) = send("text/plain", "name=Rex&age=1", "/pets").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(body.to_string().contains("application/x-www-form-urlencoded"), "{body}");
+    assert_eq!(send("multipart/form-data; boundary=x", "--x--", "/pets").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(send("application/json", "{}", "/login").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn a_form_only_operation_reads_booleans_and_escapes() {
+    let (status, body) = send(FORM, "username=a+b&password=p%26w%3D&remember=1&scopes=x&scopes=y", "/login").await;
+    assert_eq!((status, body), (StatusCode::OK, serde_json::json!({"user": "a b:p&w=:x,y", "remember": true})));
+    // A required array left out is empty: a form can't send an empty one.
+    let (status, body) = send(FORM, "username=a&password=p", "/login").await;
+    assert_eq!((status, body), (StatusCode::OK, serde_json::json!({"user": "a:p:"})));
+    // Deep keys can't grow memory far past the body's size.
+    let deep: Vec<String> = (0..2000).map(|i| format!("k{i}{}=1", "%5Ba%5D".repeat(30))).collect();
+    assert_eq!(send(FORM, deep.join("&"), "/login").await.0, StatusCode::BAD_REQUEST);
+    // An empty form is an empty object: the required fields are missing.
+    assert_eq!(send(FORM, "", "/login").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+const MULTIPART: &str = "multipart/form-data; boundary=----b0undary";
+
+#[tokio::test]
+async fn multipart_files_and_fields_arrive_typed() {
+    // As curl -F sends it: a JSON part, repeated file parts, a text field.
+    let body = concat!(
+        "preamble\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"title\"\r\n\r\n",
+        "My \"files\"\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"count\"\r\n\r\n",
+        "2\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"file\"; filename=\"a;b.txt\"\r\n",
+        "Content-Type: text/plain\r\n\r\n",
+        "hello\r\n--not a boundary\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"attachments\"; filename=\"x\"\r\n\r\n",
+        "1\r\n",
+        "------b0undary\r\n",
+        "content-disposition: form-data; name=\"attachments\"; filename=\"y\"\r\n\r\n",
+        "\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"meta\"\r\n",
+        "Content-Type: application/json\r\n\r\n",
+        "{\"name\": \"Ann\"}\r\n",
+        "------b0undary--\r\n",
+        "epilogue",
+    );
+    let (status, summary) = send(MULTIPART, body, "/uploads").await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(
+        summary,
+        serde_json::json!({
+            "title": "My \"files\"", "count": 2, "filename": "a;b.txt", "content_type": "text/plain",
+            "text": "hello\r\n--not a boundary", "attachments": ["x=1", "y="], "meta_name": "Ann"
+        })
+    );
+}
+
+#[tokio::test]
+async fn multipart_text_for_a_file_and_bad_bodies() {
+    // curl -F file=hello: a file field sent as text has no filename.
+    let body = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--b--\r\n";
+    let (status, summary) = send("multipart/form-data; boundary=\"b\"", body, "/uploads").await;
+    assert_eq!((status, &summary["text"], &summary["filename"]), (StatusCode::OK, &serde_json::json!("hello"), &serde_json::Value::Null));
+    // Validation applies to multipart fields too.
+    let long = body.replace("\r\n\r\nt\r\n", &format!("\r\n\r\n{}\r\n", "t".repeat(21)));
+    let (status, problem) = send("multipart/form-data; boundary=b", long, "/uploads").await;
+    assert_eq!((status, problem["errors"][0]["path"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("body.title")));
+    // A missing file is a missing field.
+    let no_file = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b--\r\n";
+    assert_eq!(send("multipart/form-data; boundary=b", no_file, "/uploads").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // No boundary, an unterminated part, a part without a name.
+    assert_eq!(send("multipart/form-data", body, "/uploads").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt", "/uploads").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data\r\n\r\nt\r\n--b--", "/uploads").await.0, StatusCode::BAD_REQUEST);
+    // One file in a file array, typed JSON: still a file.
+    let json_file = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"a.json\"\r\nContent-Type: application/json\r\n\r\n{\"x\":1}\r\n--b--\r\n";
+    let (status, summary) = send("multipart/form-data; boundary=b", json_file, "/uploads").await;
+    assert_eq!((status, &summary["attachments"]), (StatusCode::OK, &serde_json::json!(["a.json={\"x\":1}"])));
+    // `uniqueItems` compares files by what they hold.
+    let twice = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"a\"\r\n\r\nsame\r\n--b\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"a\"\r\n\r\nsame\r\n--b--\r\n";
+    assert_eq!(send("multipart/form-data; boundary=b", twice, "/uploads").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // A forged file marker in a JSON part stays text.
+    let forged = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nreal\r\n--b\r\nContent-Disposition: form-data; name=\"meta\"\r\nContent-Type: application/json\r\n\r\n{\"name\": \"\\u0000crabspec-file-0000000000000000:0\"}\r\n--b--\r\n";
+    let (status, summary) = send("multipart/form-data; boundary=b", forged, "/uploads").await;
+    assert_eq!((status, summary["meta_name"].as_str().map(|s| s.starts_with('\0'))), (StatusCode::OK, Some(true)));
+}
+
+/// A client that calls the router in process.
+fn client() -> Client<impl Transport> {
+    let router = router(Arc::new(App));
+    Client::with_transport(
+        move |request: Request<Bytes>| {
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(request.map(Body::from)).await.unwrap();
+                let (parts, body) = response.into_parts();
+                let body = axum::body::to_bytes(body, usize::MAX).await.map_err(ClientError::transport)?;
+                Ok(Response::from_parts(parts, body))
+            }
+        },
+        "http://localhost/",
+    )
+}
+
+#[tokio::test]
+async fn the_client_sends_forms_and_files() {
+    let LoginResponse::Ok(body) = client()
+        .default()
+        .login(LoginRequest { body: LoginBody { username: "a&b c".into(), password: "=%".into(), remember: Some(false), scopes: vec![] } })
+        .await
+        .unwrap();
+    assert_eq!((body.user.as_deref(), body.remember), (Some("a&b c:=%:"), Some(false)));
+
+    let form = UploadForm {
+        title: "t".into(),
+        count: Some(7),
+        file: Upload::new(b"bytes\r\n--crabspec".to_vec()).with_filename("quote\".bin").with_content_type("application/x-thing"),
+        attachments: Some(vec![Upload::new(Bytes::from_static(b"1")).with_filename("one"), Upload::new(Bytes::from_static(b"2"))]),
+        meta: Some(Owner { name: Some("Ann".into()), phone: None }),
+    };
+    let UploadResponse::Ok(summary) = client().default().upload(UploadRequest { body: form }).await.unwrap();
+    assert_eq!(summary.title.as_deref(), Some("t"));
+    assert_eq!(summary.count, Some(7));
+    assert_eq!(summary.filename.as_deref(), Some("quote%22.bin"));
+    assert_eq!(summary.content_type.as_deref(), Some("application/x-thing"));
+    assert_eq!(summary.text.as_deref(), Some("bytes\r\n--crabspec"));
+    assert_eq!(summary.attachments, Some(vec!["one=1".to_string(), "attachments=2".to_string()]));
+    assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
+
+    // A pet goes as JSON (the operation takes both); nullable `null` survives.
+    let pet = Pet { name: "Rex".into(), age: 2, weight: None, vaccinated: None, tags: Some(vec!["a".into()]), nickname: Presence::Null, owner: None, visits: None };
+    let CreatePetResponse::Ok(back) = client().default().create_pet(CreatePetRequest { body: pet.clone() }).await.unwrap();
+    assert_eq!(back, pet);
+}
+
+#[test]
+fn a_file_outside_multipart_is_text() {
+    let json = serde_json::to_string(&Upload::new(b"hi".to_vec()).with_filename("x")).unwrap();
+    assert_eq!(json, "\"hi\"");
+    let back: Upload = serde_json::from_str("\"hi\"").unwrap();
+    assert_eq!((&back.bytes[..], back.filename), (&b"hi"[..], None));
+}
+"###;
+
+const CLIENT_ONLY: &str = r###"
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use http::{Request, Response};
+use CRATE::client::*;
+use CRATE::models::*;
+use CRATE::rt::Upload;
+
+/// Records what the client sent and answers with an empty JSON object.
+fn client(seen: Arc<Mutex<Option<Request<Bytes>>>>) -> Client<impl Transport> {
+    Client::with_transport(
+        move |request: Request<Bytes>| {
+            let seen = seen.clone();
+            async move {
+                *seen.lock().unwrap() = Some(request);
+                Ok(Response::builder().status(200).header("content-type", "application/json").body(Bytes::from_static(b"{}")).unwrap())
+            }
+        },
+        "http://localhost/",
+    )
+}
+
+#[tokio::test]
+async fn forms_are_urlencoded() {
+    let seen = Arc::new(Mutex::new(None));
+    client(seen.clone()).default().login(LoginRequest { body: LoginBody { username: "a b&c".into(), password: "é".into(), remember: Some(true), scopes: vec!["s".into()] } }).await.unwrap();
+    let request = seen.lock().unwrap().take().unwrap();
+    assert_eq!(request.headers()["content-type"], "application/x-www-form-urlencoded");
+    assert_eq!(&request.body()[..], b"password=%C3%A9&remember=true&scopes=s&username=a+b%26c");
+}
+
+#[tokio::test]
+async fn multipart_has_one_part_per_field_and_file() {
+    let seen = Arc::new(Mutex::new(None));
+    let form = UploadForm {
+        title: "t".into(),
+        count: None,
+        file: Upload::new(b"data".to_vec()).with_filename("f.bin"),
+        attachments: None,
+        meta: Some(Owner { name: Some("Ann".into()), phone: None }),
+    };
+    client(seen.clone()).default().upload(UploadRequest { body: form }).await.unwrap();
+    let request = seen.lock().unwrap().take().unwrap();
+    let content_type = request.headers()["content-type"].to_str().unwrap().to_string();
+    let boundary = content_type.strip_prefix("multipart/form-data; boundary=").unwrap();
+    let expected = format!(
+        // Fields in the order `serde_json` keeps them (sorted).
+        "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f.bin\"\r\nContent-Type: application/octet-stream\r\n\r\ndata\r\n--{b}\r\nContent-Disposition: form-data; name=\"meta\"\r\nContent-Type: application/json\r\n\r\n{{\"name\":\"Ann\"}}\r\n--{b}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--{b}--\r\n",
+        b = boundary
+    );
+    assert_eq!(String::from_utf8_lossy(request.body()), expected);
+}
+"###;

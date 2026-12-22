@@ -684,6 +684,15 @@ fn one_of_accepts_exactly_one_variant() {
     let lenient = validation_extras::rt::lenient_unions(|| serde_json::from_str::<EitherKey>(r#"{"a": "x", "b": "y"}"#));
     assert!(lenient.is_ok());
     assert!(serde_json::from_str::<EitherKey>(r#"{"a": "x", "b": "y"}"#).is_err());
+    // Four unions deep, past the depth where variants stop being validated.
+    assert!(body::<Nest1>("[[[1.5]]]").is_ok());
+    assert_eq!(rejected_shape::<Nest1>("[[[1]]]").0, 422);
+}
+
+#[test]
+fn binary_text_with_a_length_is_checked() {
+    assert!(body::<BinaryText>(r#"{"b": "abc"}"#).is_ok());
+    assert_eq!(rejected::<BinaryText>(r#"{"b": "abcd"}"#).1, "body.b");
 }
 
 #[test]
@@ -693,6 +702,9 @@ fn all_of_intersects_redefined_properties() {
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abcdef"}"#).1, "body.name");
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": -1}"#).1, "body.score");
     assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": 11}"#).1, "body.score");
+    assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
+    assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
+    assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");
 }
 
 // ---------------------------------------------------------------- uniqueItems

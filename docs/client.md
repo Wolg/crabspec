@@ -65,8 +65,10 @@ Every parameter is written the way the generated server reads it, so a request t
 | Query objects | `deepObject` as `filter[status]=paid`, exploded `form` as top-level keys (`status=paid`), `form` with `explode: false` as `filter=status,paid`. `null` properties are left out; array properties repeat the key. |
 | Headers | As text; arrays comma-separated. |
 | Cookies | One `Cookie` header, `name=value` pairs, values as they are. |
-| JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. |
-| Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). For `multipart/form-data` you build the body; its boundary isn't known to crabspec. |
+| JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. An operation that takes JSON and a form is called with JSON. |
+| Forms | For an operation that takes `application/x-www-form-urlencoded` and not JSON: properties as fields, arrays as repeated fields, nested objects with brackets (`owner[name]=Ann`, `visits[0][day]=1`), `null` left out. |
+| Multipart | For an operation that takes only `multipart/form-data`: a part per property, an `rt::Upload` as a file part (its `filename`, else the property's name, and its `content_type`, else `application/octet-stream`), arrays as repeated parts, objects as `application/json` parts. Build a file with `rt::Upload::new(bytes).with_filename("a.png").with_content_type("image/png")`. |
+| Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). |
 
 HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.
 

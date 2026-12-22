@@ -299,6 +299,47 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
     }
 }
 
+/// The runtime for files ([`ir::Ty::Upload`]) and multipart bodies.
+const RUNTIME_UPLOAD: &str = include_str!("runtime/upload.rs");
+
+/// The server's form and multipart decoding.
+const RUNTIME_FORMS_SERVER: &str = include_str!("runtime/forms_server.rs");
+
+/// Whether a body is accepted as a form or as multipart.
+fn uses_forms(api: &ir::Api) -> bool {
+    api.operations
+        .iter()
+        .filter_map(|op| op.body.as_ref())
+        .any(|b| b.media.form || b.media.multipart)
+}
+
+/// Whether a type anywhere is a file.
+fn uses_files(api: &ir::Api) -> bool {
+    fn has(ty: &ir::Ty) -> bool {
+        match ty {
+            ir::Ty::Upload => true,
+            ir::Ty::Vec(inner) | ir::Ty::Map(inner) | ir::Ty::Nullable(inner) => has(inner),
+            _ => false,
+        }
+    }
+    let models = api.models.values().any(|m| match &m.kind {
+        ir::ModelKind::Struct {
+            fields, additional, ..
+        } => fields.iter().any(|f| has(&f.ty)) || additional.as_ref().is_some_and(has),
+        ir::ModelKind::Untagged { variants, .. } => variants.iter().any(|v| has(&v.ty)),
+        ir::ModelKind::Alias(ty) | ir::ModelKind::Newtype(ty) => has(ty),
+        _ => false,
+    });
+    let operations = api.operations.iter().any(|op| {
+        matches!(op.body.as_ref().map(|b| &b.kind), Some(ir::BodyKind::Json(ty)) if has(ty))
+            || op
+                .responses
+                .iter()
+                .any(|r| matches!(&r.body, Some(ir::BodyKind::Json(ty)) if has(ty)))
+    });
+    models || operations
+}
+
 /// Whether generated code needs the `regex` crate.
 fn uses_patterns(api: &ir::Api) -> bool {
     fn any(c: &ir::Constraints) -> bool {
@@ -317,10 +358,30 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
 pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let api = lower_spec(spec, options.format_types);
     let client = options.client || options.client_only;
-    let runtime = if options.client_only {
-        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}")
+    let forms = uses_forms(&api);
+    let upload = if forms || uses_files(&api) {
+        // `Bytes` is axum's re-export with the server, the `bytes` crate without.
+        let bytes = if options.client_only {
+            "bytes"
+        } else {
+            "axum::body"
+        };
+        // (`crabspec_bytes::Bytes` stands for it in `upload.rs`.)
+        RUNTIME_UPLOAD.replace("crabspec_bytes", bytes)
     } else {
-        format!("{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}")
+        String::new()
+    };
+    let forms_server = if forms && !options.client_only {
+        RUNTIME_FORMS_SERVER
+    } else {
+        ""
+    };
+    let runtime = if options.client_only {
+        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}")
+    } else {
+        format!(
+            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{forms_server}"
+        )
     };
     let mut files = vec![("rt.rs".to_string(), runtime)];
     let format_arg = options.format_types.to_arg();
@@ -344,7 +405,9 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
         for (name, tokens) in emit_client::client_files(&api, options.client_only) {
             let path = format!("client/{name}");
             let code = format_tokens(tokens).with_context(|| format!("formatting {path}"))?;
-            let runtime = if name == "mod.rs" {
+            let runtime = if name == "mod.rs" && forms {
+                format!("\n{}{}", emit_client::RUNTIME, emit_client::RUNTIME_FORMS)
+            } else if name == "mod.rs" {
                 format!("\n{}", emit_client::RUNTIME)
             } else {
                 String::new()

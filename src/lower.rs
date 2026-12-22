@@ -434,6 +434,7 @@ impl<'a> Lowerer<'a> {
                     Ty::Map(_) => "Object".into(),
                     Ty::Nullable(_) => "Nullable".into(),
                     Ty::Json => "Any".into(),
+                    Ty::Upload => "File".into(),
                     Ty::Format(f) => match f.format() {
                         StringFormat::DateTime => "DateTime",
                         StringFormat::Date => "Date",
@@ -685,7 +686,7 @@ impl<'a> Lowerer<'a> {
                     continue;
                 }
                 constraints.merge(extra);
-                nullable &= earlier_nullable || get_ref(&resolved).is_some();
+                nullable &= earlier_nullable || self.ref_nullable(&resolved, 0);
             }
             fields.push(Field {
                 ident: unique(&snake(&wire), &mut idents),
@@ -713,6 +714,17 @@ impl<'a> Lowerer<'a> {
             additional,
             additional_constraints,
             extra_keys,
+        }
+    }
+
+    /// Whether the schema a `$ref` (chain) points to allows `null`.
+    fn ref_nullable(&self, s: &Value, depth: usize) -> bool {
+        match get_ref(s).and_then(ref_pointer) {
+            Some(target) if depth < 16 => {
+                let (target, nullable) = strip_null(self.resolve(target));
+                nullable || self.ref_nullable(&target, depth + 1)
+            }
+            _ => false,
         }
     }
 
@@ -868,6 +880,19 @@ impl<'a> Lowerer<'a> {
         hint: &str,
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
+        let file = str_field(s, "format") == Some("binary")
+            || (s.get("contentEncoding").is_none()
+                && str_field(s, "contentMediaType").is_some_and(|m| {
+                    let m = m.split(';').next().unwrap_or_default().trim();
+                    !(m == "application/json" || m.ends_with("+json") || m.starts_with("text/"))
+                }));
+        // Lengths and patterns are about text: a schema with them stays a checked `String`.
+        let text_rules = ["minLength", "maxLength", "pattern"]
+            .iter()
+            .any(|k| s.get(*k).is_some());
+        if file && !text_rules && matches!(str_field(s, "type"), Some("string") | None) {
+            return (Ty::Upload, false, Constraints::default());
+        }
         let ty = match str_field(s, "type") {
             // A format with a Rust type (`--format-types`), unless the schema also constrains
             // the text: lengths and patterns apply to what was sent, which the type doesn't keep.

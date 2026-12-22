@@ -18,6 +18,9 @@ use crate::shape::{method_ident, models_prefix, request_name, response_name};
 /// The client's runtime, appended to `client/mod.rs`.
 pub const RUNTIME: &str = include_str!("runtime/client.rs");
 
+/// The client's form and multipart encoding, for APIs with such bodies.
+pub const RUNTIME_FORMS: &str = include_str!("runtime/client_forms.rs");
+
 /// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
 /// one file per tag.
 ///
@@ -367,12 +370,20 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
     });
     let body = op.body.as_ref().map(|b| match &b.kind {
         BodyKind::Json(ty) => {
+            // JSON when the operation takes it, else a form, else multipart.
+            let encode = if b.media.json {
+                quote!(json)
+            } else if b.media.form {
+                quote!(form)
+            } else {
+                quote!(multipart)
+            };
             if b.required {
                 let value = arg(ty, models, quote!(&request.body));
-                quote!(call.json(#value)?;)
+                quote!(call.#encode(#value)?;)
             } else {
                 let value = arg(ty, models, quote!(body));
-                quote!(if let Some(body) = &request.body { call.json(#value)?; })
+                quote!(if let Some(body) = &request.body { call.#encode(#value)?; })
             }
         }
         BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),

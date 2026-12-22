@@ -140,6 +140,14 @@ pub const CODES: &[CodeInfo] = &[
         example: "head:\n  responses:\n    '200': {description: exists}",
     },
     CodeInfo {
+        code: "media-type-ignored",
+        impacts: REJECTS,
+        title: "A request body media type that isn't accepted",
+        cause: "A request body is decoded from JSON, `application/x-www-form-urlencoded` and `multipart/form-data`, under one schema: the first of those the spec lists types it. Other media types (XML, plain text, ...), and those three with another schema, are answered with `415`.",
+        fix: "Give the media types the same schema, or remove the ones you don't serve. For raw bytes, list that media type alone.",
+        example: "requestBody:\n  content:\n    application/json:\n      schema: {$ref: '#/components/schemas/Pet'}\n    application/x-www-form-urlencoded:\n      schema: {$ref: '#/components/schemas/Pet'}",
+    },
+    CodeInfo {
         code: "module-dependency",
         impacts: OTHER,
         title: "A dependency missing from your Cargo.toml (`--module`)",

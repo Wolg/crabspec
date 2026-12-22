@@ -35,6 +35,7 @@ pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
             quote!(Option<#inner>)
         }
         Ty::Format(format) => format_tokens(*format),
+        Ty::Upload => quote!(rt::Upload),
     }
 }
 
@@ -761,6 +762,8 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     _ => quote!(<#ty as Deserialize>::deserialize(&value)),
                 };
                 let variant = &v.ident;
+                // Exclusivity is checked at any depth (the work budget still applies).
+                let deep_exclusive = exclusive.then(|| quote!(&& !exclusive));
                 let accept = if *exclusive {
                     quote! {
                         if !exclusive {
@@ -777,7 +780,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 quote! {
                     if scope.attempt() && #guard #unique let Ok(v) = #parse {
                         let candidate = #wrap;
-                        if !scope.explore() {
+                        if !scope.explore() #deep_exclusive {
                             return Ok(candidate);
                         }
                         if rt::Validate::validate(&candidate).is_ok() {
@@ -1140,7 +1143,7 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
         _ => (item, false),
     };
     let hashable = match resolve(inner, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) | Ty::Upload => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(

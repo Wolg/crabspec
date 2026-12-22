@@ -233,6 +233,7 @@ pub fn check(
     }
     match resolve(ty, models) {
         Ty::Json => Ok(()),
+        Ty::Upload => Err("a file can't have a default".into()),
         Ty::Nullable(inner) => check(value, inner, false, c, models, depth + 1),
         Ty::Bool => value
             .is_boolean()

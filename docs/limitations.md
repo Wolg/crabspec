@@ -6,13 +6,13 @@ crabspec is **v0.5 and experimental**. Expect breaking changes. A spec that brea
 
 - **Swagger 2.0**: convert it to OpenAPI 3 first ([how](recipes.md#swagger-20-specs)).
 
-- **Non-JSON request bodies**: multipart and form bodies arrive as raw `Bytes`.
+- **Other request bodies**: XML, plain text and other media types arrive as raw `Bytes` (when the spec lists only them) or are answered with `415` beside a JSON, form or multipart body (`media-type-ignored`). Form and multipart bodies are typed, but read whole, up to axum's `DefaultBodyLimit`: uploads aren't streamed.
 - **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body`.
 
 ## Mapped loosely
 
 - **Formats as strings** by default: `date-time`, `uuid`, `email` and the other checked formats are validated `String`s. `--format-types` makes dates, UUIDs, IP addresses and base64 Rust types (`chrono` or `time`, `uuid`, `std::net`, `Vec<u8>`), written back in a normalized form (`Z` for UTC, lowercase UUIDs). `format: time` stays a `String`, as do formats that also have a length or a pattern. See [Types](types.md#string-formats). Formats like `uri-reference`, `iri` and `duration` aren't checked.
-- **Untagged unions** take the first variant that parses and validates (through three levels of nesting; deeper, the first that parses). `oneOf`'s "exactly one" isn't checked. crabspec warns about these.
+- **Untagged unions** try every variant: `oneOf` rejects a value two variants accept, `anyOf` takes the first that parses and validates. Through three levels of nested unions; deeper, the first variant that parses wins, without validation or exclusivity.
 - **Constants** that are non-integral numbers, and enums mixing value types, become `serde_json::Value`.
 - **Polymorphism** follows TypeSpec's convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
 - **Shared discriminator values**: variants with the same tag value are tried in order.
@@ -23,8 +23,7 @@ crabspec is **v0.5 and experimental**. Expect breaking changes. A spec that brea
 
 ## Validation not enforced yet
 
-- `allOf` members that constrain the same property: the last definition wins, instead of the two being intersected (reported as `allof-overlap` when an earlier constraint is dropped).
-- `oneOf` exclusivity: the first variant that parses wins, so a value matching two variants is accepted (reported as `oneof-ambiguous` where two variants clearly overlap; not every overlap is detected).
+- `allOf` members that define the same property in ways that can't be combined (another type, an `enum` on array items, nested properties): the last definition wins (reported as `allof-overlap`). Constraints like lengths, bounds, patterns and formats are combined.
 - Patterns that need lookaround or backreferences (reported when generating).
 - Untagged unions nested more than 32 deep, or large payloads deep inside nested untagged unions (rejected with `422`; see [Validation](validation.md#cost-limits)).
 - `mutualTLS` security (operations that need only it always answer `401`).
@@ -37,4 +36,4 @@ crabspec is **v0.5 and experimental**. Expect breaking changes. A spec that brea
 
 Each of these is a warning since 0.3.1.
 
-Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced", and can be written as JSON with `--report`; `--strict` fails on those that weaken the contract (see [Command line](cli.md#diagnostics)). Not every gap produces a warning: `oneof-ambiguous` and `allof-overlap` are heuristics that stay silent when they can't tell (two object variants told apart by a required property may still overlap).
+Every warning crabspec prints when generating is also listed in the generated `AGENTS.md`, under "Not enforced", and can be written as JSON with `--report`; `--strict` fails on those that weaken the contract (see [Command line](cli.md#diagnostics)). Not every gap produces a warning: `allof-overlap` stays silent when it can't tell whether a redefinition loosens the earlier one.

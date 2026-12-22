@@ -355,6 +355,27 @@ fn is_json(media: &str) -> bool {
     media == "application/json" || media.ends_with("+json") || media == "*/*"
 }
 
+/// A media type crabspec decodes into the body's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Structured {
+    Json,
+    Form,
+    Multipart,
+}
+
+fn structured_media(media: &str) -> Option<Structured> {
+    let bare = media.split(';').next().unwrap_or_default().trim();
+    if is_json(media) {
+        Some(Structured::Json)
+    } else if bare.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        Some(Structured::Form)
+    } else if bare.eq_ignore_ascii_case("multipart/form-data") {
+        Some(Structured::Multipart)
+    } else {
+        None
+    }
+}
+
 fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &Value)> {
     content
         .iter()
@@ -364,7 +385,19 @@ fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &V
 
 /// Parameters and headers are text: an array of them can't hold `null` items. Nullable items
 /// (`Option<T>`, see `Ty::Nullable`) are read as plain items instead, with a warning.
+fn no_files(ty: Ty) -> Ty {
+    match ty {
+        Ty::Upload => Ty::String,
+        Ty::Vec(inner) => Ty::Vec(Box::new(no_files(*inner))),
+        Ty::Map(inner) => Ty::Map(Box::new(no_files(*inner))),
+        Ty::Nullable(inner) => Ty::Nullable(Box::new(no_files(*inner))),
+        other => other,
+    }
+}
+
 fn non_null_items(l: &mut Lowerer, ty: Ty, what: &str, ptr: &str) -> Ty {
+    // Parameters and headers are text: a `format: binary` one is a string.
+    let ty = no_files(ty);
     match crate::emit_models::resolve(&ty, &l.models) {
         Ty::Vec(item) => match item.as_ref() {
             Ty::Nullable(inner) => {
@@ -399,35 +432,86 @@ fn lower_body(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let mut constraints = Constraints::default();
-    let kind = match body
+    let mut media = BodyMedia::default();
+    let empty = serde_json::Map::new();
+    let content = body
         .get("content")
         .and_then(Value::as_object)
-        .and_then(pick_content)
-    {
-        Some((media, content)) if is_json(media) => {
-            let schema = content.get("schema").cloned().unwrap_or(Value::Bool(true));
-            let ptr = format!("{body_ptr}/content/{}/schema", escape(media));
+        .unwrap_or(&empty);
+    // The structured media types, JSON first, then forms, then multipart: the first one's
+    // schema types the body, and the others are accepted where they repeat it.
+    let mut structured: Vec<(&String, &Value, Structured)> = content
+        .iter()
+        .filter_map(|(media, c)| structured_media(media).map(|kind| (media, c, kind)))
+        .collect();
+    structured.sort_by_key(|(_, _, kind)| *kind);
+    let kind = match structured.first() {
+        Some(&(primary, primary_content, _)) => {
+            let schema = primary_content
+                .get("schema")
+                .cloned()
+                .unwrap_or(Value::Bool(true));
+            let ptr = format!("{body_ptr}/content/{}/schema", escape(primary));
             let name = component_name(&body_ptr, "/components/requestBodies/")
                 .unwrap_or_else(|| format!("{type_prefix}Body"));
             let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Write);
             constraints = c;
+            for (other, other_content, kind) in &structured {
+                let other_schema = other_content
+                    .get("schema")
+                    .cloned()
+                    .unwrap_or(Value::Bool(true));
+                if other_schema != schema {
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::RejectsValidInput,
+                            format!("{type_prefix}: the `{other}` request body has another schema than `{primary}`; only bodies with `{primary}`'s schema are accepted, so `{other}` is answered with `415`"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                    continue;
+                }
+                match kind {
+                    Structured::Json => media.json = true,
+                    Structured::Form => media.form = true,
+                    Structured::Multipart => media.multipart = true,
+                }
+            }
+            for other in content.keys() {
+                if structured_media(other).is_none() {
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::RejectsValidInput,
+                            format!("{type_prefix}: `{other}` request bodies aren't supported beside `{primary}`, and are answered with `415`"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                }
+            }
             BodyKind::Json(ty)
         }
-        Some((media, _)) => {
-            l.warnings.push(
-                crate::diagnostics::Diagnostic::new(
-                    "raw-request-body",
-                    crate::diagnostics::Impact::LostType,
-                    format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
-                )
-                .at(body_ptr.as_str()),
-            );
-            BodyKind::Raw(media.clone())
+        None => {
+            match content.iter().next() {
+                Some((media, _)) => {
+                    l.warnings.push(
+                    crate::diagnostics::Diagnostic::new(
+                        "raw-request-body",
+                        crate::diagnostics::Impact::LostType,
+                        format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
+                    )
+                    .at(body_ptr.as_str()),
+                );
+                    BodyKind::Raw(media.clone())
+                }
+                None => BodyKind::Raw("application/octet-stream".into()),
+            }
         }
-        None => BodyKind::Raw("application/octet-stream".into()),
     };
     RequestBody {
         kind,
+        media,
         required,
         constraints,
     }

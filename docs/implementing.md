@@ -55,9 +55,30 @@ pub struct CreateRequest {
 - Path, query, header and cookie parameters are parsed into their types. Required parameters and parameters with a `default` are plain values; other optional parameters are `Option`.
 - Query arrays follow the parameter's `explode`: repeated keys (`?ids=1&ids=2`) with `explode: true`, the default when `style` is omitted or is `form`, or comma-separated values (`?ids=1,2`) with `explode: false`.
 - Query objects (a parameter whose schema is an object or a map) are read from several keys, as the parameter's `style` says, into the schema's struct or a `HashMap<String, T>` for `additionalProperties`. See [Object query parameters](#object-query-parameters).
-- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Non-JSON bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
+- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
 
 By the time your method runs, everything in the request has passed the spec's checks. See [Validation](validation.md) for what is checked.
+
+### Forms and file uploads
+
+A form or multipart body is read into the same struct as JSON. Text becomes what the schema says: `age=3` an integer, `vaccinated=true` (or `1`) a boolean, an empty value `null` for a nullable property. Text that isn't the type stays text, so the property is reported with `422` like a JSON body of the wrong type.
+
+- **Arrays**: repeated keys (`tags=a&tags=b`), PHP's `tags[]=a&tags[]=b`, or indexes (`visits[0][day]=1`). A scalar property sent twice is rejected rather than picking one.
+- **Objects**: brackets, as PHP and Laravel write them (`owner[name]=Ann`), nested up to 32 levels. In multipart, an object or array may also be one `application/json` part (the OpenAPI default for them).
+- **Files**: a property typed `format: binary` (or, in OpenAPI 3.1, `contentMediaType` without `contentEncoding`) is an `rt::Upload` with the part's `bytes`, and its `filename` and `content_type` when the client sent them. Arrays of them take repeated file parts. A file field sent as a plain text part (`curl -F file=hello`) is a file without a filename.
+
+```rust
+async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, Self::Error> {
+    let file: rt::Upload = request.body.file;
+    let name = file.filename.as_deref().unwrap_or("upload");
+    store(name, &file.bytes).await?;
+    // ...
+}
+```
+
+The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
+
+Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does; JSON-only operations don't, because crabspec requires their `Content-Type`.
 
 ### Object query parameters
 

@@ -446,8 +446,8 @@ impl IntoResponse for PetsUpdateResponse {
 #[derive(Debug, Clone)]
 pub struct PetsUploadPhotoRequest {
     pub pet_id: i64,
-    /// Raw `multipart/form-data` request body.
-    pub body: Bytes,
+    /// Request body.
+    pub body: models::PetsUploadPhotoBody,
 }
 /// Responses of `POST /pets/{petId}/photo`.
 #[derive(Debug)]
@@ -940,7 +940,7 @@ pub(super) async fn handle_pets_upload_photo<S: PetsApi, P: rt::ProblemRenderer>
             Ok(body) => body,
             Err(problem) => return rt::reject(problems, problem),
         };
-        let request = match build_pets_upload_photo(&path, body) {
+        let request = match build_pets_upload_photo(&path, &parts.headers, body) {
             Ok(request) => request,
             Err(problem) => return rt::reject(problems, problem),
         };
@@ -959,13 +959,25 @@ pub(super) async fn handle_pets_upload_photo<S: PetsApi, P: rt::ProblemRenderer>
 }
 fn build_pets_upload_photo(
     __path: &[(String, String)],
+    __headers: &HeaderMap,
     __body: Bytes,
 ) -> Result<PetsUploadPhotoRequest, rt::Problem> {
     let pet_id: i64 = match rt::path_param(__path, "petId", "", "")? {
         Some(raw) => rt::parse_scalar::<i64>("path", "petId", raw)?,
         None => return Err(rt::missing("path", "petId")),
     };
-    let body = __body;
+    static __SHAPE: rt::FormShape = rt::FormShape::Object(
+        &[("photo", &rt::FormShape::Any), ("caption", &rt::FormShape::Text)],
+    );
+    static __ACCEPT: rt::BodyAccept = rt::BodyAccept {
+        json: false,
+        form: None,
+        multipart: Some(&__SHAPE),
+    };
+    let body = rt::body_with::<
+        models::PetsUploadPhotoBody,
+    >(__headers, &__body, true, &__ACCEPT, None, |_, _| {})?
+        .expect("required body checked");
     Ok(PetsUploadPhotoRequest {
         pet_id,
         body,

@@ -160,19 +160,21 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
   - Optional nullable fields are `Presence<T>` (`Absent`, `Null`, `Value`): three states, as JSON merge-patch needs.
   - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
-  - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant.
+  - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value goes to the variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant, and a `oneOf` value that two variants accept is rejected, as JSON Schema says.
+  - `allOf` members that redefine a property keep both definitions' constraints.
   - String, integer and boolean enums and literals go on the wire correctly. Sized formats like `uint8` and `int16` enforce their ranges.
   - Typed maps (`additionalProperties`, or `unevaluatedProperties` in TypeSpec's 3.1 output) become `HashMap<String, T>` with their values validated.
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
   - Path, query (arrays as repeated keys or comma-separated, per `explode`), header and cookie parameters are parsed into typed fields, with defaults applied.
   - Object query parameters: `deepObject` (`?filter[status]=paid&filter[user_id]=3`) and form-style objects become typed structs or maps, validated like bodies.
+  - Form (`application/x-www-form-urlencoded`) and `multipart/form-data` bodies are typed and validated like JSON, PHP-style `tags[]=a&owner[name]=Ann` keys included; `format: binary` properties are `rt::Upload` files with their filename and content type ([docs](docs/implementing.md#forms-and-file-uploads)).
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
   - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years), `uuid`, `ipv4`, `ipv6`, `hostname`, `email` (a pragmatic RFC 5321 check), `uri` (absolute RFC 3986) and `byte` (base64).
   - Opt-in typed formats: `--format-types chrono,uuid,ip,bytes` (or `time` instead of `chrono`) generates `chrono::DateTime<FixedOffset>`, `NaiveDate`, `uuid::Uuid`, `std::net::Ipv4Addr` and `Vec<u8>` instead of `String`s, accepting exactly the same text.
-  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``. Want your own error format? `router_with_problems(app, renderer)` hands you each rejection as structured data ([docs](docs/validation.md)).
+  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``. Want your own error format? `router_with_problems(app, renderer)` hands you each rejection as structured data, and `rt::LaravelRenderer` answers like Laravel's validator (`422 {"message", "errors": {"field": [...]}}`) ([docs](docs/validation.md)).
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
   - The methods have no defaults: a server with a secured operation can't compile until the check is written.
@@ -207,16 +209,15 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 crabspec is **v0.5 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
-  - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
+  - XML and other request bodies that aren't JSON, forms or multipart arrive as raw `Bytes`. Uploads are read whole, not streamed.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.
-  - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these (`oneof-ambiguous` where two variants clearly overlap).
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
   - Body-field defaults aren't filled in: fields stay `Option`, and `<field>_or_default()` returns the default, so "left out" stays distinguishable (a partial `PUT` or a `PATCH` needs that).
 - **Validation not enforced yet:**
-  - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected (warned as `allof-overlap`).
+  - `allOf` members that redefine a property in ways that can't be combined (another type, nested properties): the last definition wins (warned as `allof-overlap`).
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.
 

@@ -54,6 +54,7 @@ Use `rt::constant_time_eq` to compare secrets, and `rt::has_scopes` to check sco
 - **Optional authentication** (`{}` next to other alternatives) allows anonymous access only when the request carries no credential for the operation's schemes. A bad token never falls back to anonymous: it's a `401`.
 - **No authentication** (`security: []`, or `security: [{}]`) turns authentication off for the operation: its request has no `auth` field, and credentials aren't checked.
 - **Authentication runs before the body is read.** An unauthenticated client can't make the server parse a large body.
+- **JSON bodies must say so** (`Content-Type: application/json`), so a cross-site page can't send one without a CORS preflight. Form and multipart bodies can be sent cross-site by any HTML form: an operation that accepts them and authenticates by cookie needs CSRF protection.
 - An operation that names a scheme the spec doesn't declare can never pass that alternative, and crabspec warns when generating.
 
 ## In handlers

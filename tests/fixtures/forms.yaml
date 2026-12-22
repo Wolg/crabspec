@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: Forms and uploads
+  version: "1.0"
+paths:
+  /pets:
+    post:
+      operationId: createPet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Pet"
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/Pet"
+      responses:
+        "200":
+          description: The pet as received.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+  /login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                username: {type: string, minLength: 1}
+                password: {type: string}
+                remember: {type: boolean}
+                scopes: {type: array, items: {type: string}}
+              required: [username, password, scopes]
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: {type: string}
+                  remember: {type: boolean}
+  /uploads:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadForm"
+      responses:
+        "200":
+          description: What arrived.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [name, age]
+      properties:
+        name: {type: string, minLength: 1}
+        age: {type: integer, minimum: 0}
+        weight: {type: number}
+        vaccinated: {type: boolean}
+        tags: {type: array, items: {type: string}}
+        nickname: {type: string, nullable: true}
+        owner:
+          $ref: "#/components/schemas/Owner"
+        visits:
+          type: array
+          items:
+            $ref: "#/components/schemas/Visit"
+    Owner:
+      type: object
+      properties:
+        name: {type: string}
+        phone: {type: string}
+    Visit:
+      type: object
+      required: [day]
+      properties:
+        day: {type: integer, maximum: 31}
+    UploadForm:
+      type: object
+      required: [title, file]
+      properties:
+        title: {type: string, maxLength: 20}
+        count: {type: integer}
+        file: {type: string, format: binary}
+        attachments:
+          type: array
+          uniqueItems: true
+          items: {type: string, format: binary}
+        meta:
+          $ref: "#/components/schemas/Owner"
+    UploadSummary:
+      type: object
+      properties:
+        title: {type: string}
+        count: {type: integer}
+        filename: {type: string}
+        content_type: {type: string}
+        text: {type: string}
+        attachments:
+          type: array
+          items: {type: string}
+        meta_name: {type: string}

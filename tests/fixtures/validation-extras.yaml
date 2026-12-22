@@ -234,6 +234,30 @@ components:
         - {type: object, required: [b], properties: {b: {type: string}}}
     IntOrNumber:
       oneOf: [{type: integer}, {type: number}]
+    # Exclusivity holds below the depth where untagged unions stop validating.
+    Nest1:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/Nest2"}}, {type: boolean}]
+    Nest2:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/Nest3"}}, {type: boolean}]
+    Nest3:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/IntOrNumber"}}, {type: boolean}]
+    # A binary string with a length is checked text.
+    BinaryText:
+      type: object
+      properties:
+        b: {type: string, format: binary, maxLength: 3}
+    # An earlier non-nullable `$ref` keeps `null` out.
+    ShortText: {type: string, minLength: 2}
+    NullBase:
+      type: object
+      properties:
+        x: {$ref: "#/components/schemas/ShortText"}
+    NullNarrowed:
+      allOf:
+        - $ref: "#/components/schemas/NullBase"
+        - type: object
+          properties:
+            x: {type: string, nullable: true}
     # anyOf: any match will do.
     AnyKey:
       anyOf:

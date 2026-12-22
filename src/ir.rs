@@ -22,6 +22,9 @@ pub enum Ty {
     Nullable(Box<Ty>),
     /// A string format as a Rust type (`--format-types`), e.g. `uuid::Uuid`.
     Format(TypedFormat),
+    /// A file: `format: binary` (or OpenAPI 3.1's `contentMediaType` without
+    /// `contentEncoding`), as `rt::Upload`. A file part of a multipart body; elsewhere, text.
+    Upload,
 }
 
 /// A string format held as a Rust type instead of a validated `String`. Chosen with
@@ -585,9 +588,36 @@ pub enum BodyKind {
     Raw(String),
 }
 
+/// The media types a structured request body (`BodyKind::Json`) is accepted in: those the
+/// spec lists with the same schema.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BodyMedia {
+    /// `application/json` (or `+json`).
+    pub json: bool,
+    /// `application/x-www-form-urlencoded`.
+    pub form: bool,
+    /// `multipart/form-data`.
+    pub multipart: bool,
+}
+
+impl BodyMedia {
+    pub const JSON: BodyMedia = BodyMedia {
+        json: true,
+        form: false,
+        multipart: false,
+    };
+
+    /// Only JSON, as before forms and multipart bodies were typed.
+    pub fn json_only(self) -> bool {
+        self == BodyMedia::JSON
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RequestBody {
     pub kind: BodyKind,
+    /// For a structured body: the media types it is accepted in.
+    pub media: BodyMedia,
     pub required: bool,
     /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
     /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.

@@ -818,6 +818,40 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         }
     });
     let body_parse = op.body.as_ref().map(|b| match &b.kind {
+        // Accepted as a form or multipart too: decoded per `Content-Type`, then checked as one.
+        BodyKind::Json(ty) if !b.media.json_only() => {
+            let (checks, plan) = root_checks(ty, &b.constraints, models).unwrap_or((quote!(), None));
+            let required = b.required;
+            let plan = plan.map_or_else(|| quote!(None), |plan| quote!(Some(#plan)));
+            let (parsed, unwrap, bind) = match wire_tokens(ty, models) {
+                Some(wire) => (quote!(rt::De<#wire>), quote!(.map(|b| b.0)), quote!(let v = &v.0;)),
+                None => (ty_tokens(ty, &models_prefix()), quote!(), quote!()),
+            };
+            let check = if checks.is_empty() {
+                quote!(|_, _| {})
+            } else {
+                quote!(|v: &#parsed, __errors: &mut Vec<rt::ValidationError>| {
+                    #bind
+                    let p = rt::Path::Body;
+                    #checks
+                })
+            };
+            let (statics, root) = form_shapes(ty, models);
+            let json = b.media.json;
+            let form = if b.media.form { quote!(Some(&#root)) } else { quote!(None) };
+            let multipart = if b.media.multipart { quote!(Some(&#root)) } else { quote!(None) };
+            let call = quote!(rt::body_with::<#parsed>(__headers, &__body, #required, &__ACCEPT, #plan, #check)?#unwrap);
+            let bind = if b.required {
+                quote!(let body = #call.expect("required body checked");)
+            } else {
+                quote!(let body = #call;)
+            };
+            quote! {
+                #statics
+                static __ACCEPT: rt::BodyAccept = rt::BodyAccept { json: #json, form: #form, multipart: #multipart };
+                #bind
+            }
+        }
         // Constraints on the root of the body (`maxItems` on an array body, ...), checked in
         // the same `422` as the value's own.
         BodyKind::Json(ty) if root_checks(ty, &b.constraints, models).is_some() => {
@@ -964,6 +998,98 @@ fn challenges(security: &OperationSecurity, schemes: &[SecurityScheme]) -> Vec<S
         }
     }
     out
+}
+
+/// `static`s describing how a form or multipart body's fields become the body's type (see
+/// `rt::FormShape`): one per struct the type reaches, so recursive models can refer to
+/// themselves. Returns them and the root's name.
+fn form_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2::Ident) {
+    type Names = indexmap::IndexMap<String, proc_macro2::Ident>;
+
+    /// A `&'static rt::FormShape` for `ty`.
+    fn reference(ty: &Ty, models: &Models, names: &mut Names) -> TokenStream {
+        match resolve(ty, models) {
+            Ty::Named(name) => match models.get(name).map(|m| &m.kind) {
+                Some(ModelKind::Struct { .. } | ModelKind::Newtype(_)) => {
+                    let next = format_ident!("__SHAPE_{}", names.len());
+                    let shape = names.entry(name.clone()).or_insert(next).clone();
+                    quote!(&#shape)
+                }
+                _ => {
+                    let value = value(ty, models, names);
+                    quote!(&#value)
+                }
+            },
+            _ => {
+                let value = value(ty, models, names);
+                quote!(&#value)
+            }
+        }
+    }
+
+    /// An `rt::FormShape` value for `ty` (a struct's fields, not a reference to its static).
+    fn value(ty: &Ty, models: &Models, names: &mut Names) -> TokenStream {
+        match resolve(ty, models) {
+            Ty::String | Ty::Format(_) => quote!(rt::FormShape::Text),
+            Ty::Bool => quote!(rt::FormShape::Boolean),
+            Ty::I32 | Ty::I64 | Ty::U64 => quote!(rt::FormShape::Integer),
+            Ty::F32 | Ty::F64 => quote!(rt::FormShape::Number),
+            Ty::Json => quote!(rt::FormShape::Any),
+            Ty::Upload => quote!(rt::FormShape::File),
+            Ty::Vec(inner) => {
+                let inner = reference(inner, models, names);
+                quote!(rt::FormShape::Array(#inner))
+            }
+            Ty::Map(inner) => {
+                let inner = reference(inner, models, names);
+                quote!(rt::FormShape::Map(#inner))
+            }
+            Ty::Nullable(inner) => {
+                let inner = reference(inner, models, names);
+                quote!(rt::FormShape::Nullable(#inner))
+            }
+            Ty::Named(name) => match models.get(name).map(|m| &m.kind) {
+                Some(ModelKind::Struct { fields, .. }) => {
+                    let fields = fields.iter().map(|f| {
+                        let wire = &f.wire;
+                        let shape = reference(&f.ty, models, names);
+                        let required = f.required;
+                        if f.nullable {
+                            quote!((#wire, &rt::FormShape::Nullable(#shape), #required))
+                        } else {
+                            quote!((#wire, #shape, #required))
+                        }
+                    });
+                    quote!(rt::FormShape::Object(&[#(#fields),*]))
+                }
+                Some(ModelKind::Newtype(inner)) if !matches!(inner, Ty::Named(_)) => {
+                    value(inner, models, names)
+                }
+                Some(ModelKind::StringEnum { .. } | ModelKind::Const { .. }) => {
+                    quote!(rt::FormShape::Text)
+                }
+                Some(ModelKind::IntEnum { .. }) => quote!(rt::FormShape::Integer),
+                Some(ModelKind::BoolConst { .. }) => quote!(rt::FormShape::Boolean),
+                _ => quote!(rt::FormShape::Any),
+            },
+        }
+    }
+
+    let mut names = Names::new();
+    let root_value = value(ty, models, &mut names);
+    let root = format_ident!("__SHAPE");
+    let mut statics = vec![quote!(static #root: rt::FormShape = #root_value;)];
+    let mut done = 0;
+    while done < names.len() {
+        let (name, shape) = names
+            .get_index(done)
+            .map(|(n, s)| (n.clone(), s.clone()))
+            .expect("in range");
+        let value = value(&Ty::Named(name), models, &mut names);
+        statics.push(quote!(static #shape: rt::FormShape = #value;));
+        done += 1;
+    }
+    (quote!(#(#statics)*), root)
 }
 
 /// The per-operation check: try each alternative in order. A missing credential moves on
