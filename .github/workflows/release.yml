@@ -38,7 +38,8 @@ jobs:
           - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
           - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
           - {os: macos-latest, target: aarch64-apple-darwin}
-          - {os: macos-15-intel, target: x86_64-apple-darwin}
+          # Cross-compiled on Apple silicon: Intel runners are scarce and slow to start.
+          - {os: macos-latest, target: x86_64-apple-darwin}
           - {os: windows-latest, target: x86_64-pc-windows-msvc}
     steps:
       - uses: actions/checkout@v7
@@ -75,7 +76,15 @@ jobs:
         run: |
           mkdir check && cd check
           if [[ "$ARCHIVE" == *.zip ]]; then 7z x "../$ARCHIVE" > /dev/null; else tar xzf "../$ARCHIVE"; fi
-          "./crabspec-${TAG}-${{ matrix.target }}/crabspec" --version
+          binary="./crabspec-${TAG}-${{ matrix.target }}/crabspec"
+          if [[ "${{ matrix.target }}" == x86_64-apple-darwin ]]; then
+            # Built for Intel on an Apple silicon runner: check the architecture (and run it
+            # when Rosetta is there).
+            file "$binary" | grep -q x86_64
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then arch -x86_64 "$binary" --version; fi
+          else
+            "$binary" --version
+          fi
 
       - name: Upload
         if: github.event_name != 'pull_request'

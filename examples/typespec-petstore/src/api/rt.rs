@@ -3982,7 +3982,13 @@ fn xml_write(name: &XmlName<'_>, bound: &[String], value: &serde_json::Value, sh
     };
     let mut declared: Vec<String> = Vec::new();
     let (tag, decl) = xml_resolve(name, bound, &mut declared);
-    let xsi = if root && !declared.iter().any(|p| p == "xsi") { " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"" } else { "" };
+    let xsi = if root && !declared.iter().any(|p| p == "xsi") && !bound.iter().any(|p| p == "xsi") {
+        // Recorded, so an attribute with the `xsi` prefix doesn't declare it again.
+        declared.push("xsi".to_string());
+        " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+    } else {
+        ""
+    };
     match value {
         Value::Null => out.push_str(&format!("<{tag}{decl}{xsi} xsi:nil=\"true\"/>")),
         Value::Object(map) => {

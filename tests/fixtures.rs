@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn work_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("crabspec-fixture-crates");
+    let dir = std::env::var_os("CRABSPEC_FIXTURE_DIR").map_or_else(
+        || std::env::temp_dir().join("crabspec-fixture-crates"),
+        std::path::PathBuf::from,
+    );
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

@@ -41,8 +41,11 @@ jobs:
         run: cargo clippy -p secured --all-targets --features otel -- -D warnings
 
       # Includes the fixture tests, which generate a crate per spec and run clippy on it with
-      # -D warnings, and the check that the examples' generated code is up to date.
+      # -D warnings, and the check that the examples' generated code is up to date. The
+      # generated crates build under `target/`, so the cache keeps their dependencies.
       - name: Tests
+        env:
+          CRABSPEC_FIXTURE_DIR: ${{ github.workspace }}/target/fixture-crates
         run: cargo test --workspace
 
   # The Laravel for Rust example builds on its own (it's outside the workspace, with a large
