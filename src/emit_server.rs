@@ -150,6 +150,7 @@ pub(crate) fn op_types(op: &Operation, raw_body: &TokenStream) -> TokenStream {
         let ty = body_ty(b);
         let doc = match &b.kind {
             BodyKind::Raw(media) => format!(" Raw `{media}` request body."),
+            BodyKind::Text(medias) => format!(" `{}` request body.", medias.join("`, `")),
             BodyKind::Json(_) => " Request body.".to_string(),
         };
         quote!(#[doc = #doc] pub body: #ty,)
@@ -354,6 +355,7 @@ fn response_body_ty(body: &BodyKind, raw_body: &TokenStream) -> TokenStream {
     match body {
         BodyKind::Json(ty) => ty_tokens(ty, &models_prefix()),
         BodyKind::Raw(_) => raw_body.clone(),
+        BodyKind::Text(_) => quote!(String),
     }
 }
 
@@ -530,6 +532,21 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
             }
         },
         Some(BodyKind::Raw(media)) => quote!(rt::raw(#status, #media, body)),
+        Some(BodyKind::Text(medias)) => {
+            // `text/*` names no type to send: plain text.
+            let media = medias
+                .iter()
+                .find(|m| {
+                    !m.split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .ends_with("/*")
+                })
+                .cloned()
+                .unwrap_or_else(|| "text/plain; charset=utf-8".into());
+            quote!(rt::raw(#status, #media, body.into()))
+        }
         None => quote!(rt::empty(#status)),
     };
     let fixed = matches!(r.status, Status::Code(_));
@@ -760,7 +777,10 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
 
     let has = |loc: ParamLocation| op.params.iter().any(|p| p.location == loc);
     let (uses_path, uses_query) = (has(ParamLocation::Path), has(ParamLocation::Query));
-    let json_body = matches!(op.body.as_ref().map(|b| &b.kind), Some(BodyKind::Json(_)));
+    let json_body = matches!(
+        op.body.as_ref().map(|b| &b.kind),
+        Some(BodyKind::Json(_) | BodyKind::Text(_))
+    );
     let uses_headers = has(ParamLocation::Header) || has(ParamLocation::Cookie) || json_body;
     let uses_body = op.body.is_some();
 
@@ -964,6 +984,42 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             }
         }
         BodyKind::Raw(_) => quote!(let body = __body;),
+        BodyKind::Text(medias) => {
+            let checks = root_checks(&Ty::String, &b.constraints, models)
+                .map(|(checks, _)| checks)
+                .unwrap_or_default();
+            // A string `enum` or `const`: one of its values.
+            let values = &b.text_values;
+            let checks = if values.is_empty() {
+                checks
+            } else {
+                let message = format!(
+                    "must be one of {}",
+                    values.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ")
+                );
+                quote! {
+                    #checks
+                    if ![#(#values),*].contains(&v.as_str()) {
+                        __errors.push(rt::ValidationError::new(&p, rt::ErrorCode::Invalid, #message));
+                    }
+                }
+            };
+            let check = if checks.is_empty() {
+                quote!(|_, _| {})
+            } else {
+                quote!(|v: &String, __errors: &mut Vec<rt::ValidationError>| {
+                    let p = rt::Path::Body;
+                    #checks
+                })
+            };
+            let required = b.required;
+            let call = quote!(rt::text_body(__headers, &__body, #required, &[#(#medias),*], #check)?);
+            if b.required {
+                quote!(let body = #call.expect("required body checked");)
+            } else {
+                quote!(let body = #call;)
+            }
+        }
     });
     let field_names = op.params.iter().map(|p| ident(&p.ident));
     let body_field = uses_body.then(|| quote!(body,));

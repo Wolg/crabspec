@@ -25,7 +25,7 @@ The output is `client/`, `models/` and `rt.rs`, with no `server/` and no `axum` 
 The differences from `--client`:
 
 - The `*Request` structs and `*Response` enums live in `client/` (each tag's types in its file, all re-exported from `client`), not in `server/`: `use api::client::*;` instead of `use api::server::*;`. They have the same fields, variants and constructors, without `impl IntoResponse`.
-- A raw (non-JSON) response body is `bytes::Bytes`, already read, instead of `axum::body::Body`. Raw request bodies are `Bytes` either way.
+- A raw (non-JSON, non-text) response body is `bytes::Bytes`, already read, instead of `axum::body::Body`. Raw request bodies are `Bytes` either way; `text/*` bodies are `String` on both sides.
 - `rt` holds only the validation and serde helpers the models use; the server runtime (`Ctx`, `Problem`, `ProblemRenderer`, ...) is left out.
 - `AGENTS.md` describes the client. `crabspec scaffold` and `crabspec handlers` write server handlers, so they don't apply.
 
@@ -69,6 +69,7 @@ Every parameter is written the way the generated server reads it, so a request t
 | Forms | For an operation that takes `application/x-www-form-urlencoded` and not JSON: properties as fields, arrays as repeated fields, nested objects with brackets (`owner[name]=Ann`, `visits[0][day]=1`), an empty object as `{}`, `null` as an empty field (which the server reads as `null` where allowed). An empty array sends nothing: the server reads a required array left out as empty. |
 | Multipart | For an operation that takes only `multipart/form-data`: a part per property, an `rt::Upload` as a file part (its `filename`, else the property's name, and its `content_type`, else `application/octet-stream`), arrays as repeated parts, objects as `application/json` parts, `null` as an empty part. Build a file with `rt::Upload::new(bytes).with_filename("a.png").with_content_type("image/png")`. |
 | XML | For an operation that takes only XML, in the media type the spec names: a root element named after the schema's `xml.name` (or the model), properties as elements or attributes and arrays wrapped or repeated as its `xml` objects say, an explicit `null` as `xsi:nil`. Responses in XML are read the same way (by their `Content-Type`); an operation that answers only in XML sends `Accept` for it. |
+| `text/*` bodies | The `String` as UTF-8, with the spec's media type as `Content-Type`. |
 | Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). |
 
 HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.

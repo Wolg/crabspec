@@ -788,6 +788,12 @@ pub fn raw<B: From<Bytes>>(response: &http::Response<Bytes>) -> B {
     B::from(response.body().clone())
 }
 
+/// A text response body, which must be UTF-8.
+#[doc(hidden)]
+pub fn text_body(response: &http::Response<Bytes>) -> Result<String, ClientError> {
+    String::from_utf8(response.body().to_vec()).map_err(|e| decode(response, format!("body isn't UTF-8 text: {e}")))
+}
+
 fn decode(response: &http::Response<Bytes>, message: String) -> ClientError {
     ClientError::Decode { status: response.status(), message, body: response.body().clone() }
 }

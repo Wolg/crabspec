@@ -118,6 +118,43 @@ paths:
               schema: {type: string}
         "404":
           description: No such topic.
+  /notes:
+    post:
+      operationId: note
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: {$ref: "#/components/schemas/NoteText"}
+          text/csv:
+            schema: {$ref: "#/components/schemas/NoteText"}
+      responses:
+        "200":
+          description: The note, shouted.
+          content:
+            text/plain:
+              schema: {type: string}
+  /mood:
+    put:
+      operationId: mood
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: {type: string, enum: [happy, sad]}
+      responses:
+        "204":
+          description: Noted.
+  /anytext:
+    put:
+      operationId: anyText
+      requestBody:
+        content:
+          text/*:
+            schema: {type: string}
+      responses:
+        "204":
+          description: Accepted.
   /uploads:
     post:
       operationId: upload
@@ -136,6 +173,7 @@ paths:
                 $ref: "#/components/schemas/UploadSummary"
 components:
   schemas:
+    NoteText: {type: string, minLength: 1, maxLength: 20, pattern: "^[^#]*$"}
     Pet:
       type: object
       required: [name, age]

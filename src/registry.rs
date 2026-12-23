@@ -255,7 +255,7 @@ pub const CODES: &[CodeInfo] = &[
         code: "raw-request-body",
         impacts: LOST,
         title: "A request body passed through as raw bytes",
-        cause: "The media type isn't JSON (or a form crabspec parses), so the body arrives unparsed and unvalidated.",
+        cause: "The media type isn't JSON, a form, multipart, XML or text (`text/*`, read as a checked `String`), so the body arrives unparsed and unvalidated.",
         fix: "Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`.",
         example: "requestBody:\n  content:\n    application/json:\n      schema: {$ref: '#/components/schemas/Pet'}",
     },
