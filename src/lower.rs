@@ -228,6 +228,7 @@ impl<'a> Lowerer<'a> {
                 name: name.clone(),
                 doc: None,
                 kind: ModelKind::Alias(Ty::Json),
+                xml_name: None,
             },
         );
         let model = self.lower_model(schema, ptr, &name, dir);
@@ -242,6 +243,10 @@ impl<'a> Lowerer<'a> {
             name: name.to_string(),
             doc,
             kind,
+            xml_name: s
+                .get("xml")
+                .and_then(|x| str_field(x, "name"))
+                .map(str::to_string),
         }
     }
 
@@ -400,8 +405,9 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
         discriminated: bool,
     ) -> ModelKind {
-        // An untagged `oneOf` takes the first variant that parses: where two variants can match
-        // one value, it accepts what `oneOf` rejects.
+        // An untagged `oneOf` rejects a value that more than one variant accepts. Where two
+        // variants can clearly match one value, that is likely a mistake in the spec.
+        let exclusive = key == "oneOf" && !discriminated;
         let ambiguous = (key == "oneOf" && !discriminated)
             .then(|| crate::overlap::oneof_ambiguity(self.doc, members))
             .flatten();
@@ -433,6 +439,7 @@ impl<'a> Lowerer<'a> {
                     Ty::Map(_) => "Object".into(),
                     Ty::Nullable(_) => "Nullable".into(),
                     Ty::Json => "Any".into(),
+                    Ty::Upload => "File".into(),
                     Ty::Format(f) => match f.format() {
                         StringFormat::DateTime => "DateTime",
                         StringFormat::Date => "Date",
@@ -454,23 +461,16 @@ impl<'a> Lowerer<'a> {
         // serde tries untagged variants in order: keep "any JSON" last so it can't shadow others.
         variants.sort_by_key(|v| v.ty == Ty::Json);
         if let Some((a, b, reason)) = ambiguous {
-            self.warn_once(crate::diagnostics::Diagnostic::new("oneof-ambiguous", crate::diagnostics::Impact::IgnoredConstraint, format!(
-                "{name}: `oneOf` variants {} and {} can match the same value ({reason}); the first that parses wins, so a value matching both is accepted instead of rejected",
+            self.warn_once(crate::diagnostics::Diagnostic::new("oneof-ambiguous", crate::diagnostics::Impact::Other, format!(
+                "{name}: `oneOf` variants {} and {} can match the same value ({reason}); a value matching both is rejected, as `oneOf` requires",
                 a + 1,
                 b + 1
             )).at(ptr));
-        } else if key == "anyOf"
-            || variants
-                .iter()
-                .filter(|v| matches!(v.ty, Ty::Named(_)))
-                .count()
-                > 1
-        {
-            self.warnings.push(crate::diagnostics::Diagnostic::new("union-untagged", crate::diagnostics::Impact::IgnoredConstraint, format!(
-                "{name}: untagged union; the first variant that parses wins (exclusivity is not checked)"
-            )).at(ptr));
         }
-        ModelKind::Untagged { variants }
+        ModelKind::Untagged {
+            variants,
+            exclusive,
+        }
     }
 
     fn enumeration(&mut self, values: &[Value], s: &Value, name: &str) -> ModelKind {
@@ -597,10 +597,11 @@ impl<'a> Lowerer<'a> {
 
     fn structure(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
         let mut props: indexmap::IndexMap<String, (Value, String)> = indexmap::IndexMap::new();
+        let mut earlier: HashMap<String, Vec<(Value, String)>> = HashMap::new();
+        let mut key_rules = KeyRules::default();
         let mut required: HashSet<String> = HashSet::new();
         let mut additional: Option<(Value, String)> = None;
         let mut closed = false;
-        let mut overlaps = Vec::new();
         let mut visited = HashSet::new();
         self.collect_fields(
             s,
@@ -610,19 +611,34 @@ impl<'a> Lowerer<'a> {
                 required: &mut required,
                 additional: &mut additional,
                 closed: &mut closed,
-                overlaps: &mut overlaps,
+                earlier: &mut earlier,
+                key_rules: &mut key_rules,
             },
             &mut visited,
         );
-        for (wire, earlier, later) in overlaps {
-            self.warn_once(
-                crate::diagnostics::Diagnostic::new(
-                    "allof-overlap",
-                    crate::diagnostics::Impact::IgnoredConstraint,
-                    format!("property `{wire}` is defined by more than one `allOf` member; the definition at {later} replaces the one at {earlier}, whose constraints are not enforced"),
-                )
-                .at(later),
-            );
+        // Each earlier definition of a property is intersected with the one that replaced it
+        // where the difference is only constraints crabspec checks (bounds, lengths, patterns,
+        // formats, ...): both then apply. Anything else (another type, nested properties, an
+        // enum the later one doesn't narrow) is reported, and the later definition wins.
+        let mut merges: HashMap<String, Vec<Value>> = HashMap::new();
+        for (wire, (later, later_ptr)) in &props {
+            for (schema, earlier_ptr) in earlier.get(wire).into_iter().flatten() {
+                if !crate::overlap::allof_drops(self.doc, schema, later) {
+                    continue;
+                }
+                if crate::overlap::mergeable(self.doc, schema, later) {
+                    merges.entry(wire.clone()).or_default().push(schema.clone());
+                    continue;
+                }
+                self.warn_once(
+                    crate::diagnostics::Diagnostic::new(
+                        "allof-overlap",
+                        crate::diagnostics::Impact::IgnoredConstraint,
+                        format!("property `{wire}` is defined by more than one `allOf` member; the definition at {later_ptr} replaces the one at {earlier_ptr}, whose constraints are not enforced"),
+                    )
+                    .at(later_ptr.as_str()),
+                );
+            }
         }
 
         let mut idents = HashSet::new();
@@ -651,7 +667,39 @@ impl<'a> Lowerer<'a> {
                 _ => name.to_string(),
             };
             let hint = format!("{owner}{}", pascal(&wire));
-            let (ty, nullable, constraints) = self.ty_of(&schema, &prop_ptr, &hint, dir);
+            let (mut ty, mut nullable, mut constraints) =
+                self.ty_of(&schema, &prop_ptr, &hint, dir);
+            for earlier in merges.get(&wire).into_iter().flatten() {
+                let (resolved, earlier_nullable) = strip_null(earlier);
+                let extra = self.full_constraints(&resolved, &mut Vec::new());
+                // A typed format (`--format-types`) doesn't keep the text, so lengths and
+                // patterns can't be added to it.
+                let text_rules = extra.min_length.is_some()
+                    || extra.max_length.is_some()
+                    || !extra.patterns.is_empty();
+                if text_rules
+                    && matches!(
+                        crate::emit_models::resolve(&ty, &self.models),
+                        Ty::Format(_)
+                    )
+                {
+                    self.warn_once(
+                        crate::diagnostics::Diagnostic::new(
+                            "allof-overlap",
+                            crate::diagnostics::Impact::IgnoredConstraint,
+                            format!("property `{wire}` is defined by more than one `allOf` member; the lengths and patterns of an earlier definition can't apply to its typed format, and are not enforced"),
+                        )
+                        .at(prop_ptr.as_str()),
+                    );
+                    continue;
+                }
+                // A file has no text to check: with lengths or patterns, it is a string.
+                if text_rules && *crate::emit_models::resolve(&ty, &self.models) == Ty::Upload {
+                    ty = Ty::String;
+                }
+                constraints.merge(extra);
+                nullable &= earlier_nullable || self.ref_nullable(&resolved, 0);
+            }
             fields.push(Field {
                 ident: unique(&snake(&wire), &mut idents),
                 required: required.contains(&wire),
@@ -662,6 +710,7 @@ impl<'a> Lowerer<'a> {
                 boxed: false,
                 constraints,
                 default: schema.get("default").cloned(),
+                xml: self.xml_info(&schema, false),
             });
         }
         let (additional, additional_constraints) = match additional {
@@ -678,6 +727,85 @@ impl<'a> Lowerer<'a> {
             additional,
             additional_constraints,
             extra_keys,
+            key_rules,
+        }
+    }
+
+    /// A `oneOf` whose members accept `null` two or more times (inline, as `{type: null}`, or
+    /// through a `$ref`) rejects `null`, unless the schema itself allows it.
+    fn oneof_rejects_null(&self, schema: &Value) -> bool {
+        self.oneof_rejects_null_at(schema, 0)
+    }
+
+    fn oneof_rejects_null_at(&self, schema: &Value, depth: usize) -> bool {
+        let Some(Value::Array(members)) = schema.get("oneOf") else {
+            return false;
+        };
+        if bool_field(schema, "nullable")
+            || schema
+                .get("type")
+                .and_then(Value::as_array)
+                .is_some_and(|t| t.iter().any(|t| t == "null"))
+        {
+            return false;
+        }
+        members
+            .iter()
+            .filter(|m| {
+                crate::spec::is_null_schema(m) || strip_null(m).1 || self.ref_nullable(m, depth)
+            })
+            .count()
+            >= 2
+    }
+
+    /// A schema's `xml` object, and its array items' element name. For a body's root
+    /// (`follow`), a `$ref`'d schema's own `xml` counts; for a property it doesn't (a
+    /// referenced model's name names its items and roots, not the property's element).
+    pub fn xml_info(&self, schema: &Value, follow: bool) -> XmlInfo {
+        let resolved = |s: &Value| -> Value {
+            match get_ref(s).and_then(ref_pointer) {
+                Some(target) => self.resolve(target).clone(),
+                None => s.clone(),
+            }
+        };
+        let own = schema
+            .get("xml")
+            .cloned()
+            .or_else(|| {
+                follow
+                    .then(|| resolved(schema).get("xml").cloned())
+                    .flatten()
+            })
+            .unwrap_or(Value::Null);
+        let items = resolved(schema).get("items").map(&resolved);
+        XmlInfo {
+            name: str_field(&own, "name").map(str::to_string),
+            attribute: bool_field(&own, "attribute"),
+            wrapped: bool_field(&own, "wrapped"),
+            item_name: items
+                .as_ref()
+                .and_then(|i| i.get("xml"))
+                .and_then(|x| str_field(x, "name"))
+                .map(str::to_string),
+        }
+    }
+
+    /// Whether the schema a `$ref` (chain) points to allows `null`.
+    fn ref_nullable(&self, s: &Value, depth: usize) -> bool {
+        match get_ref(s)
+            .or_else(|| single_ref_wrapper(s))
+            .and_then(ref_pointer)
+        {
+            Some(target) if depth < 16 => {
+                let original = self.resolve(target).clone();
+                // A `oneOf` that rejects `null` (matched by two members) doesn't allow it.
+                if depth < 8 && self.oneof_rejects_null_at(&original, depth + 1) {
+                    return false;
+                }
+                let (target, nullable) = strip_null(&original);
+                nullable || self.ref_nullable(&target, depth + 1)
+            }
+            _ => false,
         }
     }
 
@@ -723,11 +851,8 @@ impl<'a> Lowerer<'a> {
         if let Some(Value::Object(own)) = s.get("properties") {
             for (wire, schema) in own {
                 let prop_ptr = format!("{ptr}/properties/{}", escape(wire));
-                if let Some((earlier, earlier_ptr)) = out.props.get(wire)
-                    && crate::overlap::allof_drops(self.doc, earlier, schema)
-                {
-                    out.overlaps
-                        .push((wire.clone(), earlier_ptr.clone(), prop_ptr.clone()));
+                if let Some(previous) = out.props.get(wire).cloned() {
+                    out.earlier.entry(wire.clone()).or_default().push(previous);
                 }
                 out.props.insert(wire.clone(), (schema.clone(), prop_ptr));
             }
@@ -735,6 +860,28 @@ impl<'a> Lowerer<'a> {
         if let Some(Value::Array(req)) = s.get("required") {
             out.required
                 .extend(req.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        // Every `allOf` member's key rules apply: the stricter bounds, all dependencies.
+        let rules = &mut *out.key_rules;
+        if let Some(min) = s.get("minProperties").and_then(Value::as_u64) {
+            rules.min = Some(rules.min.map_or(min, |m| m.max(min)));
+        }
+        if let Some(max) = s.get("maxProperties").and_then(Value::as_u64) {
+            rules.max = Some(rules.max.map_or(max, |m| m.min(max)));
+        }
+        if let Some(Value::Object(dependent)) = s.get("dependentRequired") {
+            for (key, required) in dependent {
+                let required: Vec<String> = required
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if !required.is_empty() {
+                    rules.dependent.push((key.clone(), required));
+                }
+            }
         }
         match s.get("additionalProperties") {
             Some(ap) if ap.is_object() => {
@@ -757,6 +904,13 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let (s, mut nullable) = strip_null(schema);
+        let mut null_rejected = false;
+        // `null` that two `oneOf` members accept, a `$ref`'d one included, matches both: the
+        // `oneOf` rejects it.
+        if nullable && self.oneof_rejects_null(schema) {
+            nullable = false;
+            null_rejected = true;
+        }
         let constraints = self.full_constraints(&s, &mut Vec::new());
         if let Some(target) = get_ref(&s)
             .or_else(|| single_ref_wrapper(&s))
@@ -766,7 +920,11 @@ impl<'a> Lowerer<'a> {
             // Nullability and constraints declared on the referenced schema apply here too
             // (e.g. `MaybeText: {type: [string, "null"]}` or `PositiveInt: {minimum: 1}`).
             // (Its constraints were merged in by `full_constraints`.)
-            nullable |= strip_null(self.resolve(&target)).1;
+            // (Unless a `oneOf` around it rejects `null`, matched by two of its members.)
+            let target_schema = self.resolve(&target).clone();
+            nullable |= !null_rejected
+                && strip_null(&target_schema).1
+                && !self.oneof_rejects_null(&target_schema);
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,
@@ -836,6 +994,19 @@ impl<'a> Lowerer<'a> {
         hint: &str,
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
+        let file = str_field(s, "format") == Some("binary")
+            || (s.get("contentEncoding").is_none()
+                && str_field(s, "contentMediaType").is_some_and(|m| {
+                    let m = m.split(';').next().unwrap_or_default().trim();
+                    !(m == "application/json" || m.ends_with("+json") || m.starts_with("text/"))
+                }));
+        // Lengths and patterns are about text: a schema with them stays a checked `String`.
+        let text_rules = ["minLength", "maxLength", "pattern"]
+            .iter()
+            .any(|k| s.get(*k).is_some());
+        if file && !text_rules && matches!(str_field(s, "type"), Some("string") | None) {
+            return (Ty::Upload, false, Constraints::default());
+        }
         let ty = match str_field(s, "type") {
             // A format with a Rust type (`--format-types`), unless the schema also constrains
             // the text: lengths and patterns apply to what was sent, which the type doesn't keep.
@@ -1042,6 +1213,7 @@ impl<'a> Lowerer<'a> {
                 kind: ModelKind::Const {
                     value: wire.to_string(),
                 },
+                xml_name: None,
             },
         );
         if let Some(Model {
@@ -1087,7 +1259,7 @@ impl<'a> Lowerer<'a> {
                 ModelKind::Tagged { variants, .. } => {
                     variants.iter().map(|v| Some(v.model.clone())).collect()
                 }
-                ModelKind::Untagged { variants } => {
+                ModelKind::Untagged { variants, .. } => {
                     variants.iter().map(|v| direct_name(&v.ty)).collect()
                 }
                 _ => continue,
@@ -1104,7 +1276,7 @@ impl<'a> Lowerer<'a> {
             match &mut self.models[&name].kind {
                 ModelKind::Struct { fields, .. } => fields[i].boxed = true,
                 ModelKind::Tagged { variants, .. } => variants[i].boxed = true,
-                ModelKind::Untagged { variants } => variants[i].boxed = true,
+                ModelKind::Untagged { variants, .. } => variants[i].boxed = true,
                 _ => {}
             }
         }
@@ -1143,7 +1315,7 @@ fn direct_targets(kind: &ModelKind) -> Vec<String> {
             fields.iter().filter_map(|f| direct_name(&f.ty)).collect()
         }
         ModelKind::Tagged { variants, .. } => variants.iter().map(|v| v.model.clone()).collect(),
-        ModelKind::Untagged { variants } => {
+        ModelKind::Untagged { variants, .. } => {
             variants.iter().filter_map(|v| direct_name(&v.ty)).collect()
         }
         ModelKind::Alias(ty) | ModelKind::Newtype(ty) => direct_name(ty).into_iter().collect(),
@@ -1157,9 +1329,9 @@ struct Collected<'a> {
     required: &'a mut HashSet<String>,
     additional: &'a mut Option<(Value, String)>,
     closed: &'a mut bool,
-    /// `(property, earlier pointer, later pointer)` for each property an `allOf` member
-    /// redefines in a way that drops the earlier definition's constraints.
-    overlaps: &'a mut Vec<(String, String, String)>,
+    /// Every definition of a property that a later `allOf` member replaced, in order.
+    earlier: &'a mut HashMap<String, Vec<(Value, String)>>,
+    key_rules: &'a mut KeyRules,
 }
 
 /// `{type: object, additionalProperties: false}` without properties: only `{}` is valid, so
@@ -1202,6 +1374,8 @@ pub fn constraints(s: &Value) -> Constraints {
             .into_iter()
             .collect(),
         unique_items: bool_field(s, "uniqueItems"),
+        min_properties: int("minProperties"),
+        max_properties: int("maxProperties"),
         items: None,
     };
     if str_field(s, "type").is_none_or(|t| t == "string") {

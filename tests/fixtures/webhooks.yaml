@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: Payments with webhooks
+  version: "1.0"
+paths:
+  /payments:
+    post:
+      tags: [payments]
+      operationId: createPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Payment"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Payment"}
+webhooks:
+  payment.succeeded:
+    post:
+      operationId: paymentSucceeded
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PaymentEvent"}
+      responses:
+        "204": {description: Received.}
+  dispute:
+    $ref: "#/components/pathItems/DisputeAlias"
+  refund:
+    post:
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string}
+                amount: {type: integer, minimum: 1}
+      responses:
+        "200": {description: Received.}
+components:
+  pathItems:
+    DisputeAlias:
+      $ref: "#/components/pathItems/Dispute"
+    Dispute:
+      post:
+        operationId: disputeOpened
+        responses:
+          "204": {description: Received.}
+  schemas:
+    Payment:
+      type: object
+      required: [amount]
+      properties:
+        id: {type: string, readOnly: true}
+        amount: {type: integer, minimum: 1}
+    PaymentEvent:
+      type: object
+      required: [type, payment]
+      properties:
+        type: {const: payment.succeeded}
+        payment: {$ref: "#/components/schemas/Payment"}

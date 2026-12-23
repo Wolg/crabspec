@@ -1,6 +1,6 @@
 [package]
 name = "crabspec"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 description = "Generate Axum servers from OpenAPI 3.0/3.1 and TypeSpec specs: routing, typed requests and responses, validation"
 repository = "https://github.com/Wolg/crabspec"
@@ -11,6 +11,15 @@ license = "MIT"
 readme = "README.md"
 keywords = ["openapi", "typespec", "axum", "codegen", "server"]
 categories = ["development-tools", "web-programming::http-server"]
+
+# `cargo binstall crabspec` downloads the release binaries instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/crabspec-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "crabspec-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [dependencies]
 # The router axum 0.8 uses: routes are checked against it when generating.

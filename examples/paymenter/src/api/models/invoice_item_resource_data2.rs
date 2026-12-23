@@ -32,10 +32,14 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData2 {
             )
         {
             let candidate = Self::InvoiceResourceIdentifier(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && let Ok(v) = <std::collections::HashMap<
@@ -44,10 +48,14 @@ impl<'de> Deserialize<'de> for InvoiceItemResourceData2 {
             > as Deserialize>::deserialize(&value)
         {
             let candidate = Self::Object(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

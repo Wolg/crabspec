@@ -179,7 +179,12 @@ impl Outcome {
         let mut map = Map::new();
         map.insert("version".into(), json!(ENVELOPE_VERSION));
         map.insert("command".into(), json!(self.command));
-        map.insert("status".into(), json!(self.exit.status()));
+        // `diff` exits 1 for breaking changes, not stale code.
+        let status = match (self.command, self.exit) {
+            ("diff", Exit::Stale) => "breaking",
+            (_, exit) => exit.status(),
+        };
+        map.insert("status".into(), json!(status));
         map.insert("exit_code".into(), json!(self.exit as i32));
         if let Some(mode) = self.mode {
             map.insert("mode".into(), json!(mode));

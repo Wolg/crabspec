@@ -34,10 +34,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <CouponResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::CouponResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -46,10 +50,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -58,10 +66,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <OrderResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::OrderResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -70,10 +82,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <ProductResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::ProductResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -82,10 +98,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <InvoiceResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::InvoiceResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -94,10 +114,14 @@ impl<'de> Deserialize<'de> for ServicesStoreOkBodyIncludedItem {
             && let Ok(v) = <PropertyResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::PropertyResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

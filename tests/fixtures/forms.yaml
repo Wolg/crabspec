@@ -1,0 +1,219 @@
+openapi: 3.0.3
+info:
+  title: Forms and uploads
+  version: "1.0"
+paths:
+  /pets:
+    post:
+      operationId: createPet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Pet"
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/Pet"
+          application/xml:
+            schema:
+              $ref: "#/components/schemas/Pet"
+      responses:
+        "200":
+          description: The pet as received.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+  /pets/import:
+    post:
+      operationId: importPets
+      requestBody:
+        required: true
+        content:
+          text/xml:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/Pet"}
+      responses:
+        "200":
+          description: The pets as received.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Pet"}
+  /xmlpets:
+    post:
+      operationId: createXmlPet
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema: {$ref: "#/components/schemas/XmlPet"}
+      responses:
+        "200":
+          description: The pet, in JSON or XML as `Accept` asks.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XmlPet"}
+            application/xml:
+              schema: {$ref: "#/components/schemas/XmlPet"}
+  /xmlpets/one:
+    get:
+      operationId: oneXmlPet
+      responses:
+        "200":
+          description: A pet, in XML only.
+          content:
+            application/xml:
+              schema: {$ref: "#/components/schemas/XmlPet"}
+  /xmlpets/names:
+    get:
+      operationId: xmlPetNames
+      responses:
+        "200":
+          description: Names, in XML only.
+          content:
+            application/xml:
+              schema:
+                type: array
+                xml: {name: names}
+                items: {type: string, xml: {name: "n"}}
+  /login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                username: {type: string, minLength: 1}
+                password: {type: string}
+                remember: {type: boolean}
+                scopes: {type: array, items: {type: string}}
+              required: [username, password, scopes]
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: {type: string, maxLength: 20}
+                  remember: {type: boolean}
+  /events:
+    get:
+      operationId: events
+      parameters:
+        - {name: topic, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Server-sent events.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        "404":
+          description: No such topic.
+  /uploads:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadForm"
+      responses:
+        "200":
+          description: What arrived.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [name, age]
+      properties:
+        name: {type: string, minLength: 1}
+        age: {type: integer, minimum: 0}
+        weight: {type: number}
+        vaccinated: {type: boolean}
+        tags: {type: array, items: {type: string}}
+        nickname: {type: string, nullable: true}
+        ids:
+          type: array
+          items: {type: integer, nullable: true}
+        owner:
+          $ref: "#/components/schemas/Owner"
+        scores:
+          $ref: "#/components/schemas/Scores"
+        visits:
+          type: array
+          items:
+            $ref: "#/components/schemas/Visit"
+    XmlPet:
+      type: object
+      xml: {name: pet}
+      required: [name]
+      properties:
+        id: {type: integer, xml: {attribute: true}}
+        name: {type: string, maxLength: 10, xml: {name: petName}}
+        tags:
+          type: array
+          xml: {wrapped: true}
+          items: {type: string, xml: {name: tag}}
+        photos:
+          type: array
+          items: {type: string, xml: {name: photo}}
+        parent: {$ref: "#/components/schemas/XmlPet"}
+        counts:
+          type: object
+          additionalProperties:
+            type: array
+            items: {type: integer}
+    Owner:
+      type: object
+      properties:
+        name: {type: string}
+        phone: {type: string}
+    Scores:
+      type: object
+      properties:
+        name: {type: string}
+      additionalProperties: {type: integer}
+    Visit:
+      type: object
+      required: [day]
+      properties:
+        day: {type: integer, maximum: 31}
+    UploadForm:
+      type: object
+      required: [title, file]
+      properties:
+        title: {type: string, maxLength: 20}
+        count: {type: integer}
+        file: {type: string, format: binary}
+        attachments:
+          type: array
+          uniqueItems: true
+          items: {type: string, format: binary}
+        meta:
+          $ref: "#/components/schemas/Owner"
+    UploadSummary:
+      type: object
+      properties:
+        title: {type: string}
+        count: {type: integer}
+        filename: {type: string}
+        content_type: {type: string}
+        text: {type: string}
+        attachments:
+          type: array
+          items: {type: string}
+        meta_name: {type: string}

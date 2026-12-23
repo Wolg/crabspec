@@ -65,8 +65,11 @@ Every parameter is written the way the generated server reads it, so a request t
 | Query objects | `deepObject` as `filter[status]=paid`, exploded `form` as top-level keys (`status=paid`), `form` with `explode: false` as `filter=status,paid`. `null` properties are left out; array properties repeat the key. |
 | Headers | As text; arrays comma-separated. |
 | Cookies | One `Cookie` header, `name=value` pairs, values as they are. |
-| JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. |
-| Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). For `multipart/form-data` you build the body; its boundary isn't known to crabspec. |
+| JSON bodies | `Content-Type: application/json`. Optional bodies are sent only when `Some`. An operation that takes JSON and a form is called with JSON. |
+| Forms | For an operation that takes `application/x-www-form-urlencoded` and not JSON: properties as fields, arrays as repeated fields, nested objects with brackets (`owner[name]=Ann`, `visits[0][day]=1`), an empty object as `{}`, `null` as an empty field (which the server reads as `null` where allowed). An empty array sends nothing: the server reads a required array left out as empty. |
+| Multipart | For an operation that takes only `multipart/form-data`: a part per property, an `rt::Upload` as a file part (its `filename`, else the property's name, and its `content_type`, else `application/octet-stream`), arrays as repeated parts, objects as `application/json` parts, `null` as an empty part. Build a file with `rt::Upload::new(bytes).with_filename("a.png").with_content_type("image/png")`. |
+| XML | For an operation that takes only XML, in the media type the spec names: a root element named after the schema's `xml.name` (or the model), properties as elements or attributes and arrays wrapped or repeated as its `xml` objects say, an explicit `null` as `xsi:nil`. Responses in XML are read the same way (by their `Content-Type`); an operation that answers only in XML sends `Accept` for it. |
+| Other bodies | The `Bytes` as they are, with the spec's media type as `Content-Type` (none for a wildcard like `*/*`). |
 
 HEAD responses have no body, so for a `HEAD` operation crabspec leaves a declared response body out of the types (with a warning), on the server and the client alike.
 
@@ -135,6 +138,22 @@ let client = Client::with_transport(
 
 Requests go through the whole server stack (routing, parsing, authentication, validation, your handlers) without a socket. The [tutorial](tutorial.md#5-the-client-tested-in-process) tests a secured API this way, with its `401` and `422` responses declared so they decode into typed variants. crabspec's own tests run every operation shape this way, and once over localhost with reqwest.
 
+## Server-sent events
+
+An operation that answers `text/event-stream` gets a second method, `<operation>_events`, that reads the events as they arrive:
+
+```rust
+let mut events = client.default().watch_events(WatchRequest { topic: Some("cats".into()) }).await?;
+while let Some(event) = events.next_event().await? {
+    println!("{}: {}", event.event, event.data);   // `message` when the server named none
+    let update: models::Update = event.json()?;    // the data as JSON
+}
+```
+
+Each `client::Event` has its `event`, `data` (lines joined with `\n`), the last `id` the server sent, and `retry`. Parsing follows the WHATWG rules browsers use (any line end, `:` comments, a leading space after the colon dropped; an event the server didn't finish with a blank line is dropped). A status other than 2xx is a `ClientError::UnexpectedStatus` with its body, as with the other methods; a 2xx that isn't `text/event-stream` is a `ClientError::Decode`. One event may be at most the [response size limit](#response-size-limit); the stream as a whole has no limit. The method doesn't reconnect: on an error, call it again (with a `Last-Event-ID` header if your server supports it).
+
+`ReqwestTransport` streams the body. A transport of your own streams too if it implements `Transport::open` (return a `client::ByteStream::chunks(source)` over a `client::ChunkSource`); otherwise `open` reads the whole response with `send` and hands it over at once, which is fine for tests that call the router in process, as long as the stream ends.
+
 ## Response size limit
 
 A response body, error bodies included, may have at most 32 MiB (`client::DEFAULT_MAX_RESPONSE_SIZE`); a longer one fails the call with `ClientError::ResponseTooLarge { status, limit }`. Change it with `.with_max_response_size(bytes)`:
@@ -147,6 +166,6 @@ The default transport fails as soon as a `Content-Length` over the limit arrives
 
 ## Not supported yet
 
-- **Streaming**: request and response bodies are read whole (up to the [size limit](#response-size-limit)).
-- **Request validation** on the client side.
+- **Streaming**: request bodies, and response bodies other than server-sent events, are read whole (up to the [size limit](#response-size-limit)).
+- **Request validation** on the client side (the server checks; `rt::Validate::validate(&value)` checks a model by hand).
 - **Retries, middleware and per-call options**: configure them on the `reqwest::Client`, or write a `Transport` that wraps another. [Recipes](recipes.md#client-retries-and-middleware) has a tested one over `reqwest-middleware` and `reqwest-retry` that keeps the size limit and retries only replay-safe methods.

@@ -355,6 +355,87 @@ fn is_json(media: &str) -> bool {
     media == "application/json" || media.ends_with("+json") || media == "*/*"
 }
 
+/// Turns the properties a multipart `encoding` gives a file's content type into files
+/// (`Ty::Upload`, or an array of them), where their schema left them untyped or text.
+fn files_from_encoding(l: &mut Lowerer, ty: &Ty, content: &Value) {
+    let Some(Value::Object(encoding)) = content.get("encoding") else {
+        return;
+    };
+    let files: Vec<&String> = encoding
+        .iter()
+        .filter(|(_, e)| {
+            e.get("contentType")
+                .and_then(Value::as_str)
+                .is_some_and(|types| {
+                    types.split(',').all(|t| {
+                        let t = t
+                            .split(';')
+                            .next()
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_lowercase();
+                        !(t == "application/json" || t.ends_with("+json") || t.starts_with("text/"))
+                    })
+                })
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let Ty::Named(name) = crate::emit_models::resolve(ty, &l.models).clone() else {
+        return;
+    };
+    let Some(ModelKind::Struct { fields, .. }) = l.models.get_mut(&name).map(|m| &mut m.kind)
+    else {
+        return;
+    };
+    for field in fields.iter_mut().filter(|f| files.contains(&&f.wire)) {
+        field.ty = match &field.ty {
+            Ty::Json | Ty::String => Ty::Upload,
+            Ty::Vec(item) if matches!(**item, Ty::Json | Ty::String) => {
+                Ty::Vec(Box::new(Ty::Upload))
+            }
+            other => other.clone(),
+        };
+        // A file has no text to check.
+        if field.ty != Ty::String {
+            field.constraints.min_length = None;
+            field.constraints.max_length = None;
+            field.constraints.patterns.clear();
+        }
+    }
+}
+
+/// A media type crabspec decodes into the body's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Structured {
+    Json,
+    Form,
+    Multipart,
+    Xml,
+}
+
+fn structured_media(media: &str) -> Option<Structured> {
+    let bare = media.split(';').next().unwrap_or_default().trim();
+    if is_json(media) {
+        Some(Structured::Json)
+    } else if bare.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        Some(Structured::Form)
+    } else if bare.eq_ignore_ascii_case("multipart/form-data") {
+        Some(Structured::Multipart)
+    } else if is_xml(bare) {
+        Some(Structured::Xml)
+    } else {
+        None
+    }
+}
+
+fn is_xml(bare: &str) -> bool {
+    let bare = bare.to_ascii_lowercase();
+    bare == "application/xml" || bare == "text/xml" || bare.ends_with("+xml")
+}
+
 fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &Value)> {
     content
         .iter()
@@ -364,7 +445,29 @@ fn pick_content(content: &serde_json::Map<String, Value>) -> Option<(&String, &V
 
 /// Parameters and headers are text: an array of them can't hold `null` items. Nullable items
 /// (`Option<T>`, see `Ty::Nullable`) are read as plain items instead, with a warning.
+fn no_files(ty: Ty, models: &Models) -> Ty {
+    fn has(ty: &Ty, models: &Models) -> bool {
+        match crate::emit_models::resolve(ty, models) {
+            Ty::Upload => true,
+            Ty::Vec(inner) | Ty::Map(inner) | Ty::Nullable(inner) => has(inner, models),
+            _ => false,
+        }
+    }
+    if !has(&ty, models) {
+        return ty;
+    }
+    match crate::emit_models::resolve(&ty, models).clone() {
+        Ty::Upload => Ty::String,
+        Ty::Vec(inner) => Ty::Vec(Box::new(no_files(*inner, models))),
+        Ty::Map(inner) => Ty::Map(Box::new(no_files(*inner, models))),
+        Ty::Nullable(inner) => Ty::Nullable(Box::new(no_files(*inner, models))),
+        other => other,
+    }
+}
+
 fn non_null_items(l: &mut Lowerer, ty: Ty, what: &str, ptr: &str) -> Ty {
+    // Parameters and headers are text: a `format: binary` one is a string.
+    let ty = no_files(ty, &l.models);
     match crate::emit_models::resolve(&ty, &l.models) {
         Ty::Vec(item) => match item.as_ref() {
             Ty::Nullable(inner) => {
@@ -399,35 +502,124 @@ fn lower_body(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let mut constraints = Constraints::default();
-    let kind = match body
+    let mut media = BodyMedia::default();
+    let mut xml_media: Option<String> = None;
+    let mut xml = XmlInfo::default();
+    let empty = serde_json::Map::new();
+    let content = body
         .get("content")
         .and_then(Value::as_object)
-        .and_then(pick_content)
-    {
-        Some((media, content)) if is_json(media) => {
-            let schema = content.get("schema").cloned().unwrap_or(Value::Bool(true));
-            let ptr = format!("{body_ptr}/content/{}/schema", escape(media));
+        .unwrap_or(&empty);
+    // The structured media types, JSON first, then forms, then multipart: the first one's
+    // schema types the body, and the others are accepted where they repeat it.
+    let mut structured: Vec<(&String, &Value, Structured)> = content
+        .iter()
+        .filter_map(|(media, c)| structured_media(media).map(|kind| (media, c, kind)))
+        .collect();
+    structured.sort_by_key(|(_, _, kind)| *kind);
+    let kind = match structured.first() {
+        Some(&(primary, primary_content, _)) => {
+            let schema = primary_content
+                .get("schema")
+                .cloned()
+                .unwrap_or(Value::Bool(true));
+            let ptr = format!("{body_ptr}/content/{}/schema", escape(primary));
             let name = component_name(&body_ptr, "/components/requestBodies/")
                 .unwrap_or_else(|| format!("{type_prefix}Body"));
             let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Write);
             constraints = c;
+            xml = l.xml_info(&schema, true);
+            // A multipart `encoding` with a file's content type (`*/*`, `image/png`; not JSON or
+            // text) makes the property a file, whatever its schema says (TypeSpec writes
+            // `HttpPart<File>` as `{}` with `contentType: '*/*'`).
+            for (_, content, kind) in &structured {
+                if *kind == Structured::Multipart
+                    && content.get("schema").cloned().unwrap_or(Value::Bool(true)) == schema
+                {
+                    files_from_encoding(l, &ty, content);
+                }
+            }
+            for (other, other_content, kind) in &structured {
+                let other_schema = other_content
+                    .get("schema")
+                    .cloned()
+                    .unwrap_or(Value::Bool(true));
+                if other_schema != schema && *kind == Structured::Json {
+                    // Every JSON media type is read as JSON: with the first one's schema.
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::IgnoredConstraint,
+                            format!("{type_prefix}: the `{other}` request body has another schema than `{primary}`; it is read with `{primary}`'s schema"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                    continue;
+                }
+                if other_schema != schema {
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::RejectsValidInput,
+                            format!("{type_prefix}: the `{other}` request body has another schema than `{primary}`; only bodies with `{primary}`'s schema are accepted, so `{other}` is answered with `415`"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                    continue;
+                }
+                match kind {
+                    Structured::Json => media.json = true,
+                    Structured::Form => media.form = true,
+                    Structured::Multipart => media.multipart = true,
+                    Structured::Xml => {
+                        media.xml = true;
+                        xml_media.get_or_insert_with(|| {
+                            other
+                                .split(';')
+                                .next()
+                                .unwrap_or_default()
+                                .trim()
+                                .to_string()
+                        });
+                    }
+                }
+            }
+            for other in content.keys() {
+                if structured_media(other).is_none() {
+                    l.warnings.push(
+                        crate::diagnostics::Diagnostic::new(
+                            "media-type-ignored",
+                            crate::diagnostics::Impact::RejectsValidInput,
+                            format!("{type_prefix}: `{other}` request bodies aren't supported beside `{primary}`, and are answered with `415`"),
+                        )
+                        .at(format!("{body_ptr}/content/{}", escape(other))),
+                    );
+                }
+            }
             BodyKind::Json(ty)
         }
-        Some((media, _)) => {
-            l.warnings.push(
-                crate::diagnostics::Diagnostic::new(
-                    "raw-request-body",
-                    crate::diagnostics::Impact::LostType,
-                    format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
-                )
-                .at(body_ptr.as_str()),
-            );
-            BodyKind::Raw(media.clone())
+        None => {
+            match content.iter().next() {
+                Some((media, _)) => {
+                    l.warnings.push(
+                    crate::diagnostics::Diagnostic::new(
+                        "raw-request-body",
+                        crate::diagnostics::Impact::LostType,
+                        format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
+                    )
+                    .at(body_ptr.as_str()),
+                );
+                    BodyKind::Raw(media.clone())
+                }
+                None => BodyKind::Raw("application/octet-stream".into()),
+            }
         }
-        None => BodyKind::Raw("application/octet-stream".into()),
     };
     RequestBody {
         kind,
+        media,
+        xml_media,
+        xml,
         required,
         constraints,
     }
@@ -469,19 +661,38 @@ fn lower_responses(
         };
         let variant = unique(&status_variant(key), &mut variants);
 
-        let body = response
-            .get("content")
-            .and_then(Value::as_object)
-            .and_then(pick_content)
+        let mut constraints = Constraints::default();
+        let mut xml = XmlInfo::default();
+        let content_map = response.get("content").and_then(Value::as_object);
+        // An XML representation: alone, or beside JSON with the same schema.
+        let xml_entry = content_map.and_then(|c| {
+            c.iter().find(|(m, c)| {
+                is_xml(m.split(';').next().unwrap_or_default().trim()) && c.get("schema").is_some()
+            })
+        });
+        let json_entry = content_map.and_then(|c| c.iter().find(|(m, _)| is_json(m)));
+        let xml_media = match (json_entry, xml_entry) {
+            (Some((_, j)), Some((m, x))) if j.get("schema") == x.get("schema") => Some(m.clone()),
+            (None, Some((m, _))) => Some(m.clone()),
+            _ => None,
+        };
+        let json = json_entry.is_some();
+        let body = content_map
+            .and_then(|c| match (json_entry, xml_entry) {
+                (None, Some(entry)) => Some(entry),
+                _ => pick_content(c),
+            })
             .map(|(media, content)| {
-                if is_json(media) {
+                if is_json(media) || xml_media.as_deref() == Some(media.as_str()) {
                     let schema = content.get("schema").cloned().unwrap_or(Value::Bool(true));
                     let ptr = format!("{resp_ptr}/content/{}/schema", escape(media));
                     // A shared `components/responses/X` is named `X`, not after whichever
                     // operation happens to use it first.
                     let name = component_name(&resp_ptr, "/components/responses/")
                         .unwrap_or_else(|| format!("{type_prefix}{variant}Body"));
-                    let (ty, _, _) = l.ty_of(&schema, &ptr, &name, Dir::Read);
+                    let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Read);
+                    constraints = c;
+                    xml = l.xml_info(&schema, true);
                     BodyKind::Json(ty)
                 } else {
                     BodyKind::Raw(media.clone())
@@ -538,10 +749,15 @@ fn lower_responses(
                 });
             }
         }
+        let xml_media = xml_media.filter(|_| matches!(body, Some(BodyKind::Json(_))));
         out.push(Response {
             variant,
             status,
             body,
+            constraints,
+            json,
+            xml_media,
+            xml,
             headers,
             doc: str_field(response, "description").map(str::to_string),
         });
@@ -555,6 +771,10 @@ fn lower_responses(
             variant: "Other".into(),
             status: Status::Default,
             body: Some(BodyKind::Raw("*/*".into())),
+            constraints: Constraints::default(),
+            json: false,
+            xml_media: None,
+            xml: XmlInfo::default(),
             headers: Vec::new(),
             doc: Some("The spec describes no responses: any status, any body.".into()),
         });

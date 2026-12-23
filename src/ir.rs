@@ -22,6 +22,9 @@ pub enum Ty {
     Nullable(Box<Ty>),
     /// A string format as a Rust type (`--format-types`), e.g. `uuid::Uuid`.
     Format(TypedFormat),
+    /// A file: `format: binary` (or OpenAPI 3.1's `contentMediaType` without
+    /// `contentEncoding`), as `rt::Upload`. A file part of a multipart body; elsewhere, text.
+    Upload,
 }
 
 /// A string format held as a Rust type instead of a validated `String`. Chosen with
@@ -217,6 +220,9 @@ pub struct Constraints {
     pub multiple_of: Vec<Divisor>,
     /// `uniqueItems: true`: no two items may be equal as JSON values.
     pub unique_items: bool,
+    /// `minProperties`/`maxProperties` of a map. (A struct's are in `KeyRules`.)
+    pub min_properties: Option<u64>,
+    pub max_properties: Option<u64>,
     /// Constraints on each array item or map value.
     pub items: Option<Box<Constraints>>,
 }
@@ -401,6 +407,8 @@ impl Constraints {
             }
         }
         self.unique_items |= other.unique_items;
+        self.min_properties = tighter(self.min_properties, other.min_properties, true);
+        self.max_properties = tighter(self.max_properties, other.max_properties, false);
         self.items = match (self.items.take(), other.items) {
             (Some(mut a), Some(b)) => {
                 a.merge(*b);
@@ -470,6 +478,18 @@ pub struct Field {
     /// the schema after lowering (see `defaults`); `None` when absent or unusable.
     pub default: Option<serde_json::Value>,
     pub doc: Option<String>,
+    /// The property's `xml` object.
+    pub xml: XmlInfo,
+}
+
+/// An `xml` object: the element (or attribute) name, and for arrays the wrapping and the
+/// items' element name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct XmlInfo {
+    pub name: Option<String>,
+    pub attribute: bool,
+    pub wrapped: bool,
+    pub item_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -482,6 +502,22 @@ pub struct TaggedVariant {
     pub has_tag_field: bool,
     /// Whether `wire` is the schema-name default because the spec gives no explicit mapping.
     pub implicit_wire: bool,
+}
+
+/// `minProperties`, `maxProperties` and `dependentRequired` of an object, checked against the
+/// keys as sent (unknown keys too, which the struct doesn't keep).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    /// `(key, keys required when it is present)`.
+    pub dependent: Vec<(String, Vec<String>)>,
+}
+
+impl KeyRules {
+    pub fn is_empty(&self) -> bool {
+        *self == KeyRules::default()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -510,6 +546,8 @@ pub enum ModelKind {
         /// discriminator the struct doesn't declare, and properties dropped from this view
         /// (`readOnly` ones in an `...Input` model).
         extra_keys: Vec<String>,
+        /// Rules about which keys the object has, checked on the keys as sent.
+        key_rules: KeyRules,
     },
     StringEnum {
         variants: Vec<(String, String)>,
@@ -531,6 +569,9 @@ pub enum ModelKind {
     },
     Untagged {
         variants: Vec<UntaggedVariant>,
+        /// A `oneOf` without a discriminator: a value that two variants accept is rejected.
+        /// (`anyOf`, and unions told apart by a tag, take the first variant that matches.)
+        exclusive: bool,
     },
     Alias(Ty),
     /// A recursive alias, emitted as a transparent tuple struct.
@@ -542,6 +583,8 @@ pub struct Model {
     pub name: String,
     pub doc: Option<String>,
     pub kind: ModelKind,
+    /// The schema's `xml.name`: its element name as an XML root.
+    pub xml_name: Option<String>,
 }
 
 pub type Models = IndexMap<String, Model>;
@@ -582,9 +625,44 @@ pub enum BodyKind {
     Raw(String),
 }
 
+/// The media types a structured request body (`BodyKind::Json`) is accepted in: those the
+/// spec lists with the same schema.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BodyMedia {
+    /// `application/json` (or `+json`).
+    pub json: bool,
+    /// `application/x-www-form-urlencoded`.
+    pub form: bool,
+    /// `multipart/form-data`.
+    pub multipart: bool,
+    /// `application/xml`, `text/xml` or `+xml`.
+    pub xml: bool,
+}
+
+impl BodyMedia {
+    pub const JSON: BodyMedia = BodyMedia {
+        json: true,
+        form: false,
+        multipart: false,
+        xml: false,
+    };
+
+    /// Only JSON, as before forms and multipart bodies were typed.
+    pub fn json_only(self) -> bool {
+        self == BodyMedia::JSON
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RequestBody {
     pub kind: BodyKind,
+    /// For a structured body: the media types it is accepted in.
+    pub media: BodyMedia,
+    /// The XML media type the spec names (`text/xml`, `application/atom+xml`), which the
+    /// client sends.
+    pub xml_media: Option<String>,
+    /// The body schema's own `xml` object (root name, array items' name).
+    pub xml: XmlInfo,
     pub required: bool,
     /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
     /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.
@@ -612,6 +690,15 @@ pub struct Response {
     pub variant: String,
     pub status: Status,
     pub body: Option<BodyKind>,
+    /// Constraints on the body's root, checked when response validation is on.
+    pub constraints: Constraints,
+    /// Whether the spec lists JSON for the body.
+    pub json: bool,
+    /// The XML media type the spec lists with the body's schema: the body is written in XML
+    /// (always without JSON, else when the request's `Accept` prefers it).
+    pub xml_media: Option<String>,
+    /// The body schema's own `xml` object.
+    pub xml: XmlInfo,
     pub headers: Vec<ResponseHeader>,
     pub doc: Option<String>,
 }

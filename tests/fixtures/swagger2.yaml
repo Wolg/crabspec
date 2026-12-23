@@ -1,0 +1,98 @@
+swagger: "2.0"
+info:
+  title: Swagger 2.0 store
+  version: "1.0"
+host: store.example.com
+basePath: /v2
+schemes: [https]
+consumes: [application/json]
+produces: [application/json]
+securityDefinitions:
+  api_key: {type: apiKey, name: api_key, in: header}
+  basic: {type: basic}
+parameters:
+  limit: {name: limit, in: query, type: integer, minimum: 1, maximum: 100, default: 20}
+  orderBody:
+    name: order
+    in: body
+    required: true
+    schema: {$ref: "#/definitions/Order"}
+responses:
+  NotFound:
+    description: Not found.
+    schema: {$ref: "#/definitions/Error"}
+paths:
+  /pets:
+    get:
+      tags: [pets]
+      operationId: findPets
+      parameters:
+        - $ref: "#/parameters/limit"
+        - {name: status, in: query, type: array, items: {type: string, enum: [available, sold]}, collectionFormat: multi}
+        - {name: ids, in: query, type: array, items: {type: integer}, collectionFormat: csv}
+      responses:
+        "200":
+          description: Pets.
+          headers:
+            X-Total: {type: integer}
+          schema:
+            type: array
+            items: {$ref: "#/definitions/Pet"}
+    post:
+      tags: [pets]
+      operationId: addPet
+      security: [{api_key: []}]
+      parameters:
+        - {name: pet, in: body, required: true, schema: {$ref: "#/definitions/Pet"}}
+      responses:
+        "201": {description: Created., schema: {$ref: "#/definitions/Pet"}}
+        "404": {$ref: "#/responses/NotFound"}
+  /pets/{petId}/photo:
+    post:
+      tags: [pets]
+      operationId: uploadPhoto
+      consumes: [multipart/form-data]
+      parameters:
+        - {name: petId, in: path, required: true, type: integer, format: int64}
+        - {name: file, in: formData, required: true, type: file}
+        - {name: caption, in: formData, type: string, maxLength: 50}
+      responses:
+        "204": {description: Uploaded.}
+  /pets/{petId}:
+    post:
+      tags: [pets]
+      operationId: updatePetWithForm
+      consumes: [application/x-www-form-urlencoded]
+      parameters:
+        - {name: petId, in: path, required: true, type: integer, format: int64}
+        - {name: name, in: formData, type: string}
+        - {name: status, in: formData, type: string}
+      responses:
+        "204": {description: Updated.}
+  /orders:
+    post:
+      tags: [store]
+      operationId: placeOrder
+      security: [{basic: []}]
+      parameters:
+        - $ref: "#/parameters/orderBody"
+      responses:
+        "200": {description: Placed., schema: {$ref: "#/definitions/Order"}}
+definitions:
+  Pet:
+    type: object
+    required: [name]
+    properties:
+      id: {type: integer, format: int64}
+      name: {type: string, minLength: 1}
+      tag: {type: string, x-nullable: true}
+      status: {type: string, enum: [available, sold]}
+  Order:
+    type: object
+    properties:
+      petId: {type: integer, format: int64}
+      quantity: {type: integer, minimum: 1}
+  Error:
+    type: object
+    properties:
+      message: {type: string}

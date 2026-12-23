@@ -71,7 +71,7 @@ The behavior rows have regression tests in [`examples/typespec-petstore/tests/co
 The [documentation](docs/README.md) covers every step in detail ([online](https://crabspec.wolg.dev/docs/)): [getting started](docs/getting-started.md), [a tutorial](docs/tutorial.md) (auth, merge-patch, custom errors, the client, `--check`), [recipes](docs/recipes.md) (API reference page, tracing, client retries, Prism, Schemathesis), [implementing the API](docs/implementing.md), [types](docs/types.md), [validation](docs/validation.md), [security](docs/security.md), [working with coding agents](docs/agents.md) and [Laravel for Rust](docs/frameworks.md).
 
 ```sh
-cargo install crabspec
+cargo install crabspec      # or: cargo binstall crabspec, mise use github:Wolg/crabspec
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
 crabspec generate openapi.yaml -o my-api --client   # plus a typed client sharing the server's types
@@ -150,6 +150,10 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 
 `router` returns a plain `axum::Router`, so your own tower layers (tracing, CORS, auth, compression) attach as usual.
 
+### Porting a Laravel API
+
+[Porting a Laravel API to Rust](docs/laravel.md): take the spec Scramble generates from your routes and FormRequests, keep Laravel's error shape (`rt::LaravelRenderer`), its forms, PHP-style arrays and uploads, port a tag at a time, and check with `crabspec diff` that clients see no change.
+
 ### Inside Laravel for Rust
 
 [Laravel for Rust](https://github.com/laravel/rust) is built on Axum, so a crabspec API mounts into a Laravel app with one catch-all route: Laravel serves the app and its middleware, and crabspec owns the API's routing, validation and types. See [`examples/laravel`](examples/laravel), tested in CI against Laravel's own test client, and [`examples/paymenter`](examples/paymenter): the admin API of [Paymenter](https://github.com/Paymenter/Paymenter), a real Laravel billing panel, generated from the OpenAPI spec Paymenter keeps current and served from Laravel for Rust.
@@ -160,19 +164,21 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Required vs optional, and nullable vs not, are four distinct shapes. A required nullable field rejects a missing key, and a non-nullable optional field rejects `null`.
   - Optional nullable fields are `Presence<T>` (`Absent`, `Null`, `Value`): three states, as JSON merge-patch needs.
   - Inheritance (`allOf` plus a discriminator) becomes a real `enum Pet { Cat(Cat), Dog(Dog) }`, and each subtype still serializes correctly on its own.
-  - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value takes the first variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant.
+  - `oneOf`/`anyOf` become tagged or untagged enums. An untagged value goes to the variant that both parses and passes validation, so `uint8 | -1` sends `-1` to the right variant, and a `oneOf` value that two variants accept is rejected, as JSON Schema says.
+  - `allOf` members that redefine a property keep both definitions' constraints.
   - String, integer and boolean enums and literals go on the wire correctly. Sized formats like `uint8` and `int16` enforce their ranges.
   - Typed maps (`additionalProperties`, or `unevaluatedProperties` in TypeSpec's 3.1 output) become `HashMap<String, T>` with their values validated.
   - `readOnly`/`writeOnly` produce separate `…Input` types, only where the two views actually differ.
 - **Requests checked before your code runs:**
   - Path, query (arrays as repeated keys or comma-separated, per `explode`), header and cookie parameters are parsed into typed fields, with defaults applied.
   - Object query parameters: `deepObject` (`?filter[status]=paid&filter[user_id]=3`) and form-style objects become typed structs or maps, validated like bodies.
+  - Form (`application/x-www-form-urlencoded`), `multipart/form-data` and XML bodies are typed and validated like JSON, PHP-style `tags[]=a&owner[name]=Ann` keys included; `format: binary` properties are `rt::Upload` files with their filename and content type ([docs](docs/implementing.md#forms-and-file-uploads)).
   - `minLength`/`maxLength` (counted in characters), `minimum`/`maximum`, `minItems`/`maxItems`.
   - `pattern`, read as ECMAScript with the `u` flag like most JSON Schema validators, translated so Rust matches exactly the same strings (`\d` is ASCII, `.` stops at every line terminator), and compiled once. Patterns that can't be expressed (lookaround, backreferences) or aren't valid ECMAScript are reported when generating instead of failing at runtime.
   - Constraints apply wherever they're written: next to a `$ref` (they add to the target's), on array items and map values, at any nesting depth.
   - `format: date-time`, `date`, `time` (RFC 3339, with real month lengths and leap years), `uuid`, `ipv4`, `ipv6`, `hostname`, `email` (a pragmatic RFC 5321 check), `uri` (absolute RFC 3986) and `byte` (base64).
   - Opt-in typed formats: `--format-types chrono,uuid,ip,bytes` (or `time` instead of `chrono`) generates `chrono::DateTime<FixedOffset>`, `NaiveDate`, `uuid::Uuid`, `std::net::Ipv4Addr` and `Vec<u8>` instead of `String`s, accepting exactly the same text.
-  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``. Want your own error format? `router_with_problems(app, renderer)` hands you each rejection as structured data ([docs](docs/validation.md)).
+  - Errors come back as `400`/`415`/`422` JSON with field paths, e.g. `body.owner.name` or `body.measurements.weight.value`, and plain messages like ``expected an integer, got `abc` ``. Want your own error format? `router_with_problems(app, renderer)` hands you each rejection as structured data, and `rt::LaravelRenderer` answers like Laravel's validator (`422 {"message", "errors": {"field": [...]}}`) ([docs](docs/validation.md)).
 - **Security from the spec, closed by default:**
   - Every scheme (`http` bearer and basic, `apiKey` in a header, query or cookie, `oauth2`, `openIdConnect`) becomes a method on a generated `Security` trait. crabspec extracts the credential; you decide who it belongs to.
   - The methods have no defaults: a server with a secured operation can't compile until the check is written.
@@ -191,6 +197,10 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Response headers are fields.
   - A range (`4XX`) or `default` response can't send a status another response declares: exact codes win over ranges and ranges over `default`, the order the client reads them in.
 - **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket. `--client-only` generates just the client and its types, without axum ([docs](docs/client.md)).
+- **Any spec you have:** OpenAPI 3.0 and 3.1, TypeSpec (through its OpenAPI output), and Swagger 2.0, read directly. `--webhooks` generates receivers for an API's webhooks.
+- **Spec changes you can trust:** `crabspec diff old.yaml new.yaml` lists what changed and fails CI on changes that break existing clients or servers: a new required parameter or property, a narrower request type, a tighter constraint, a removed response property, a new enum value in a response ([docs](docs/cli.md#crabspec-diff)).
+- **Streaming events:** the client reads `text/event-stream` responses as they arrive with `<operation>_events` ([docs](docs/client.md#server-sent-events)); the server takes axum's `Sse`.
+- **Responses checked too, when you want:** `rt::ValidateResponses` makes a handler's answer that breaks the spec a `500` listing what is wrong, in tests or staging.
 - **Observable:** routes keep the spec's parameter names (`/pets/{petId}` in `TraceLayer` and metrics), and every response carries `rt::OperationInfo` with the operation id ([docs](docs/observability.md)).
 - **No overhead:**
   - Serialization happens inline. Validation allocates nothing for valid input.
@@ -204,19 +214,18 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
 
 ## Status
 
-crabspec is **v0.5 and experimental**. Expect breaking changes. Not supported yet:
+crabspec is **v0.6 and experimental**. Expect breaking changes. Not supported yet:
 
 - **Partial support:**
-  - Multipart and other non-JSON request bodies arrive as raw `Bytes`.
+  - Request bodies that aren't JSON, forms, multipart or XML (plain text, binary) arrive as raw `Bytes`. Bodies are read whole: uploads aren't streamed. XML follows the spec's `xml` names, attributes and wrapping, not its namespaces.
   - Server-sent events and other non-JSON responses take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.
-  - Untagged unions take the first variant that parses and validates; `oneOf` exclusivity (exactly one match) isn't checked. crabspec warns about these (`oneof-ambiguous` where two variants clearly overlap).
   - Polymorphic bases follow the TypeSpec convention: a schema with a `discriminator` is the union of the schemas that extend it with `allOf`.
   - Variants that share a discriminator value (OpenAI's `InputMessage`/`OutputMessage` are both `"message"`) are tried in order.
   - Body-field defaults aren't filled in: fields stay `Option`, and `<field>_or_default()` returns the default, so "left out" stays distinguishable (a partial `PUT` or a `PATCH` needs that).
 - **Validation not enforced yet:**
-  - `allOf` members that constrain the same property: the last definition wins instead of the two being intersected (warned as `allof-overlap`).
+  - `allOf` members that redefine a property in ways that can't be combined (another type, nested properties): the last definition wins (warned as `allof-overlap`).
 
 Ideas and failing specs are very welcome. A spec that breaks crabspec is the best bug report.
 

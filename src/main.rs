@@ -99,6 +99,16 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+    /// Compare two versions of a spec: what changed, and whether clients and servers built
+    /// from the old one can break. Exits 1 when a change is breaking.
+    Diff {
+        /// The old spec (OpenAPI, YAML or JSON).
+        old: PathBuf,
+        /// The new spec.
+        new: PathBuf,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
     /// The crabspec Agent Skill: install it where coding agents find it, or print it.
     Skill {
         #[command(subcommand)]
@@ -169,6 +179,10 @@ struct SelectArgs {
     /// `--tag`: an operation either picks is generated.
     #[arg(long = "operation", value_name = "ID")]
     operations: Vec<String>,
+    /// Also generate the spec's `webhooks`, as operations to receive: each at `/<name>`,
+    /// tagged `webhooks` (`--tag webhooks` keeps only them). Recorded in `crabspec.json`.
+    #[arg(long)]
+    webhooks: bool,
 }
 
 impl SelectArgs {
@@ -176,6 +190,7 @@ impl SelectArgs {
         crabspec::Selection {
             tags: self.tags.clone(),
             operations: self.operations.clone(),
+            webhooks: self.webhooks,
         }
     }
 }
@@ -243,6 +258,7 @@ impl Command {
             Command::Handlers { .. } => "handlers",
             Command::Explain { .. } => "explain",
             Command::Operations { .. } => "operations",
+            Command::Diff { .. } => "diff",
             Command::Skill {
                 action: SkillCommand::Install { .. },
             } => "skill install",
@@ -260,6 +276,7 @@ impl Command {
             | Command::Handlers { format, .. }
             | Command::Explain { format, .. }
             | Command::Operations { format, .. }
+            | Command::Diff { format, .. }
             | Command::Skill {
                 action: SkillCommand::Install { format, .. },
             } => *format,
@@ -673,6 +690,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         client_only: settings.client_only,
         tags: settings.selection.tags.clone(),
         operations: settings.selection.operations.clone(),
+        webhooks: settings.selection.webhooks,
     };
     // For `next` hints: relative to the working directory, never absolute.
     let regenerate = if from_manifest {
@@ -1155,6 +1173,7 @@ fn run(command: Command) -> Res<Outcome> {
             format,
         } => scaffold(spec, out, api, handlers, select, dry_run, format),
         Command::Explain { code, format } => cli::query::explain(code, format),
+        Command::Diff { old, new, format } => cli::query::diff(&old, &new, format),
         Command::Skill { action } => match action {
             SkillCommand::Install {
                 claude,

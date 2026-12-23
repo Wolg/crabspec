@@ -30,10 +30,14 @@ impl<'de> Deserialize<'de> for AffiliatesUpdateOkBodyIncludedItem {
             && let Ok(v) = <UserResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::UserResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value
@@ -42,10 +46,14 @@ impl<'de> Deserialize<'de> for AffiliatesUpdateOkBodyIncludedItem {
             && let Ok(v) = <AffiliateOrderResource as Deserialize>::deserialize(&value)
         {
             let candidate = Self::AffiliateOrderResource(v);
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

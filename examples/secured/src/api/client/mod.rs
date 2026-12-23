@@ -115,6 +115,13 @@ impl<T: Transport> Client<T> {
     pub fn default(&self) -> DefaultClient<'_, T> {
         DefaultClient { client: self }
     }
+    /// Sends `call` and reads its response as server-sent events.
+    async fn open(&self, call: Call) -> Result<EventStream, ClientError> {
+        let mut request = call.build(&self.base_url)?;
+        request.extensions_mut().insert(ResponseLimit(self.max_response_size));
+        let response = self.transport.open(request).await?;
+        open_events(response, self.max_response_size).await
+    }
     async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
         let mut request = call.build(&self.base_url)?;
         let limit = self.max_response_size;
@@ -140,6 +147,265 @@ impl<T: Transport> Client<T> {
 /// is one too, e.g. a closure that calls an in-process `axum::Router` in tests.
 pub trait Transport: Send + Sync {
     fn send(&self, request: http::Request<Bytes>) -> impl Future<Output = Result<http::Response<Bytes>, ClientError>> + Send;
+
+    /// Sends a request and returns the response as its body arrives, for server-sent events
+    /// (the `_events` methods). By default the whole body is read with [`Transport::send`] and
+    /// handed over at once; [`ReqwestTransport`] streams it.
+    fn open(&self, request: http::Request<Bytes>) -> impl Future<Output = Result<http::Response<ByteStream>, ClientError>> + Send {
+        let response = self.send(request);
+        async move { Ok(response.await?.map(ByteStream::whole)) }
+    }
+}
+
+/// A response body read as it arrives: from [`Transport::open`].
+pub struct ByteStream(ByteSource);
+
+enum ByteSource {
+    Whole(Option<Bytes>),
+    Chunks(Box<dyn ChunkSource>),
+}
+
+/// Where a [`ByteStream`]'s chunks come from, for a [`Transport`] of your own that streams.
+pub trait ChunkSource: Send {
+    /// The next chunk; `None` at the end.
+    fn next_chunk(&mut self) -> std::pin::Pin<Box<dyn Future<Output = Result<Option<Bytes>, ClientError>> + Send + '_>>;
+}
+
+impl ByteStream {
+    /// A body that has already arrived.
+    pub fn whole(body: Bytes) -> Self {
+        ByteStream(ByteSource::Whole(Some(body)))
+    }
+
+    /// A body read from `source` chunk by chunk.
+    pub fn chunks(source: impl ChunkSource + 'static) -> Self {
+        ByteStream(ByteSource::Chunks(Box::new(source)))
+    }
+
+    /// The next chunk; `None` at the end.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, ClientError> {
+        match &mut self.0 {
+            ByteSource::Whole(body) => Ok(body.take().filter(|b| !b.is_empty())),
+            ByteSource::Chunks(source) => source.next_chunk().await,
+        }
+    }
+
+    /// The rest of the body, up to `limit` bytes.
+    async fn read_all(&mut self, status: StatusCode, limit: usize) -> Result<Bytes, ClientError> {
+        let mut body = Vec::new();
+        while let Some(chunk) = self.chunk().await? {
+            if body.len() + chunk.len() > limit {
+                return Err(ClientError::ResponseTooLarge { status, limit });
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Bytes::from(body))
+    }
+}
+
+struct ReqwestChunks(reqwest::Response);
+
+impl ChunkSource for ReqwestChunks {
+    fn next_chunk(&mut self) -> std::pin::Pin<Box<dyn Future<Output = Result<Option<Bytes>, ClientError>> + Send + '_>> {
+        Box::pin(async move { self.0.chunk().await.map_err(|e| ClientError::transport(e.without_url())) })
+    }
+}
+
+/// One server-sent event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// The `event:` field; `message` when the server sent none.
+    pub event: String,
+    /// The `data:` lines, joined with `\n`.
+    pub data: String,
+    /// The last `id:` the server sent (it carries over to later events).
+    pub id: Option<String>,
+    /// The `retry:` the server asked for, in milliseconds.
+    pub retry: Option<u64>,
+}
+
+impl Event {
+    /// The data as JSON.
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T, ClientError> {
+        serde_json::from_str(&self.data).map_err(|e| ClientError::Decode { status: StatusCode::OK, message: format!("event data: {e}"), body: Bytes::from(self.data.clone()) })
+    }
+}
+
+/// The events of a `text/event-stream` response, read as they arrive (WHATWG's parsing
+/// rules: `\r\n`, `\n` or `\r` line ends, `:` comments, a leading space after the colon
+/// dropped). One event may have at most the client's response size limit.
+pub struct EventStream {
+    body: ByteStream,
+    status: StatusCode,
+    headers: HeaderMap,
+    limit: usize,
+    buffer: Vec<u8>,
+    /// A chunk ended in `\r`: a `\n` starting the next one belongs to it.
+    after_cr: bool,
+    started: bool,
+    done: bool,
+    event: String,
+    data: String,
+    has_data: bool,
+    /// The bytes of the event being read (all its lines), against the limit.
+    event_bytes: usize,
+    id: Option<String>,
+    retry: Option<u64>,
+}
+
+impl EventStream {
+    #[doc(hidden)]
+    pub fn new(response: http::Response<ByteStream>, limit: usize) -> Self {
+        let (parts, body) = response.into_parts();
+        EventStream { body, status: parts.status, headers: parts.headers, limit, buffer: Vec::new(), after_cr: false, started: false, done: false, event: String::new(), data: String::new(), has_data: false, event_bytes: 0, id: None, retry: None }
+    }
+
+    /// The response status.
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The response headers.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The next event; `None` when the server closes the stream (an event it didn't finish
+    /// with a blank line is dropped, as browsers do).
+    pub async fn next_event(&mut self) -> Result<Option<Event>, ClientError> {
+        loop {
+            while let Some(line) = self.take_line() {
+                if let Some(event) = self.line(line)? {
+                    return Ok(Some(event));
+                }
+            }
+            if self.done {
+                return Ok(None);
+            }
+            // The event being read: what is left of its line, and its data so far.
+            if self.buffer.len() + self.data.len() > self.limit {
+                self.done = true;
+                self.buffer = Vec::new();
+                self.data = String::new();
+                return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
+            }
+            let chunk = match self.body.chunk().await {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    // The stream ends with the error: nothing half-read is kept.
+                    self.done = true;
+                    self.buffer = Vec::new();
+                    self.data = String::new();
+                    return Err(error);
+                }
+            };
+            match chunk {
+                Some(chunk) => {
+                    let mut chunk = &chunk[..];
+                    if self.after_cr && chunk.first() == Some(&b'\n') {
+                        chunk = &chunk[1..];
+                    }
+                    self.after_cr = false;
+                    self.buffer.extend_from_slice(chunk);
+                    if !self.started && self.buffer.len() >= 3 {
+                        self.started = true;
+                        if self.buffer.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                            self.buffer.drain(..3);
+                        }
+                    }
+                }
+                None => self.done = true,
+            }
+        }
+    }
+
+    /// The next whole line in the buffer, without its line end.
+    fn take_line(&mut self) -> Option<Vec<u8>> {
+        let end = self.buffer.iter().position(|b| *b == b'\n' || *b == b'\r')?;
+        let cr = self.buffer[end] == b'\r';
+        if cr && end + 1 == self.buffer.len() && !self.done {
+            // `\r` at the end of what arrived: a `\n` may follow in the next chunk.
+            self.after_cr = true;
+        }
+        let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
+        line.pop();
+        if cr && self.buffer.first() == Some(&b'\n') {
+            self.buffer.remove(0);
+            self.after_cr = false;
+        }
+        Some(line)
+    }
+
+    /// Processes one line; an event when the line is blank and one is complete.
+    fn line(&mut self, line: Vec<u8>) -> Result<Option<Event>, ClientError> {
+        // Invalid UTF-8 becomes U+FFFD, as browsers decode event streams.
+        let line = String::from_utf8_lossy(&line).into_owned();
+        if line.is_empty() {
+            self.event_bytes = 0;
+            let event = std::mem::take(&mut self.event);
+            if !self.has_data {
+                return Ok(None);
+            }
+            self.has_data = false;
+            let mut data = std::mem::take(&mut self.data);
+            data.pop();
+            let event = if event.is_empty() { "message".to_string() } else { event };
+            return Ok(Some(Event { event, data, id: self.id.clone(), retry: self.retry }));
+        }
+        // Every line of one event (names, ids, data, comments) counts against the limit.
+        self.event_bytes += line.len() + 1;
+        if self.event_bytes > self.limit {
+            self.done = true;
+            self.buffer = Vec::new();
+            self.data = String::new();
+            return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
+        }
+        if line.starts_with(':') {
+            return Ok(None);
+        }
+        let (field, value) = match line.split_once(':') {
+            Some((field, value)) => (field, value.strip_prefix(' ').unwrap_or(value)),
+            None => (line.as_str(), ""),
+        };
+        match field {
+            "event" => self.event = value.to_string(),
+            "data" => {
+                self.data.push_str(value);
+                self.data.push('\n');
+                self.has_data = true;
+                // One event's data, however it arrived, is bounded by the limit.
+                if self.data.len() > self.limit {
+                    self.done = true;
+                    self.buffer = Vec::new();
+                    self.data = String::new();
+                    return Err(ClientError::ResponseTooLarge { status: self.status, limit: self.limit });
+                }
+            }
+            "id" if !value.contains('\0') => self.id = Some(value.to_string()),
+            "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => self.retry = value.parse().ok(),
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+#[doc(hidden)]
+pub async fn open_events(response: http::Response<ByteStream>, limit: usize) -> Result<EventStream, ClientError> {
+    let status = response.status();
+    let is_events = response
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/event-stream"));
+    if status.is_success() && is_events {
+        return Ok(EventStream::new(response, limit));
+    }
+    let (parts, mut body) = response.into_parts();
+    let body = body.read_all(status, limit).await?;
+    if status.is_success() {
+        return Err(ClientError::Decode { status, message: "expected a `text/event-stream` response".into(), body });
+    }
+    Err(ClientError::UnexpectedStatus { status, headers: parts.headers, body })
 }
 
 impl<F, Fut> Transport for F
@@ -166,6 +432,15 @@ pub struct ResponseLimit(pub usize);
 pub struct ReqwestTransport(pub reqwest::Client);
 
 impl Transport for ReqwestTransport {
+    async fn open(&self, request: http::Request<Bytes>) -> Result<http::Response<ByteStream>, ClientError> {
+        let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
+        let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
+        let mut out = http::Response::new(());
+        *out.status_mut() = response.status();
+        *out.headers_mut() = response.headers().clone();
+        Ok(out.map(|()| ByteStream::chunks(ReqwestChunks(response))))
+    }
+
     async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
         let limit = request.extensions().get::<ResponseLimit>().map_or(DEFAULT_MAX_RESPONSE_SIZE, |l| l.0);
         let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
@@ -502,7 +777,9 @@ pub fn basic(username: &str, password: &str) -> String {
 /// A JSON response body.
 #[doc(hidden)]
 pub fn json<T: DeserializeOwned>(response: &http::Response<Bytes>) -> Result<T, ClientError> {
-    serde_json::from_slice(response.body()).map_err(|e| decode(response, format!("body: {e}")))
+    // A server's answer that two `oneOf` variants accept still decodes (the first wins).
+    super::rt::lenient_unions(|| serde_json::from_slice(response.body()))
+        .map_err(|e| decode(response, format!("body: {e}")))
 }
 
 /// A raw response body.

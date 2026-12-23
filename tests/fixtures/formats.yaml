@@ -78,9 +78,13 @@ paths:
               items: {$ref: "#/components/schemas/Id"}
       responses:
         "200":
-          description: The same ids.
+          description: The same ids, in JSON or XML.
           content:
             application/json:
+              schema:
+                type: array
+                items: {type: string, format: uuid}
+            application/xml:
               schema:
                 type: array
                 items: {type: string, format: uuid}

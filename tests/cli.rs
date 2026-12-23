@@ -426,7 +426,7 @@ components:
     Box:
       type: object
       properties: {name: {type: string}}
-      minProperties: 1
+      propertyNames: {maxLength: 9}
 ";
 
 #[test]
@@ -453,12 +453,12 @@ fn strict_fails_without_writing_and_report_lists_diagnostics() {
         "points to nothing in this document",
         "`callbacks` are not generated",
         "`webhooks` are not generated",
-        "schema keyword `minProperties` is not supported",
+        "schema keyword `propertyNames` is not supported",
     ] {
         assert!(err.contains(needle), "missing {needle:?} in:\n{err}");
     }
     let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
-    assert!(agents.contains("schema keyword 'minProperties' is not supported"));
+    assert!(agents.contains("schema keyword 'propertyNames' is not supported"));
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("report.json")).unwrap()).unwrap();
     let report = report.as_array().unwrap();
@@ -1005,7 +1005,7 @@ fn the_skills_golden_path() {
     assert!(missing.to_string().contains("\"ping\""), "{missing}");
     assert!(json["next"][0].as_str().unwrap().contains("no handler"));
 
-    let json = stdout_json(&ok(&["explain", "union-untagged", "--format", "json"]));
+    let json = stdout_json(&ok(&["explain", "oneof-ambiguous", "--format", "json"]));
     assert!(
         json["code"]["fix"]
             .as_str()
@@ -1435,7 +1435,7 @@ fn a_baseline_lets_strict_fail_only_on_new_diagnostics() {
 
     // The same keyword on another schema is new, though its code is in the baseline.
     let worse = LOSSY.to_string()
-        + "    Crate:\n      type: object\n      properties: {name: {type: string}}\n      minProperties: 2\n";
+        + "    Crate:\n      type: object\n      properties: {name: {type: string}}\n      propertyNames: {maxLength: 3}\n";
     std::fs::write(dir.join("lossy.yaml"), &worse).unwrap();
     let output = crabspec(
         &dir,
@@ -1468,7 +1468,7 @@ fn a_baseline_lets_strict_fail_only_on_new_diagnostics() {
     );
 
     // A fixed problem: reported as resolved, with a hint to re-record.
-    let fixed = LOSSY.replace("      minProperties: 1\n", "");
+    let fixed = LOSSY.replace("      propertyNames: {maxLength: 9}\n", "");
     std::fs::write(dir.join("lossy.yaml"), fixed).unwrap();
     let output = crabspec(
         &dir,
@@ -1563,4 +1563,90 @@ fn a_selected_scaffold_accepts_a_whole_spec_handlers_manifest() {
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn diff_reports_breaking_changes_and_exits_1() {
+    let dir = scratch("diff");
+    let spec = |param: &str| {
+        format!(
+            "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths:\n  /pets:\n    get:\n      parameters:\n        - {{name: limit, in: query, {param}schema: {{type: integer}}}}\n      responses:\n        '200': {{description: ok}}\n"
+        )
+    };
+    std::fs::write(dir.join("old.yaml"), spec("")).unwrap();
+    std::fs::write(dir.join("same.yaml"), spec("")).unwrap();
+    std::fs::write(dir.join("new.yaml"), spec("required: true, ")).unwrap();
+
+    let output = crabspec(&dir, &["diff", "old.yaml", "same.yaml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = crabspec(&dir, &["diff", "old.yaml", "new.yaml"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains(
+            "breaking: GET /pets: query parameter `limit` is now required [parameter-required]"
+        ),
+        "{text}"
+    );
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["diff", "old.yaml", "new.yaml", "--format", "json"],
+    ));
+    assert_eq!(json["status"], "breaking");
+    assert_eq!(json["breaking"], 1);
+    assert_eq!(
+        json["changes"][0]["pointer"],
+        "/paths/~1pets/get/parameters/0"
+    );
+    // The reverse is compatible.
+    let output = crabspec(&dir, &["diff", "new.yaml", "old.yaml"]);
+    assert_eq!(output.status.code(), Some(0));
+    // A missing file is invalid input.
+    assert_eq!(
+        crabspec(&dir, &["diff", "old.yaml", "nope.yaml"])
+            .status
+            .code(),
+        Some(4)
+    );
+}
+
+#[test]
+fn webhooks_are_generated_to_receive_and_recorded() {
+    let dir = scratch("webhooks");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/webhooks.yaml"),
+        dir.join("spec.yaml"),
+    )
+    .unwrap();
+    // Without the flag: reported, not generated.
+    let output = crabspec(&dir, &["generate", "spec.yaml", "-o", "plain"]);
+    assert!(
+        stderr(&output).contains("pass `--webhooks`"),
+        "{}",
+        stderr(&output)
+    );
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "spec.yaml",
+            "-o",
+            "hooks",
+            "--webhooks",
+            "--tag",
+            "webhooks",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let manifest = std::fs::read_to_string(dir.join("hooks/crabspec.json")).unwrap();
+    assert!(manifest.contains("\"webhooks\": true"), "{manifest}");
+    assert!(dir.join("hooks/src/server/webhooks.rs").exists());
+    assert!(!dir.join("hooks/src/server/payments.rs").exists());
+    // `check` follows the recorded selection.
+    assert_eq!(crabspec(&dir, &["check", "hooks"]).status.code(), Some(0));
+    let json = stdout_json(&crabspec(
+        &dir,
+        &["operations", "hooks", "--format", "json"],
+    ));
+    assert_eq!(json["operations"].as_array().unwrap().len(), 3, "{json}");
 }

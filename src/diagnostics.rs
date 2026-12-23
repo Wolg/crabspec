@@ -153,7 +153,7 @@ pub fn scan(doc: &Value, failures: &BTreeMap<String, String>) -> Vec<Diagnostic>
                         Diagnostic::new(
                             "webhooks-ignored",
                             Impact::SkippedOperation,
-                            "`webhooks` are not generated: no code sends or receives them",
+                            "`webhooks` are not generated: pass `--webhooks` to receive them",
                         )
                         .at(ptr),
                     );
@@ -246,11 +246,38 @@ fn walk(doc: &Doc, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnosti
     }
 }
 
+/// `minProperties`/`maxProperties` on a schema that becomes a struct or a map, and
+/// `dependentRequired` on one that becomes a struct: crabspec checks those. Elsewhere (next
+/// to `oneOf`, on a schema without a type) they are reported.
+fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -> bool {
+    let union = ["oneOf", "anyOf", "discriminator", "enum", "const"]
+        .iter()
+        .any(|k| schema.contains_key(*k));
+    // `allOf: [{$ref}]` alone is the `$ref`'s type, which doesn't take these.
+    let wrapper = !schema.contains_key("properties")
+        && schema
+            .get("allOf")
+            .and_then(Value::as_array)
+            .is_some_and(|members| members.len() == 1 && members[0].get("$ref").is_some());
+    let structure = !wrapper && (schema.contains_key("properties") || schema.contains_key("allOf"));
+    let map = schema.get("type").and_then(Value::as_str) == Some("object")
+        || schema
+            .get("additionalProperties")
+            .is_some_and(Value::is_object);
+    match key {
+        "minProperties" | "maxProperties" => !union && (structure || map),
+        "dependentRequired" => !union && structure,
+        _ => false,
+    }
+}
+
 fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
     let Value::Object(map) = schema else { return };
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
-        if let Some((_, impact)) = UNSUPPORTED_KEYWORDS.iter().find(|(k, _)| k == key) {
+        if let Some((_, impact)) = UNSUPPORTED_KEYWORDS.iter().find(|(k, _)| k == key)
+            && !enforced_object_keyword(map, key)
+        {
             let effect = match impact {
                 Impact::LostType => "the schema is typed as any JSON",
                 _ => "it is not enforced",
@@ -477,7 +504,7 @@ components:
       properties:
         not: {{type: string}}
         list: {{type: array, items: {{type: string}}, contains: {{const: a}}}}
-        either: {{anyOf: [{{type: string, not: {{const: ''}}}}, {{type: integer}}]}}
+        either: {{anyOf: [{{type: string, not: {{const: ''}}}}, {{type: integer}}], minProperties: 1}}
       unevaluatedProperties: false
 "
         ));
@@ -490,7 +517,7 @@ components:
             vec![
                 ("callbacks-ignored", "/paths/~1a/post/callbacks"),
                 ("webhooks-ignored", "/webhooks"),
-                ("unsupported-keyword", "/components/schemas/A/minProperties"),
+                // `A`'s `minProperties` is checked; `either`'s, beside `anyOf`, isn't.
                 (
                     "unsupported-keyword",
                     "/components/schemas/A/properties/list/contains"
@@ -498,6 +525,10 @@ components:
                 (
                     "unsupported-keyword",
                     "/components/schemas/A/properties/either/anyOf/0/not"
+                ),
+                (
+                    "unsupported-keyword",
+                    "/components/schemas/A/properties/either/minProperties"
                 ),
             ]
         );

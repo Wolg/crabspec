@@ -361,6 +361,8 @@ pub enum ProblemKind {
     BodyMismatch,
     /// `422`: the body parsed but breaks the spec's constraints.
     InvalidBody,
+    /// `500`: a handler's response body breaks the spec (only with [`ValidateResponses`]).
+    InvalidResponse,
 }
 
 impl Problem {
@@ -435,6 +437,108 @@ fn add_challenges(response: &mut Response, challenges: &[&str]) {
 /// already), nor a `500` from a failing `Security` method.
 pub trait ProblemRenderer: Send + Sync + 'static {
     fn render(&self, problem: Problem) -> Response;
+
+    /// Whether handlers' JSON response bodies are checked against the spec before they are
+    /// sent; one that fails is replaced by a `500` [`ProblemKind::InvalidResponse`]. Off by
+    /// default: wrap the renderer in [`ValidateResponses`] (in tests, or in staging).
+    fn validate_responses(&self) -> bool {
+        false
+    }
+}
+
+/// Turns on response validation for a renderer: `router_with_problems(app,
+/// rt::ValidateResponses(rt::DefaultRenderer))`. A handler's JSON body that breaks the spec
+/// (a missing required field can't happen in Rust, but a `maxLength`, a `pattern` or an
+/// `enum` in a string can) is answered with a `500` listing what is wrong, rendered by `R`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateResponses<R>(pub R);
+
+impl<R: ProblemRenderer> ProblemRenderer for ValidateResponses<R> {
+    fn render(&self, problem: Problem) -> Response {
+        self.0.render(problem)
+    }
+
+    fn validate_responses(&self) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// While a response is built with validation on: the errors found in its body.
+    static RESPONSE_ERRORS: std::cell::RefCell<Option<Vec<ValidationError>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds a handler's response, checking its JSON body when the renderer asks for it.
+#[doc(hidden)]
+pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -> Response) -> Response {
+    if !renderer.validate_responses() {
+        return build();
+    }
+    let previous = RESPONSE_ERRORS.with(|e| e.borrow_mut().replace(Vec::new()));
+    let response = build();
+    let errors = RESPONSE_ERRORS.with(|e| std::mem::replace(&mut *e.borrow_mut(), previous)).unwrap_or_default();
+    if errors.is_empty() {
+        return response;
+    }
+    let mut problem = Problem::new(ProblemKind::InvalidResponse, StatusCode::INTERNAL_SERVER_ERROR, "response body failed validation");
+    problem.errors = errors;
+    reject(renderer, problem)
+}
+
+/// Checks a response body's root constraints (and, with a plan, `uniqueItems` on its JSON)
+/// when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn check_response<T: ?Sized>(body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            check(body, errors);
+        }
+    });
+}
+
+/// `uniqueItems` on a response body's JSON, for items Rust values don't compare exactly.
+fn check_response_plan<T: Serialize + ?Sized>(body: &T, plan: Option<&'static UniquePlan>) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut()
+            && let Some(plan) = plan
+            && let Ok(value) = serde_json::to_value(body)
+            && let Err((path, message)) = plan.check(&value)
+        {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            errors.push(ValidationError { path: format!("response{}", dotted(&path)), message, location: None, segments, code: ErrorCode::UniqueItems });
+        }
+    });
+}
+
+/// A JSON response, its body checked when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    validate_response(body, plan, check);
+    json(status, body)
+}
+
+/// Checks a response body (root constraints, `uniqueItems`, the model's own checks) when
+/// [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn validate_response<T: Serialize + Validate>(body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
+    if !on {
+        return;
+    }
+    let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
+    check_response(body, check);
+    check_response_plan(body, plan);
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
@@ -446,6 +550,69 @@ impl ProblemRenderer for DefaultRenderer {
     #[inline]
     fn render(&self, problem: Problem) -> Response {
         problem.into_response()
+    }
+}
+
+/// Laravel's validation error body, for clients written against a Laravel API (and for ports
+/// of one): `{"message": "The title field is required. (and 1 more error)", "errors":
+/// {"title": ["The title field is required."], "tags.1": ["The tags.1 field must be at most 3
+/// characters long."]}}`.
+///
+/// - Missing, malformed and invalid parameters and bodies answer `422`, as Laravel's
+///   validator does, with each field under its dotted name (`filter.user_id`, `items.0.name`).
+///   A problem with a body's root value is under `body`.
+/// - `401` answers `{"message": "Unauthenticated."}` and `403` `{"message": "This action is
+///   unauthorized."}`, Laravel's texts.
+/// - Everything else (`400` for a body that isn't JSON, `404`, `413`, `415`) answers
+///   `{"message": ...}` with crabspec's status.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LaravelRenderer;
+
+impl ProblemRenderer for LaravelRenderer {
+    fn render(&self, problem: Problem) -> Response {
+        let mut errors: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut first = None;
+        let mut count = 0;
+        for error in &problem.errors {
+            if error.code == ErrorCode::TooManyErrors {
+                continue;
+            }
+            let key = if error.segments.is_empty() {
+                "body".to_string()
+            } else {
+                error.segments.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+            };
+            let field = key.replace('_', " ");
+            let message = match error.code {
+                ErrorCode::Required => format!("The {field} field is required."),
+                ErrorCode::UnknownProperty => format!("The {field} field is prohibited."),
+                _ if error.message.starts_with("must ") || error.message.starts_with("is ") => {
+                    format!("The {field} field {}.", error.message.trim_end_matches('.'))
+                }
+                _ => format!("The {field} field is invalid: {}.", error.message.trim_end_matches('.')),
+            };
+            first.get_or_insert_with(|| message.clone());
+            count += 1;
+            errors.entry(key).or_default().push(message);
+        }
+        let validation = matches!(
+            problem.kind,
+            ProblemKind::MissingParameter | ProblemKind::MalformedParameter | ProblemKind::InvalidParameters | ProblemKind::MissingBody | ProblemKind::BodyMismatch | ProblemKind::InvalidBody
+        );
+        let (status, body) = match problem.kind {
+            _ if validation => {
+                let message = match (first, count) {
+                    (None, _) => problem.title,
+                    (Some(first), 1) => first,
+                    (Some(first), n) => format!("{first} (and {} more error{})", n - 1, if n == 2 { "" } else { "s" }),
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({ "message": message, "errors": errors }))
+            }
+            ProblemKind::Unauthenticated => (problem.status, serde_json::json!({ "message": "Unauthenticated." })),
+            ProblemKind::Forbidden => (problem.status, serde_json::json!({ "message": "This action is unauthorized." })),
+            _ => (problem.status, serde_json::json!({ "message": problem.title })),
+        };
+        (status, axum::Json(body)).into_response()
     }
 }
 

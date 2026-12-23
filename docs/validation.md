@@ -11,7 +11,9 @@ Requests are checked against the spec before your handler runs. A request that f
 - **Arrays**: `minItems`, `maxItems` and `uniqueItems`. Items are equal as JSON values: numbers by value however they are written (`1`, `1.0` and `0.1e1` are equal, as are `10000000000000000000` and `1e19`; `0` equals `-0.0`), objects are compared regardless of key order, and keys a struct ignores still count (`{"a": 1, "x": 1}` and `{"a": 1, "x": 2}` differ even when the schema only declares `a`). The check hashes each item once, so it is linear in the array's size. The first repeated item is reported: ``must not contain duplicates: items 0 and 3 are equal``.
   - Strings, numbers, booleans, enums and untyped JSON are compared after parsing, as a validation error (`422`, "request body failed validation", with the other constraint errors).
   - Objects and unions lose keys when parsed into Rust types, so arrays of them (at any depth: nested arrays, map values, union members) are compared on the JSON as sent, while parsing. The field's JSON is buffered once for that. A repeat is reported like a shape error: `422`, "request body does not match the schema", first problem only.
-- **Objects**: `additionalProperties: false` rejects keys the schema doesn't declare (see [Unknown properties](#unknown-properties)).
+- **Objects**: `additionalProperties: false` rejects keys the schema doesn't declare (see [Unknown properties](#unknown-properties)). On an object with properties, `minProperties` and `maxProperties` count the keys as sent (unknown ones too, though the struct doesn't keep them), and `dependentRequired` (`card: [cvv]`) requires keys whenever another one is present; these are reported like shape errors. On a map (only `additionalProperties`), `minProperties` and `maxProperties` are checked like other constraints; `dependentRequired` there is reported, not enforced.
+- **Unions**: an untagged `oneOf` value must match exactly one variant (one that two variants accept is rejected); `anyOf` takes the first that matches. `allOf` members that redefine a property apply both definitions' constraints.
+- **Forms and multipart bodies** are read into the same types as JSON and checked the same way (see [Forms and file uploads](implementing.md#forms-and-file-uploads)).
 - **Enums and constants**: only the spec's values.
 - **Patterns**: `pattern` is read as an ECMAScript regular expression with the `u` flag, as most JSON Schema validators do, and translated so Rust matches exactly the same strings (`\d` is ASCII digits; `.` stops at every line terminator). Each pattern is compiled once. Patterns that can't be expressed in Rust's regex dialect (lookaround, backreferences) are reported when generating and are not enforced.
 - **Formats** (also when they are Rust types, see [String formats](types.md#string-formats)). Every check is linear in the length of the value and needs no extra dependency:
@@ -32,7 +34,7 @@ These checks apply to parameters, to model properties and to the root of a reque
 - Formats beyond those above (`uri-reference`, `iri`, `idn-email`, `idn-hostname`, `json-pointer`, `regex`, `duration`, ...): any string is accepted.
 - Patterns that need lookaround or backreferences.
 
-- Schema keywords crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `minProperties`, `maxProperties` and the others listed in [Command line](cli.md#diagnostics).
+- Schema keywords crabspec doesn't implement: `not`, `if`/`then`/`else`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties` and the others listed in [Command line](cli.md#diagnostics), and `minProperties`, `maxProperties` and `dependentRequired` next to `oneOf`/`anyOf` or on a schema that isn't an object.
 - Schemas behind a remote `$ref` (`https://...`), or a `$ref` to a missing file or a place missing from a document: any JSON is accepted. `$ref`s to other local files are followed and validated like the rest.
 
 crabspec prints a warning when generating for these (unsupported patterns and keywords, unfollowed `$ref`s, unions it can't type precisely), and lists those warnings in the generated `AGENTS.md`; `--report` writes them as JSON and `--strict` fails on them (see [Command line](cli.md#diagnostics)). Annotations (`description`, `example`, `x-*`, ...) and formats aren't reported, and neither is the first item above. See [Limitations](limitations.md).
@@ -110,6 +112,8 @@ let app = api::server::router_with_problems(Arc::new(app), FieldErrors);
 
 A closure works too: `router_with_problems(service, |problem: rt::Problem| ...)`.
 
+For clients written against a Laravel API, `rt::LaravelRenderer` answers like Laravel's validator: `422 {"message": "The title field is required.", "errors": {"title": ["The title field is required."]}}`, with dotted field names (`items.0.name`), and Laravel's `401`/`403` bodies. See [Porting a Laravel API](laravel.md#3-errors-in-laravels-shape).
+
 The renderer gets every request crabspec rejects, as data rather than a rendered body:
 
 - `problem.status`, and `problem.kind`, an `rt::ProblemKind`: `MissingParameter`, `MalformedParameter` and `InvalidParameters` (400), `MissingBody` and `MalformedBody` (400), `UnsupportedMediaType` (415), `BodyTooLarge` (413), `UnreadableBody` (the status axum's body extractor gave), `BodyMismatch` and `InvalidBody` (422), `Unauthenticated` (401), `Forbidden` (403), `NotFound` (a path segment without the text around its parameter, as in `{sid}.json`), and `MalformedUri` (axum couldn't decode the path or query; plain text by default, as axum sends it).
@@ -118,6 +122,16 @@ The renderer gets every request crabspec rejects, as data rather than a rendered
 - `problem.challenges`, for a `401`: they are added to the rendered response when it is still a `401` and the renderer didn't set `WWW-Authenticate` itself.
 
 The renderer runs only for rejected requests, so the default costs nothing and a custom one costs nothing on requests that pass. It is set for the whole router: every operation and tag answers the same way. It doesn't see what your handlers return (response variants and `type Error` are already yours), nor a `500` from a `Security` method that failed, nor axum's own `404` for an unknown route and `405` for an unknown method (those never reach a generated handler; use `Router::fallback` and `method_not_allowed_fallback`). A renderer that panics takes the request down like a panicking handler: add tower-http's `CatchPanicLayer` if it might.
+
+## Checking responses
+
+The handlers' responses are Rust values, so their shape always matches the spec, but their contents may not: a string longer than its `maxLength`, a number past its `maximum`, a value its `pattern` rejects. In tests and staging, have the router check them:
+
+```rust
+let app = api::server::router_with_problems(Arc::new(app), rt::ValidateResponses(rt::DefaultRenderer));
+```
+
+A JSON response body that breaks a constraint is then replaced by a `500`, `ProblemKind::InvalidResponse`, rendered by the wrapped renderer with the errors at `response.<field>`: the bug shows up in your tests instead of in a client. It costs a validation pass per response, so it is off unless you ask for it (`ValidateResponses` works with any renderer, `LaravelRenderer` included). What is checked is what `rt::Validate` checks: lengths, bounds, patterns, formats, `multipleOf` and `uniqueItems`, at the root and inside. Rules read while parsing aren't: `minProperties`, `maxProperties` and `dependentRequired` on structs, and `oneOf` exclusivity. Errors your handlers return (`type Error`) and raw bodies aren't checked either. The generated client doesn't check what it receives; call `rt::Validate::validate(&body)` on a decoded body for that.
 
 ## Cost limits
 

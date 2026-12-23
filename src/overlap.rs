@@ -58,6 +58,13 @@ pub fn allof_drops(doc: &Value, earlier: &Value, later: &Value) -> bool {
     if earlier == later {
         return false;
     }
+    // A later definition that allows `null` where the earlier one didn't loosens it.
+    if let (Some(old), Some(new)) = (deref(doc, earlier), deref(doc, later))
+        && strip_null(new).1
+        && !strip_null(old).1
+    {
+        return true;
+    }
     let (old, new) = (validation(earlier), validation(later));
     if old.is_empty() || old.iter().all(|(k, v)| kept(k, v, &new)) {
         return false;
@@ -69,6 +76,66 @@ pub fn allof_drops(doc: &Value, earlier: &Value, later: &Value) -> bool {
         return !values.iter().all(|v| accepts(doc, old, v, 0) == Some(true));
     }
     true
+}
+
+/// Whether an `allOf` member's property schema `earlier`, replaced by `later`, can be
+/// intersected with it by adding its constraints to `later`'s: every validation keyword of
+/// `earlier` either still holds under `later` or is a constraint crabspec checks that applies
+/// to `later`'s type (lengths and patterns to strings, bounds to numbers, ...). Array `items`
+/// are compared the same way. `false` when `earlier` adds anything else, or `later`'s type
+/// can't be told.
+pub fn mergeable(doc: &Value, earlier: &Value, later: &Value) -> bool {
+    mergeable_at(doc, earlier, later, 0)
+}
+
+fn mergeable_at(doc: &Value, earlier: &Value, later: &Value, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let (Some(old), Some(new)) = (deref(doc, earlier), deref(doc, later)) else {
+        return false;
+    };
+    let (old, new) = (strip_null(old).0, strip_null(new).0);
+    let (old, new) = (validation(&old), validation(&new));
+    let types: Vec<&str> = match new.get("type") {
+        Some(t) => type_names(t),
+        None => match fixed(&new) {
+            Some(values) => values
+                .iter()
+                .filter_map(|v| {
+                    ["string", "integer", "number", "boolean", "array", "object"]
+                        .into_iter()
+                        .find(|t| json_type_matches(t, v))
+                })
+                .collect(),
+            None => return false,
+        },
+    };
+    let only = |wanted: &[&str]| !types.is_empty() && types.iter().all(|t| wanted.contains(t));
+    old.iter().all(|(key, value)| {
+        if kept(key, value, &new) {
+            return true;
+        }
+        match key.as_str() {
+            "minLength" | "maxLength" | "pattern" | "format" => only(&["string"]),
+            "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf" => {
+                only(&["integer", "number"])
+            }
+            "minItems" | "maxItems" | "uniqueItems" => only(&["array"]),
+            "items" => {
+                // Items that may now be `null` loosen the earlier ones.
+                let item_null = |s: &Value| deref(doc, s).is_some_and(|s| strip_null(s).1);
+                only(&["array"])
+                    && !new
+                        .get("items")
+                        .is_some_and(|items| item_null(items) && !item_null(value))
+                    && new
+                        .get("items")
+                        .is_some_and(|items| mergeable_at(doc, value, items, depth + 1))
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Whether the earlier keyword `key: old` still holds under the later schema `new`: repeated,

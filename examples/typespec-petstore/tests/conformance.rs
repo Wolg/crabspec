@@ -515,12 +515,23 @@ async fn error_messages_say_what_was_expected() {
 #[tokio::test]
 async fn unimplemented_operations_answer_501() {
     let app = typespec_petstore::app();
+    // A binary photo: TypeSpec's `HttpPart<File>` is a file part.
+    let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"p.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+    body.extend_from_slice(&[0x89, b'P', b'N', b'G', 0xff, 0x00]);
+    body.extend_from_slice(b"\r\n--x--\r\n");
+    let request = Request::post("/pets/1/photo")
+        .header("content-type", "multipart/form-data; boundary=x")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    // Without the required photo, it never reaches the handler.
     let request = Request::post("/pets/1/photo")
         .header("content-type", "multipart/form-data; boundary=x")
         .body(Body::from("--x--"))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 // ------------------------------------------------------------------- review regressions

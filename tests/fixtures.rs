@@ -133,6 +133,7 @@ fn a_selection_compiles() {
     spec.select(&crabspec::Selection {
         tags: vec!["pets".into()],
         operations: vec!["search".into()],
+        webhooks: false,
     })
     .unwrap();
     generate_and_check_spec("torture-selected", &spec, "");
@@ -156,6 +157,33 @@ fn multi_file_spec_compiles() {
         &root.join("tests/fixtures/multi-file/openapi.yaml"),
         "",
     );
+}
+
+/// A spec's webhooks, generated to receive (`--webhooks --tag webhooks`): only the receivers.
+#[test]
+fn webhook_receivers_compile() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut spec = crabspec::Spec::load(&root.join("tests/fixtures/webhooks.yaml")).unwrap();
+    spec.select(&crabspec::Selection {
+        tags: vec!["webhooks".into()],
+        operations: vec![],
+        webhooks: true,
+    })
+    .unwrap();
+    let ops: Vec<String> = crabspec::operations_spec(&spec)
+        .into_iter()
+        .map(|o| format!("{} {}", o.method, o.path))
+        .collect();
+    assert_eq!(
+        ops,
+        ["POST /payment.succeeded", "POST /dispute", "POST /refund"]
+    );
+    generate_and_check_spec("webhooks", &spec, "");
+}
+
+#[test]
+fn swagger_2_compiles() {
+    generate_and_check("swagger2");
 }
 
 #[test]
@@ -517,6 +545,15 @@ fn rejected<T: serde::de::DeserializeOwned + Validate + std::fmt::Debug>(text: &
     (problem.status.as_u16(), first.path, first.message)
 }
 
+/// A body that doesn't decode, as `(status, path, message)`; the message is the problem's
+/// title and errors joined.
+fn rejected_shape<T: serde::de::DeserializeOwned + Validate + std::fmt::Debug>(text: &str) -> (u16, String, String) {
+    let problem = body::<T>(text).expect_err(text);
+    let messages: Vec<String> = problem.errors.iter().map(|e| e.message.clone()).collect();
+    let path = problem.errors.first().map(|e| e.path.clone()).unwrap_or_default();
+    (problem.status.as_u16(), path, format!("{} {}", problem.title, messages.join("; ")))
+}
+
 // ---------------------------------------------------------------- defaults
 
 #[test]
@@ -657,6 +694,71 @@ fn discriminators_are_known_keys() {
     assert!(matches!(body::<ClosedOrText>(r#"{"label": "a"}"#).unwrap(), ClosedOrText::Part(_)));
     assert!(matches!(body::<ClosedOrText>(r#"{"inner": {"label": "a"}}"#).unwrap(), ClosedOrText::Outer(_)));
     assert_eq!(rejected::<ClosedOrText>(r#"{"label": "a", "inner": {"label": "a"}}"#).0, 422);
+}
+
+#[test]
+fn one_of_accepts_exactly_one_variant() {
+    assert!(body::<EitherKey>(r#"{"a": "x"}"#).is_ok());
+    assert!(body::<EitherKey>(r#"{"b": "x"}"#).is_ok());
+    let (status, _, message) = rejected_shape::<EitherKey>(r#"{"a": "x", "b": "y"}"#);
+    assert_eq!(status, 422);
+    assert!(message.contains("exactly one"), "{message}");
+    // 1 is an integer and a number.
+    assert!(body::<IntOrNumber>("1.5").is_ok());
+    assert_eq!(rejected_shape::<IntOrNumber>("1").0, 422);
+    // `anyOf` takes the first match.
+    assert!(matches!(body::<AnyKey>(r#"{"a": "x", "b": "y"}"#).unwrap(), AnyKey::AnyKeyVariant1(_)));
+    // A generated client reads a server's ambiguous answer: the first variant wins.
+    let lenient = validation_extras::rt::lenient_unions(|| serde_json::from_str::<EitherKey>(r#"{"a": "x", "b": "y"}"#));
+    assert!(lenient.is_ok());
+    assert!(serde_json::from_str::<EitherKey>(r#"{"a": "x", "b": "y"}"#).is_err());
+    // Four unions deep, past the depth where variants stop being validated.
+    assert!(body::<Nest1>("[[[1.5]]]").is_ok());
+    assert_eq!(rejected_shape::<Nest1>("[[[1]]]").0, 422);
+}
+
+#[test]
+fn key_rules_count_the_keys_sent() {
+    assert!(body::<Patch>(r#"{"name": "a"}"#).is_ok());
+    assert!(body::<Patch>(r#"{"card": "1", "cvv": "2"}"#).is_ok());
+    assert!(rejected_shape::<Patch>("{}").2.contains("at least 1 property"));
+    // Unknown keys count, though the struct doesn't keep them.
+    assert!(rejected_shape::<Patch>(r#"{"name": "a", "x": 1, "y": 2}"#).2.contains("at most 2 properties"));
+    assert!(rejected_shape::<Patch>(r#"{"card": "1"}"#).2.contains("`cvv`"));
+    // A client reads a server's answer leniently.
+    assert!(validation_extras::rt::lenient_unions(|| serde_json::from_str::<Patch>("{}")).is_ok());
+    assert!(body::<WithLabels>(r#"{"labels": {"a": "1", "b": "2"}}"#).is_ok());
+    assert_eq!(rejected::<WithLabels>(r#"{"labels": {"a": "1", "b": "2", "c": "3"}}"#).2, "must have at most 2 properties");
+}
+
+#[test]
+fn binary_text_with_a_length_is_checked() {
+    assert!(body::<BinaryText>(r#"{"b": "abc"}"#).is_ok());
+    assert_eq!(rejected::<BinaryText>(r#"{"b": "abcd"}"#).1, "body.b");
+}
+
+#[test]
+fn all_of_intersects_redefined_properties() {
+    assert!(body::<Narrowed>(r#"{"name": "abc", "score": 5}"#).is_ok());
+    assert_eq!(rejected::<Narrowed>(r#"{"name": "a"}"#).1, "body.name");
+    assert_eq!(rejected::<Narrowed>(r#"{"name": "abcdef"}"#).1, "body.name");
+    assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": -1}"#).1, "body.score");
+    assert_eq!(rejected::<Narrowed>(r#"{"name": "abc", "score": 11}"#).1, "body.score");
+    assert!(body::<Widened>(r#"{"w": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<Widened>(r#"{"w": null}"#).0, 422);
+    assert!(body::<TwoNullable>(r#"{"v": 1}"#).is_ok());
+    assert_eq!(rejected_shape::<TwoNullable>(r#"{"v": null}"#).0, 422);
+    assert!(body::<RefNullable>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<RefNullable>(r#"{"v": null}"#).0, 422);
+    assert!(body::<RefOrNull>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<RefOrNull>(r#"{"v": null}"#).0, 422);
+    assert!(body::<UsesNamedRefOrNull>(r#"{"v": "a"}"#).is_ok());
+    assert_eq!(rejected_shape::<UsesNamedRefOrNull>(r#"{"v": null}"#).0, 422);
+    // That union rejects `null`, so here only `{type: null}` accepts it.
+    assert!(body::<OuterOneOf>(r#"{"v": null}"#).is_ok());
+    assert!(body::<NullNarrowed>(r#"{"x": "ab"}"#).is_ok());
+    assert_eq!(rejected_shape::<NullNarrowed>(r#"{"x": null}"#).0, 422);
+    assert_eq!(rejected::<NullNarrowed>(r#"{"x": "a"}"#).1, "body.x");
 }
 
 // ---------------------------------------------------------------- uniqueItems
@@ -1439,6 +1541,36 @@ async fn a_renderer_answers_every_rejection() {
             assert_eq!(sent.challenge.as_deref(), Some("Bearer"));
         }
     }
+}
+
+#[tokio::test]
+async fn the_laravel_renderer_answers_like_laravel() {
+    let laravel = || router_with_problems(Arc::new(App), rt::LaravelRenderer);
+    let sent = send(laravel(), put("/todos/1.json", JSON, r#"{"title":"ok"}"#)).await;
+    assert_eq!(
+        (sent.status, sent.body.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, r#"{"errors":{"limit":["The limit field is required."]},"message":"The limit field is required."}"#)
+    );
+    let sent = send(laravel(), put("/todos/1.json?limit=1", JSON, r#"{"title":"a","tags":["ok","long"]}"#)).await;
+    assert_eq!(
+        (sent.status, sent.body.as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"errors":{"tags.1":["The tags.1 field must be at most 3 characters long."],"title":["The title field must be at least 2 characters long."]},"message":"The title field must be at least 2 characters long. (and 1 more error)"}"#
+        )
+    );
+    let sent = send(laravel(), put("/todos/1.json?limit=1&filter[user_id]=me", JSON, r#"{"title":"ok"}"#)).await;
+    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(sent.body.contains(r#""filter.user_id":["The filter.user id field is invalid: expected an integer, got `me`."]"#), "{}", sent.body);
+    let sent = send(laravel(), put("/todos/1.json?limit=1", JSON, r#"{"title":"ok","colour":1}"#)).await;
+    assert!(sent.body.contains(r#""colour":["The colour field is prohibited."]"#), "{}", sent.body);
+    let sent = send(laravel(), secret(None)).await;
+    assert_eq!((sent.status, sent.body.as_str(), sent.challenge.as_deref()), (StatusCode::UNAUTHORIZED, r#"{"message":"Unauthenticated."}"#, Some("Bearer")));
+    let sent = send(laravel(), secret(Some("no"))).await;
+    assert_eq!((sent.status, sent.body.as_str()), (StatusCode::FORBIDDEN, r#"{"message":"This action is unauthorized."}"#));
+    let sent = send(laravel(), put("/todos/1.json?limit=1", JSON, "{")).await;
+    assert_eq!(sent.status, StatusCode::BAD_REQUEST);
+    assert!(sent.body.starts_with(r#"{"message":"request body is not valid JSON"#), "{}", sent.body);
 }
 
 #[tokio::test]

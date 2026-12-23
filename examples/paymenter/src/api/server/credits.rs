@@ -45,11 +45,18 @@ impl CreditsIndexResponse {
 impl IntoResponse for CreditsIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -86,11 +93,18 @@ impl CreditsStoreResponse {
 impl IntoResponse for CreditsStoreResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -135,12 +149,21 @@ impl CreditsShowResponse {
 impl IntoResponse for CreditsShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -185,12 +208,21 @@ impl CreditsUpdateResponse {
 impl IntoResponse for CreditsUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -234,11 +266,20 @@ impl IntoResponse for CreditsDestroyResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -326,7 +367,7 @@ pub(super) async fn handle_credits_index<S: CreditsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CreditsApi>::index(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -448,7 +489,7 @@ pub(super) async fn handle_credits_store<S: CreditsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CreditsApi>::store(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -550,7 +591,7 @@ pub(super) async fn handle_credits_show<S: CreditsApi, P: rt::ProblemRenderer>(
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CreditsApi>::show(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -656,7 +697,7 @@ pub(super) async fn handle_credits_update<S: CreditsApi, P: rt::ProblemRenderer>
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CreditsApi>::update(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -756,7 +797,7 @@ pub(super) async fn handle_credits_destroy<S: CreditsApi, P: rt::ProblemRenderer
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as CreditsApi>::destroy(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

@@ -87,7 +87,9 @@ impl<T: Transport> DefaultClient<'_, T> {
         request: UploadRequest,
     ) -> Result<UploadResponse, ClientError> {
         let mut call = Call::new(Method::POST, "/uploads");
-        call.json(&request.body)?;
+        {
+            call.json(&request.body)?;
+        }
         'auth: {
             if let Some(c0) = &self.client.credentials.api_key_header {
                 call.raw_header("X-Api-Key", c0)?;
@@ -315,7 +317,9 @@ impl<T: Transport> DefaultClient<'_, T> {
         request: UpdateProfileRequest,
     ) -> Result<UpdateProfileResponse, ClientError> {
         let mut call = Call::new(Method::PATCH, "/profile");
-        call.json(&request.body)?;
+        {
+            call.json(&request.body)?;
+        }
         if let Some(c0) = &self.client.credentials.bearer_auth {
             call.raw_header("authorization", &format!("Bearer {c0}"))?;
         }

@@ -58,8 +58,4 @@ Exit codes: 0 ok, 1 stale, 3 rejected by `--strict`, 4 invalid spec. Add `--form
 
 crabspec couldn't express these parts of the spec in Rust. Check them in your handlers if they matter, or fix the spec (`crabspec explain <code>` says how):
 
-- `union-untagged`: PetGeneration: untagged union; the first variant that parses wins (exclusivity is not checked)
-- `union-untagged`: Tree: untagged union; the first variant that parses wins (exclusivity is not checked)
-- `union-untagged`: PetMergePatchUpdateGeneration: untagged union; the first variant that parses wins (exclusivity is not checked)
-- `union-untagged`: SearchTerm: untagged union; the first variant that parses wins (exclusivity is not checked)
-- `raw-request-body`: PetsUploadPhoto: 'multipart/form-data' request body is passed through as raw bytes
+- `media-type-ignored`: PetsSearch: 'text/plain' request bodies aren't supported beside 'application/json', and are answered with '415'

@@ -21,6 +21,7 @@ crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to Ope
 ## Guides
 
 - [Working with coding agents](agents.md)
+- [Porting a Laravel API to Rust](laravel.md): spec from Scramble, FormRequest rules, Laravel-shaped errors, forms and uploads, `crabspec diff` in CI
 - [Frameworks: Axum and Laravel for Rust](frameworks.md)
 - [Observability: routes, tracing and metrics](observability.md)
 - [Recipes](recipes.md): API reference page, tracing and OpenTelemetry, client retries, Prism, Swagger 2.0, multi-file specs, Schemathesis

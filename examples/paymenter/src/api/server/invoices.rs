@@ -46,11 +46,18 @@ impl InvoicesIndexResponse {
 impl IntoResponse for InvoicesIndexResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -87,11 +94,18 @@ impl InvoicesStoreResponse {
 impl IntoResponse for InvoicesStoreResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
             Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -136,12 +150,21 @@ impl InvoicesShowResponse {
 impl IntoResponse for InvoicesShowResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -186,12 +209,21 @@ impl InvoicesUpdateResponse {
 impl IntoResponse for InvoicesUpdateResponse {
     fn into_response(self) -> Response {
         match self {
-            Self::Ok(body) => rt::json(StatusCode::OK, &body),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::Ok(body) => rt::json_checked(StatusCode::OK, &body, None, |_, _| {}),
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -235,11 +267,20 @@ impl IntoResponse for InvoicesDestroyResponse {
     fn into_response(self) -> Response {
         match self {
             Self::NoContent => rt::empty(StatusCode::NO_CONTENT),
-            Self::NotFound(body) => rt::json(StatusCode::NOT_FOUND, &body),
-            Self::UnprocessableEntity(body) => {
-                rt::json(StatusCode::UNPROCESSABLE_ENTITY, &body)
+            Self::NotFound(body) => {
+                rt::json_checked(StatusCode::NOT_FOUND, &body, None, |_, _| {})
             }
-            Self::Forbidden(body) => rt::json(StatusCode::FORBIDDEN, &body),
+            Self::UnprocessableEntity(body) => {
+                rt::json_checked(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &body,
+                    None,
+                    |_, _| {},
+                )
+            }
+            Self::Forbidden(body) => {
+                rt::json_checked(StatusCode::FORBIDDEN, &body, None, |_, _| {})
+            }
         }
     }
 }
@@ -327,7 +368,7 @@ pub(super) async fn handle_invoices_index<S: InvoicesApi, P: rt::ProblemRenderer
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as InvoicesApi>::index(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -454,7 +495,7 @@ pub(super) async fn handle_invoices_store<S: InvoicesApi, P: rt::ProblemRenderer
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as InvoicesApi>::store(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -556,7 +597,7 @@ pub(super) async fn handle_invoices_show<S: InvoicesApi, P: rt::ProblemRenderer>
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as InvoicesApi>::show(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -662,7 +703,7 @@ pub(super) async fn handle_invoices_update<S: InvoicesApi, P: rt::ProblemRendere
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as InvoicesApi>::update(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)
@@ -762,7 +803,7 @@ pub(super) async fn handle_invoices_destroy<S: InvoicesApi, P: rt::ProblemRender
         let ctx = rt::Ctx::new(auth, parts);
         let extra_headers = ctx.response_headers();
         let response = match <S as InvoicesApi>::destroy(service, ctx, request).await {
-            Ok(response) => response.into_response(),
+            Ok(response) => rt::checked_response(problems, || response.into_response()),
             Err(error) => error.into_response(),
         };
         rt::with_extra_headers(response, &extra_headers)

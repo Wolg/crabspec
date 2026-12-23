@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0 — 2026-12-22
+
+### Added
+- Form and multipart request bodies are typed. A body the spec lists as `application/x-www-form-urlencoded` or `multipart/form-data` (alone, or beside JSON with the same schema) is read into the same struct as JSON, whichever `Content-Type` the client sends, and validated the same way. Text becomes the schema's types (`age=3`, `vaccinated=true` or `1`; an empty value is `null` where allowed); arrays are repeated keys, PHP's `tags[]=a`, or indexes (`visits[0][day]=1`); objects use brackets (`owner[name]=Ann`) or, in multipart, an `application/json` part; a required array left out is empty. Limits on fields, nesting depth and keys bound the work. See [Forms and file uploads](docs/implementing.md#forms-and-file-uploads).
+- XML bodies (`application/xml`, `text/xml`, `+xml`) are typed like JSON, both ways: requests are read and responses written following the spec's `xml` objects (`name`, `attribute`, `wrapped`, items' `name`); text is read as the schema's types, `xsi:nil` is `null`. A response that lists JSON and XML answers in what `Accept` prefers. Document type declarations are refused (no XXE, no entity expansion). The client sends XML for operations that take only XML, and reads XML responses.
+- Files: `format: binary` (and OpenAPI 3.1's `contentMediaType` without `contentEncoding`, other than JSON and `text/*`) is `rt::Upload`, unless the schema has lengths or a pattern (then it stays a checked `String`); so is a multipart property whose `encoding` gives a file's content type (TypeSpec's `HttpPart<File>`). It holds the part's `bytes`, `filename` and `content_type`; arrays take repeated file parts. Outside multipart it reads and writes as a string.
+- The client sends forms and multipart bodies for operations that take them and not JSON (`rt::Upload::new(bytes).with_filename(..)`).
+- Server-sent events in the client: an operation answering `text/event-stream` gets `<method>_events`, returning a `client::EventStream` read as the events arrive (`next_event()`, `Event::json()`), parsed by the WHATWG rules, each event bounded by the response size limit. `Transport::open` (a provided method, so existing transports keep working) returns a `client::ByteStream`; `ReqwestTransport` streams. See [Server-sent events](docs/client.md#server-sent-events).
+- `crabspec diff OLD NEW`: what changed between two versions of a spec, breaking changes first (a request the old spec allowed now rejected; a response that can now hold what the old spec ruled out), through `$ref`s and `allOf`; exit 1 when a change is breaking. Library: `crabspec::diff`, `Change`. See [docs/cli.md](docs/cli.md#crabspec-diff).
+- `rt::LaravelRenderer`: Laravel's validation error body (`422 {"message", "errors": {"items.0.name": [...]}}`) and its `401`/`403` bodies, for clients written against a Laravel API.
+- Response validation, opt in: `router_with_problems(app, rt::ValidateResponses(renderer))` checks handlers' JSON response bodies against the spec (constraints at the root and inside), answering a `500` (`ProblemKind::InvalidResponse`) that lists what is wrong. `ProblemRenderer::validate_responses` (default `false`).
+- `minProperties`, `maxProperties` and `dependentRequired` are enforced on objects, counting the keys as sent; `minProperties`/`maxProperties` on maps. `ErrorCode::MinProperties`, `MaxProperties`.
+- [Porting a Laravel API to Rust](docs/laravel.md): the spec from Scramble or L5-Swagger, FormRequest rules as spec constraints, Laravel-shaped errors, forms and uploads, porting a tag at a time, and checking parity.
+- Swagger 2.0 documents are read directly, converted to OpenAPI 3.0 as they are read: `definitions`, shared parameters and responses, `securityDefinitions`, `body` and `formData` parameters (`file` as `rt::Upload`), `consumes`/`produces`, `collectionFormat`, `x-nullable`, `host`/`basePath`. See [Recipes](docs/recipes.md#swagger-20-specs).
+- `--webhooks` (on `generate`, `scaffold`, `handlers`): the spec's `webhooks` become operations to receive, at `/<name>`, tagged `webhooks` (`--tag webhooks` for only them); recorded in `crabspec.json`. See [Receiving webhooks](docs/cli.md#receiving-webhooks).
+- Release binaries: each tag's GitHub release gets prebuilt `crabspec` for Linux (x86_64, arm64), macOS and Windows, with SHA-256 sums; `cargo binstall crabspec` and `mise use github:Wolg/crabspec` install them.
+- A `oneOf` whose members accept `null` through a `$ref` (two or more in all) rejects `null`, as it does for members written inline.
+- `media-type-ignored` diagnostic: a request body media type that isn't accepted (plain text, a form with another schema), or another JSON media type read with the first one's schema.
+
+### Changed (breaking)
+- `oneOf` without a discriminator is exclusive, as JSON Schema says: a value that two variants accept (parse and validate) is rejected with `422`. `anyOf` still takes the first match. The generated client reads responses leniently (first match). `oneof-ambiguous` is now a note (impact `other`) about variants that clearly overlap; `union-untagged` is no longer reported.
+- `allOf` members that redefine a property intersect: the earlier definition's lengths, bounds, patterns, formats and nullability apply to the later one, so requests that only passed the later definition are now rejected. `allof-overlap` is reported only where they can't be combined.
+- `format: binary` properties are `rt::Upload` instead of `String` (unless they have lengths or a pattern).
+- A request body listed with several media types accepts each structured one (JSON, form, multipart) that has the same schema; other media types beside it are reported (`media-type-ignored`) and still answered with `415`.
+- `minProperties`, `maxProperties` and `dependentRequired` on objects are enforced, so requests that break them are rejected; they are no longer reported as `unsupported-keyword` there.
+- See [Upgrading to 0.6.0](docs/implementing.md#upgrading-to-060-exclusive-oneof-intersected-allof-and-files).
+
 ## 0.5.1 — 2026-12-22
 
 ### Added

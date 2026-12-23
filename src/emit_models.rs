@@ -35,6 +35,7 @@ pub fn ty_tokens(ty: &Ty, prefix: &TokenStream) -> TokenStream {
             quote!(Option<#inner>)
         }
         Ty::Format(format) => format_tokens(*format),
+        Ty::Upload => quote!(rt::Upload),
     }
 }
 
@@ -185,13 +186,16 @@ pub fn all_constraints(api: &Api) -> Vec<&Constraints> {
                 out.extend(fields.iter().map(|f| &f.constraints));
                 out.push(additional_constraints);
             }
-            ModelKind::Untagged { variants } => out.extend(variants.iter().map(|v| &v.constraints)),
+            ModelKind::Untagged { variants, .. } => {
+                out.extend(variants.iter().map(|v| &v.constraints))
+            }
             _ => {}
         }
     }
     for op in &api.operations {
         out.extend(op.params.iter().map(|p| &p.constraints));
         out.extend(op.body.iter().map(|b| &b.constraints));
+        out.extend(op.responses.iter().map(|r| &r.constraints));
     }
     out
 }
@@ -254,6 +258,7 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             additional_constraints,
             closed,
             extra_keys,
+            key_rules,
         } => {
             let field_defs = fields.iter().map(|f| field_def(f, &none, models));
             let (default_fns, accessors): (Vec<_>, Vec<_>) = fields
@@ -287,6 +292,17 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 quote!(rt::Closed(d, &[#(#extra_keys),*]))
             } else {
                 quote!(rt::MapOnly(d))
+            };
+            // `minProperties`, `maxProperties` and `dependentRequired`, on the keys as sent.
+            let reader = if key_rules.is_empty() {
+                reader
+            } else {
+                let (min, max) = (opt_u64(key_rules.min), opt_u64(key_rules.max));
+                let dependent = key_rules
+                    .dependent
+                    .iter()
+                    .map(|(key, required)| quote!((#key, &[#(#required),*])));
+                quote!(rt::Counted(#reader, &rt::KeyRules { min: #min, max: #max, dependent: &[#(#dependent),*] }))
             };
             // Typed formats in the extra keys' values are read and written through `rt::Wire`.
             let additional_wire = additional
@@ -660,7 +676,10 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                 #(#froms)*
             }
         }
-        ModelKind::Untagged { variants } => {
+        ModelKind::Untagged {
+            variants,
+            exclusive,
+        } => {
             // A variant holding a typed format is written through `rt::Wire` (`ser_<variant>`).
             let ser_fn = |v: &UntaggedVariant| {
                 quote::format_ident!("ser_{}", crate::naming::snake(&v.ident))
@@ -721,7 +740,8 @@ fn model(m: &Model, models: &Models) -> TokenStream {
             let unused = (!uses.contains(&true)).then(|| quote!(#[allow(unused_variables)]));
             // serde's `untagged` takes the first variant that parses. crabspec takes the first
             // that parses *and* passes validation, falling back to the first that parsed so the
-            // validation errors are reported.
+            // validation errors are reported. An exclusive union (`oneOf`) tries every variant
+            // and rejects a value that two of them accept.
             let attempts = variants.iter().map(|v| {
                 let vi = ident(&v.ident);
                 let ty = ty_tokens(&v.ty, &none);
@@ -754,17 +774,59 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                     Some(wire) if !v.boxed => quote!(<#wire as rt::Wire>::de(&value)),
                     _ => quote!(<#ty as Deserialize>::deserialize(&value)),
                 };
+                let variant = &v.ident;
+                // Exclusivity is checked at any depth (the work budget still applies).
+                let deep_exclusive = if *exclusive {
+                    quote!(&& !exclusive)
+                } else {
+                    // Inside an exclusive union, every match counts: keep validating.
+                    quote!(&& !rt::UnionScope::under_exclusive())
+                };
+                let accept = if *exclusive {
+                    quote! {
+                        if !exclusive {
+                            return Ok(candidate);
+                        }
+                        if let Some((first, _)) = &matched {
+                            return Err(serde::de::Error::custom(format_args!("data matches both `{first}` and `{}`; `oneOf` allows exactly one", #variant)));
+                        }
+                        matched = Some((#variant, candidate));
+                    }
+                } else {
+                    quote!(return Ok(candidate);)
+                };
                 quote! {
                     if scope.attempt() && #guard #unique let Ok(v) = #parse {
                         let candidate = #wrap;
-                        if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+                        if !scope.explore() #deep_exclusive {
                             return Ok(candidate);
                         }
-                        parsed.get_or_insert(candidate);
+                        if rt::Validate::validate(&candidate).is_ok() {
+                            #accept
+                        } else {
+                            parsed.get_or_insert(candidate);
+                        }
                     }
                 }
             });
             let no_match = format!("data did not match any variant of `{}`", m.name);
+            let (exclusive_setup, exclusive_result) = if *exclusive {
+                (
+                    quote! {
+                        // Generated clients decode responses leniently: the first match wins.
+                        let exclusive = !rt::UnionScope::lenient();
+                        let _exclusive_scope = exclusive.then(rt::UnionScope::exclusive);
+                        let mut matched: Option<(&str, Self)> = None;
+                    },
+                    quote! {
+                        if let Some((_, v)) = matched {
+                            return Ok(v);
+                        }
+                    },
+                )
+            } else {
+                (quote!(), quote!())
+            };
             quote! {
                 #doc
                 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -786,10 +848,12 @@ fn model(m: &Model, models: &Models) -> TokenStream {
                             return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
                         }
                         let mut parsed: Option<Self> = None;
+                        #exclusive_setup
                         #(#attempts)*
                         if scope.aborted() {
                             return Err(serde::de::Error::custom("value is too deeply nested or too complex to match"));
                         }
+                        #exclusive_result
                         parsed.ok_or_else(|| serde::de::Error::custom(#no_match))
                     }
                 }
@@ -1012,19 +1076,23 @@ pub fn constraint_checks(
             quote!(#count #unique #each)
         }
         Ty::Map(inner) => {
+            let count = (c.min_properties.is_some() || c.max_properties.is_some()).then(|| {
+                let (min, max) = (opt_u64(c.min_properties), opt_u64(c.max_properties));
+                quote!(rt::check_properties(&p, v.len(), #min, #max, #errors);)
+            });
             // Items are checked even without item constraints: float items still need their
             // finite check. An empty check list emits no loop.
             let items = c.items.as_deref().cloned().unwrap_or_default();
             let each = Some(constraint_checks(inner, &items, models, errors, patterns));
-            match each.filter(|checks| !checks.is_empty()) {
-                Some(checks) => quote! {
+            let each = each.filter(|checks| !checks.is_empty()).map(|checks| {
+                quote! {
                     for (k, v) in v.iter() {
                         let p = rt::Path::Field(&p, k);
                         #checks
                     }
-                },
-                None => quote!(),
-            }
+                }
+            });
+            quote!(#count #each)
         }
         // Null items pass; the others are checked as the inner type.
         Ty::Nullable(inner) => {
@@ -1098,7 +1166,7 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
         _ => (item, false),
     };
     let hashable = match resolve(inner, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) | Ty::Upload => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(

@@ -16,14 +16,17 @@ mod ops;
 mod overlap;
 mod registry;
 // The string-format checks the generated `rt` runs, shared to check defaults when generating.
+mod diff;
 #[path = "runtime/formats.rs"]
 #[allow(dead_code)]
 mod rt_formats;
 mod scaffold;
 mod security;
+pub use diff::{Change, diff};
 mod select;
 mod shape;
 mod spec;
+mod swagger2;
 mod typed;
 
 use anyhow::{Context, Result};
@@ -52,7 +55,8 @@ const RUNTIME_DOC: &str = "\
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`],
+//! [`ValidateResponses`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -245,7 +249,7 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
                 }
                 check(additional_constraints, &format!("{name}.*"), &mut dropped);
             }
-            ir::ModelKind::Untagged { variants } => {
+            ir::ModelKind::Untagged { variants, .. } => {
                 for v in variants.iter_mut() {
                     check(
                         &mut v.constraints,
@@ -271,6 +275,10 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
         if let Some(body) = &mut op.body {
             let place = format!("{} body", op.type_prefix);
             check(&mut body.constraints, &place, &mut dropped);
+        }
+        for response in &mut op.responses {
+            let place = format!("{} {} response", op.type_prefix, response.variant);
+            check(&mut response.constraints, &place, &mut dropped);
         }
     }
     const SHOWN: usize = 10;
@@ -299,6 +307,58 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
     }
 }
 
+/// The runtime for files ([`ir::Ty::Upload`]) and multipart bodies.
+const RUNTIME_UPLOAD: &str = include_str!("runtime/upload.rs");
+
+/// The server's form and multipart decoding.
+const RUNTIME_FORMS_SERVER: &str = include_str!("runtime/forms_server.rs");
+
+/// The XML runtime: shapes, the parser and the conversions, shared by server and client.
+const RUNTIME_XML: &str = include_str!("runtime/xml.rs");
+
+/// Whether a request or response body is XML.
+fn uses_xml(api: &ir::Api) -> bool {
+    api.operations.iter().any(|op| {
+        op.body.as_ref().is_some_and(|b| b.media.xml)
+            || op.responses.iter().any(|r| r.xml_media.is_some())
+    })
+}
+
+/// Whether a body is accepted as a form or as multipart.
+fn uses_forms(api: &ir::Api) -> bool {
+    api.operations
+        .iter()
+        .filter_map(|op| op.body.as_ref())
+        .any(|b| b.media.form || b.media.multipart || b.media.xml)
+}
+
+/// Whether a type anywhere is a file.
+fn uses_files(api: &ir::Api) -> bool {
+    fn has(ty: &ir::Ty) -> bool {
+        match ty {
+            ir::Ty::Upload => true,
+            ir::Ty::Vec(inner) | ir::Ty::Map(inner) | ir::Ty::Nullable(inner) => has(inner),
+            _ => false,
+        }
+    }
+    let models = api.models.values().any(|m| match &m.kind {
+        ir::ModelKind::Struct {
+            fields, additional, ..
+        } => fields.iter().any(|f| has(&f.ty)) || additional.as_ref().is_some_and(has),
+        ir::ModelKind::Untagged { variants, .. } => variants.iter().any(|v| has(&v.ty)),
+        ir::ModelKind::Alias(ty) | ir::ModelKind::Newtype(ty) => has(ty),
+        _ => false,
+    });
+    let operations = api.operations.iter().any(|op| {
+        matches!(op.body.as_ref().map(|b| &b.kind), Some(ir::BodyKind::Json(ty)) if has(ty))
+            || op
+                .responses
+                .iter()
+                .any(|r| matches!(&r.body, Some(ir::BodyKind::Json(ty)) if has(ty)))
+    });
+    models || operations
+}
+
 /// Whether generated code needs the `regex` crate.
 fn uses_patterns(api: &ir::Api) -> bool {
     fn any(c: &ir::Constraints) -> bool {
@@ -317,10 +377,38 @@ pub fn generate(spec_text: &str, options: &Options) -> Result<Output> {
 pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let api = lower_spec(spec, options.format_types);
     let client = options.client || options.client_only;
-    let runtime = if options.client_only {
-        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}")
+    let forms = uses_forms(&api);
+    let xml = uses_xml(&api);
+    // The server's forms runtime (for XML too) reads files.
+    let upload = if forms || uses_files(&api) || (xml && !options.client_only) {
+        // `Bytes` is axum's re-export with the server, the `bytes` crate without.
+        let bytes = if options.client_only {
+            "bytes"
+        } else {
+            "axum::body"
+        };
+        // (`crabspec_bytes::Bytes` stands for it in `upload.rs`.)
+        RUNTIME_UPLOAD.replace("crabspec_bytes", bytes)
     } else {
-        format!("{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}")
+        String::new()
+    };
+    let forms_server = if (forms || xml) && !options.client_only {
+        RUNTIME_FORMS_SERVER
+    } else {
+        ""
+    };
+    // The server's forms runtime names `XmlShape`, so it comes with the XML runtime.
+    let xml_runtime = if xml || !forms_server.is_empty() {
+        RUNTIME_XML
+    } else {
+        ""
+    };
+    let runtime = if options.client_only {
+        format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}{xml_runtime}")
+    } else {
+        format!(
+            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}"
+        )
     };
     let mut files = vec![("rt.rs".to_string(), runtime)];
     let format_arg = options.format_types.to_arg();
@@ -345,7 +433,13 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
             let path = format!("client/{name}");
             let code = format_tokens(tokens).with_context(|| format!("formatting {path}"))?;
             let runtime = if name == "mod.rs" {
-                format!("\n{}", emit_client::RUNTIME)
+                let forms_runtime = if forms {
+                    emit_client::RUNTIME_FORMS
+                } else {
+                    ""
+                };
+                let xml_runtime = if xml { emit_client::RUNTIME_XML } else { "" };
+                format!("\n{}{forms_runtime}{xml_runtime}", emit_client::RUNTIME)
             } else {
                 String::new()
             };
@@ -803,13 +897,15 @@ components:
       properties:
         name: {type: string, maxLength: 5}
         kind: {type: string}
+        tags: {type: array, items: {type: string, enum: [a, b]}}
     Derived:
       allOf:
         - $ref: "#/components/schemas/Base"
         - type: object
           properties:
-            name: {type: string}
+            name: {type: string, minLength: 1}
             kind: {type: string, enum: [derived]}
+            tags: {type: array, items: {type: string}}
     Same:
       allOf:
         - $ref: "#/components/schemas/Base"
@@ -842,11 +938,12 @@ components:
                 .count(),
             1
         );
-        // `name` loses `maxLength`; `kind` only narrows; `Same` repeats the constraint.
+        // `name`'s `maxLength` is intersected with `minLength`; `kind` only narrows; `Same`
+        // repeats the constraint; `tags` loses an `enum` on its items, which can't be merged.
         assert!(
             has(
                 "allof-overlap",
-                "/components/schemas/Derived/allOf/1/properties/name"
+                "/components/schemas/Derived/allOf/1/properties/tags"
             ),
             "{found:?}"
         );
@@ -872,6 +969,14 @@ components:
         let body = api.operations[0].body.as_ref().unwrap();
         assert!(
             matches!(&body.kind, BodyKind::Json(Ty::Vec(item)) if **item == Ty::Nullable(Box::new(Ty::String)))
+        );
+        let ModelKind::Struct { fields, .. } = &api.models["Derived"].kind else {
+            panic!("Derived is a struct");
+        };
+        let name = fields.iter().find(|f| f.wire == "name").unwrap();
+        assert_eq!(
+            (name.constraints.min_length, name.constraints.max_length),
+            (Some(1), Some(5))
         );
         assert_eq!(api.operations[0].params[0].ty, Ty::Vec(Box::new(Ty::I64)));
     }

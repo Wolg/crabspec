@@ -18,9 +18,10 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `enum-value-unmatchable` | other | An enum value its own `pattern` rejects | Fix the value or the pattern. |
 | `external-ref` | ignored-constraint, lost-type, skipped-operation, other | A remote `$ref`, which crabspec never fetches | Download the document next to the spec and `$ref` it by relative path (local files are followed), or bundle the spec first (`redocly bundle`). |
 | `head-response-body` | other | A HEAD response declaring a body | Remove `content` from the HEAD operation's responses (keep the headers). |
+| `media-type-ignored` | rejects-valid-input, ignored-constraint | A request body media type that isn't accepted | Give the media types the same schema, or remove the ones you don't serve. For raw bytes, list that media type alone. |
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
-| `oneof-ambiguous` | ignored-constraint | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
 | `path-fragment` | other | A path containing a `#` fragment | Remove the fragment from the path. |
@@ -43,7 +44,6 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `union-inline-members` | ignored-constraint | A discriminated union with inline members | Move each inline member to `components/schemas` and `$ref` it. |
 | `union-nullable-member` | rejects-valid-input | A nullable member inside a union | Make the union itself nullable (`oneOf: [..., {type: 'null'}]` at the property) instead of a member. |
 | `union-tag-mismatch` | other | A variant whose tag disagrees with the mapping | Make the variant's tag value and the mapping agree. |
-| `union-untagged` | ignored-constraint | An untagged union | Add a `discriminator` with a required property every variant has. |
 | `unsupported-keyword` | ignored-constraint, lost-type | A schema keyword crabspec doesn't implement | Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler. |
-| `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | Describe the webhook receiver as `paths` of its own spec, or send webhooks with a generated client. Remove `webhooks` to silence it. |
+| `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | To receive them, generate with `--webhooks` (each webhook becomes an operation at `/<name>`, tagged `webhooks`; add `--tag webhooks` for only them). Remove `webhooks` from the spec to silence it. |
 <!-- diagnostic-codes:end -->

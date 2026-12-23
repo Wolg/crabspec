@@ -3,7 +3,8 @@
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`],
+//! [`ValidateResponses`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -146,6 +147,8 @@ pub enum ErrorCode {
     MinItems,
     MaxItems,
     UniqueItems,
+    MinProperties,
+    MaxProperties,
     Pattern,
     Format,
     /// The last entry when more than [`MAX_ERRORS`] were found.
@@ -167,6 +170,8 @@ impl ErrorCode {
             ErrorCode::MinItems => "min_items",
             ErrorCode::MaxItems => "max_items",
             ErrorCode::UniqueItems => "unique_items",
+            ErrorCode::MinProperties => "min_properties",
+            ErrorCode::MaxProperties => "max_properties",
             ErrorCode::Pattern => "pattern",
             ErrorCode::Format => "format",
             ErrorCode::TooManyErrors => "too_many_errors",
@@ -293,6 +298,10 @@ fn push_as(errors: &mut Vec<ValidationError>, path: &Path<'_>, code: ErrorCode, 
 }
 
 /// `1 character`, `2 characters`.
+fn properties(n: u64) -> String {
+    if n == 1 { "1 property".to_string() } else { format!("{n} properties") }
+}
+
 fn count(n: u64, unit: &str) -> String {
     if n == 1 { format!("1 {unit}") } else { format!("{n} {unit}s") }
 }
@@ -319,6 +328,18 @@ pub fn check_items(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u6
     }
     if let Some(max) = max.filter(|max| len > *max) {
         push_as(errors, path, ErrorCode::MaxItems, format!("must have at most {}", count(max, "item")));
+    }
+}
+
+#[doc(hidden)]
+pub fn check_properties(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
+    let len = len as u64;
+    if let Some(min) = min.filter(|min| len < *min) {
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must have at least {}", properties(min)) };
+        push_as(errors, path, ErrorCode::MinProperties, message);
+    }
+    if let Some(max) = max.filter(|max| len > *max) {
+        push_as(errors, path, ErrorCode::MaxProperties, format!("must have at most {}", properties(max)));
     }
 }
 
@@ -1240,6 +1261,103 @@ fn spend(amount: u64) -> bool {
 #[doc(hidden)]
 pub struct MapOnly<D>(pub D);
 
+/// `minProperties`, `maxProperties` and `dependentRequired` of a struct.
+#[doc(hidden)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    pub dependent: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// Reads a struct through `D` (`MapOnly` or `Closed`), checking `KeyRules` against the keys
+/// sent, unknown ones included. Off while a generated client decodes a response.
+#[doc(hidden)]
+pub struct Counted<D>(pub D, pub &'static KeyRules);
+
+struct CountedVisitor<V> {
+    inner: V,
+    rules: &'static KeyRules,
+}
+
+struct CountedMap<'k, A> {
+    inner: A,
+    keys: &'k mut Vec<String>,
+}
+
+struct KeySeed<'k, S> {
+    seed: S,
+    keys: &'k mut Vec<String>,
+}
+
+impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> for KeySeed<'_, S> {
+    type Value = S::Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
+        let key = String::deserialize(d)?;
+        self.keys.push(key.clone());
+        self.seed.deserialize(serde::de::IntoDeserializer::<D::Error>::into_deserializer(key))
+    }
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for CountedMap<'_, A> {
+    type Error = A::Error;
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+        self.inner.next_key_seed(KeySeed { seed, keys: self.keys })
+    }
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.inner.next_value_seed(seed)
+    }
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
+}
+
+impl<'de, V: serde::de::Visitor<'de>> serde::de::Visitor<'de> for CountedVisitor<V> {
+    type Value = V::Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.expecting(f)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+        let mut keys = Vec::new();
+        let value = self.inner.visit_map(CountedMap { inner: map, keys: &mut keys })?;
+        if UnionScope::lenient() {
+            return Ok(value);
+        }
+        let n = keys.len() as u64;
+        if let Some(min) = self.rules.min.filter(|min| n < *min) {
+            return Err(serde::de::Error::custom(format_args!("must have at least {}", properties(min))));
+        }
+        if let Some(max) = self.rules.max.filter(|max| n > *max) {
+            return Err(serde::de::Error::custom(format_args!("must have at most {}", properties(max))));
+        }
+        for (key, required) in self.rules.dependent {
+            if keys.iter().any(|k| k == key)
+                && let Some(missing) = required.iter().find(|r| !keys.iter().any(|k| k == *r))
+            {
+                return Err(serde::de::Error::custom(format_args!("missing field `{missing}`, required when `{key}` is present")));
+            }
+        }
+        Ok(value)
+    }
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for Counted<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_any(visitor)
+    }
+    fn deserialize_map<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_map(CountedVisitor { inner: visitor, rules: self.1 })
+    }
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, fields: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_struct(name, fields, CountedVisitor { inner: visitor, rules: self.1 })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct enum identifier ignored_any
+    }
+}
+
 macro_rules! forward {
     ($($method:ident),* $(,)?) => {$(
         fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1292,7 +1410,53 @@ pub struct UnionScope {
     outermost: bool,
 }
 
+thread_local! {
+    static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UNION_EXCLUSIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks an exclusive union (`oneOf`) being decoded; see [`UnionScope::under_exclusive`].
+#[doc(hidden)]
+pub struct ExclusiveScope;
+
+impl Drop for ExclusiveScope {
+    fn drop(&mut self) {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get().saturating_sub(1)));
+    }
+}
+
+/// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
+/// clients decode responses this way, so a server's ambiguous answer still decodes.
+#[doc(hidden)]
+pub fn lenient_unions<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNION_LENIENT.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(UNION_LENIENT.with(|l| l.replace(true)));
+    f()
+}
+
 impl UnionScope {
+    /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
+    pub fn lenient() -> bool {
+        UNION_LENIENT.with(|l| l.get())
+    }
+
+    /// Enters an exclusive union: until the guard drops, nested unions validate every
+    /// candidate at any depth, since each match counts.
+    pub fn exclusive() -> ExclusiveScope {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get() + 1));
+        ExclusiveScope
+    }
+
+    /// Whether an exclusive union is being decoded around this one.
+    pub fn under_exclusive() -> bool {
+        UNION_EXCLUSIVE.with(|e| e.get() > 0)
+    }
+
     pub fn enter() -> Self {
         let depth = UNION_DEPTH.with(|d| {
             let depth = d.get();
@@ -1820,6 +1984,8 @@ pub enum ProblemKind {
     BodyMismatch,
     /// `422`: the body parsed but breaks the spec's constraints.
     InvalidBody,
+    /// `500`: a handler's response body breaks the spec (only with [`ValidateResponses`]).
+    InvalidResponse,
 }
 
 impl Problem {
@@ -1894,6 +2060,108 @@ fn add_challenges(response: &mut Response, challenges: &[&str]) {
 /// already), nor a `500` from a failing `Security` method.
 pub trait ProblemRenderer: Send + Sync + 'static {
     fn render(&self, problem: Problem) -> Response;
+
+    /// Whether handlers' JSON response bodies are checked against the spec before they are
+    /// sent; one that fails is replaced by a `500` [`ProblemKind::InvalidResponse`]. Off by
+    /// default: wrap the renderer in [`ValidateResponses`] (in tests, or in staging).
+    fn validate_responses(&self) -> bool {
+        false
+    }
+}
+
+/// Turns on response validation for a renderer: `router_with_problems(app,
+/// rt::ValidateResponses(rt::DefaultRenderer))`. A handler's JSON body that breaks the spec
+/// (a missing required field can't happen in Rust, but a `maxLength`, a `pattern` or an
+/// `enum` in a string can) is answered with a `500` listing what is wrong, rendered by `R`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateResponses<R>(pub R);
+
+impl<R: ProblemRenderer> ProblemRenderer for ValidateResponses<R> {
+    fn render(&self, problem: Problem) -> Response {
+        self.0.render(problem)
+    }
+
+    fn validate_responses(&self) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// While a response is built with validation on: the errors found in its body.
+    static RESPONSE_ERRORS: std::cell::RefCell<Option<Vec<ValidationError>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds a handler's response, checking its JSON body when the renderer asks for it.
+#[doc(hidden)]
+pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -> Response) -> Response {
+    if !renderer.validate_responses() {
+        return build();
+    }
+    let previous = RESPONSE_ERRORS.with(|e| e.borrow_mut().replace(Vec::new()));
+    let response = build();
+    let errors = RESPONSE_ERRORS.with(|e| std::mem::replace(&mut *e.borrow_mut(), previous)).unwrap_or_default();
+    if errors.is_empty() {
+        return response;
+    }
+    let mut problem = Problem::new(ProblemKind::InvalidResponse, StatusCode::INTERNAL_SERVER_ERROR, "response body failed validation");
+    problem.errors = errors;
+    reject(renderer, problem)
+}
+
+/// Checks a response body's root constraints (and, with a plan, `uniqueItems` on its JSON)
+/// when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn check_response<T: ?Sized>(body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            check(body, errors);
+        }
+    });
+}
+
+/// `uniqueItems` on a response body's JSON, for items Rust values don't compare exactly.
+fn check_response_plan<T: Serialize + ?Sized>(body: &T, plan: Option<&'static UniquePlan>) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut()
+            && let Some(plan) = plan
+            && let Ok(value) = serde_json::to_value(body)
+            && let Err((path, message)) = plan.check(&value)
+        {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            errors.push(ValidationError { path: format!("response{}", dotted(&path)), message, location: None, segments, code: ErrorCode::UniqueItems });
+        }
+    });
+}
+
+/// A JSON response, its body checked when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    validate_response(body, plan, check);
+    json(status, body)
+}
+
+/// Checks a response body (root constraints, `uniqueItems`, the model's own checks) when
+/// [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn validate_response<T: Serialize + Validate>(body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
+    if !on {
+        return;
+    }
+    let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
+    check_response(body, check);
+    check_response_plan(body, plan);
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
@@ -1905,6 +2173,69 @@ impl ProblemRenderer for DefaultRenderer {
     #[inline]
     fn render(&self, problem: Problem) -> Response {
         problem.into_response()
+    }
+}
+
+/// Laravel's validation error body, for clients written against a Laravel API (and for ports
+/// of one): `{"message": "The title field is required. (and 1 more error)", "errors":
+/// {"title": ["The title field is required."], "tags.1": ["The tags.1 field must be at most 3
+/// characters long."]}}`.
+///
+/// - Missing, malformed and invalid parameters and bodies answer `422`, as Laravel's
+///   validator does, with each field under its dotted name (`filter.user_id`, `items.0.name`).
+///   A problem with a body's root value is under `body`.
+/// - `401` answers `{"message": "Unauthenticated."}` and `403` `{"message": "This action is
+///   unauthorized."}`, Laravel's texts.
+/// - Everything else (`400` for a body that isn't JSON, `404`, `413`, `415`) answers
+///   `{"message": ...}` with crabspec's status.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LaravelRenderer;
+
+impl ProblemRenderer for LaravelRenderer {
+    fn render(&self, problem: Problem) -> Response {
+        let mut errors: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut first = None;
+        let mut count = 0;
+        for error in &problem.errors {
+            if error.code == ErrorCode::TooManyErrors {
+                continue;
+            }
+            let key = if error.segments.is_empty() {
+                "body".to_string()
+            } else {
+                error.segments.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+            };
+            let field = key.replace('_', " ");
+            let message = match error.code {
+                ErrorCode::Required => format!("The {field} field is required."),
+                ErrorCode::UnknownProperty => format!("The {field} field is prohibited."),
+                _ if error.message.starts_with("must ") || error.message.starts_with("is ") => {
+                    format!("The {field} field {}.", error.message.trim_end_matches('.'))
+                }
+                _ => format!("The {field} field is invalid: {}.", error.message.trim_end_matches('.')),
+            };
+            first.get_or_insert_with(|| message.clone());
+            count += 1;
+            errors.entry(key).or_default().push(message);
+        }
+        let validation = matches!(
+            problem.kind,
+            ProblemKind::MissingParameter | ProblemKind::MalformedParameter | ProblemKind::InvalidParameters | ProblemKind::MissingBody | ProblemKind::BodyMismatch | ProblemKind::InvalidBody
+        );
+        let (status, body) = match problem.kind {
+            _ if validation => {
+                let message = match (first, count) {
+                    (None, _) => problem.title,
+                    (Some(first), 1) => first,
+                    (Some(first), n) => format!("{first} (and {} more error{})", n - 1, if n == 2 { "" } else { "s" }),
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({ "message": message, "errors": errors }))
+            }
+            ProblemKind::Unauthenticated => (problem.status, serde_json::json!({ "message": "Unauthenticated." })),
+            ProblemKind::Forbidden => (problem.status, serde_json::json!({ "message": "This action is unauthorized." })),
+            _ => (problem.status, serde_json::json!({ "message": problem.title })),
+        };
+        (status, axum::Json(body)).into_response()
     }
 }
 

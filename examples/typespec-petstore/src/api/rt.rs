@@ -3,7 +3,8 @@
 //! The supported API, which your handlers use: [`Ctx`], [`Presence`], [`Error`],
 //! [`ErrorSource`], [`AuthError`], [`NotImplemented`], [`OperationInfo`], [`Validate`],
 //! [`ValidationError`], [`Path`], [`Location`], [`Segment`], [`ErrorCode`], [`Problem`],
-//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`has_scopes`] and
+//! [`ProblemKind`], [`ProblemRenderer`], [`DefaultRenderer`], [`LaravelRenderer`],
+//! [`ValidateResponses`], [`has_scopes`] and
 //! [`constant_time_eq`]. Everything else is called by the generated code, is hidden from the
 //! docs, and can change between crabspec versions.
 //!
@@ -146,6 +147,8 @@ pub enum ErrorCode {
     MinItems,
     MaxItems,
     UniqueItems,
+    MinProperties,
+    MaxProperties,
     Pattern,
     Format,
     /// The last entry when more than [`MAX_ERRORS`] were found.
@@ -167,6 +170,8 @@ impl ErrorCode {
             ErrorCode::MinItems => "min_items",
             ErrorCode::MaxItems => "max_items",
             ErrorCode::UniqueItems => "unique_items",
+            ErrorCode::MinProperties => "min_properties",
+            ErrorCode::MaxProperties => "max_properties",
             ErrorCode::Pattern => "pattern",
             ErrorCode::Format => "format",
             ErrorCode::TooManyErrors => "too_many_errors",
@@ -293,6 +298,10 @@ fn push_as(errors: &mut Vec<ValidationError>, path: &Path<'_>, code: ErrorCode, 
 }
 
 /// `1 character`, `2 characters`.
+fn properties(n: u64) -> String {
+    if n == 1 { "1 property".to_string() } else { format!("{n} properties") }
+}
+
 fn count(n: u64, unit: &str) -> String {
     if n == 1 { format!("1 {unit}") } else { format!("{n} {unit}s") }
 }
@@ -319,6 +328,18 @@ pub fn check_items(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u6
     }
     if let Some(max) = max.filter(|max| len > *max) {
         push_as(errors, path, ErrorCode::MaxItems, format!("must have at most {}", count(max, "item")));
+    }
+}
+
+#[doc(hidden)]
+pub fn check_properties(path: &Path<'_>, len: usize, min: Option<u64>, max: Option<u64>, errors: &mut Vec<ValidationError>) {
+    let len = len as u64;
+    if let Some(min) = min.filter(|min| len < *min) {
+        let message = if min == 1 { "must not be empty".to_string() } else { format!("must have at least {}", properties(min)) };
+        push_as(errors, path, ErrorCode::MinProperties, message);
+    }
+    if let Some(max) = max.filter(|max| len > *max) {
+        push_as(errors, path, ErrorCode::MaxProperties, format!("must have at most {}", properties(max)));
     }
 }
 
@@ -1240,6 +1261,103 @@ fn spend(amount: u64) -> bool {
 #[doc(hidden)]
 pub struct MapOnly<D>(pub D);
 
+/// `minProperties`, `maxProperties` and `dependentRequired` of a struct.
+#[doc(hidden)]
+pub struct KeyRules {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    pub dependent: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// Reads a struct through `D` (`MapOnly` or `Closed`), checking `KeyRules` against the keys
+/// sent, unknown ones included. Off while a generated client decodes a response.
+#[doc(hidden)]
+pub struct Counted<D>(pub D, pub &'static KeyRules);
+
+struct CountedVisitor<V> {
+    inner: V,
+    rules: &'static KeyRules,
+}
+
+struct CountedMap<'k, A> {
+    inner: A,
+    keys: &'k mut Vec<String>,
+}
+
+struct KeySeed<'k, S> {
+    seed: S,
+    keys: &'k mut Vec<String>,
+}
+
+impl<'de, S: serde::de::DeserializeSeed<'de>> serde::de::DeserializeSeed<'de> for KeySeed<'_, S> {
+    type Value = S::Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<S::Value, D::Error> {
+        let key = String::deserialize(d)?;
+        self.keys.push(key.clone());
+        self.seed.deserialize(serde::de::IntoDeserializer::<D::Error>::into_deserializer(key))
+    }
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for CountedMap<'_, A> {
+    type Error = A::Error;
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+        self.inner.next_key_seed(KeySeed { seed, keys: self.keys })
+    }
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        self.inner.next_value_seed(seed)
+    }
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
+}
+
+impl<'de, V: serde::de::Visitor<'de>> serde::de::Visitor<'de> for CountedVisitor<V> {
+    type Value = V::Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.expecting(f)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+        let mut keys = Vec::new();
+        let value = self.inner.visit_map(CountedMap { inner: map, keys: &mut keys })?;
+        if UnionScope::lenient() {
+            return Ok(value);
+        }
+        let n = keys.len() as u64;
+        if let Some(min) = self.rules.min.filter(|min| n < *min) {
+            return Err(serde::de::Error::custom(format_args!("must have at least {}", properties(min))));
+        }
+        if let Some(max) = self.rules.max.filter(|max| n > *max) {
+            return Err(serde::de::Error::custom(format_args!("must have at most {}", properties(max))));
+        }
+        for (key, required) in self.rules.dependent {
+            if keys.iter().any(|k| k == key)
+                && let Some(missing) = required.iter().find(|r| !keys.iter().any(|k| k == *r))
+            {
+                return Err(serde::de::Error::custom(format_args!("missing field `{missing}`, required when `{key}` is present")));
+            }
+        }
+        Ok(value)
+    }
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for Counted<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_any(visitor)
+    }
+    fn deserialize_map<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_map(CountedVisitor { inner: visitor, rules: self.1 })
+    }
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(self, name: &'static str, fields: &'static [&'static str], visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_struct(name, fields, CountedVisitor { inner: visitor, rules: self.1 })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct enum identifier ignored_any
+    }
+}
+
 macro_rules! forward {
     ($($method:ident),* $(,)?) => {$(
         fn $method<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1292,7 +1410,53 @@ pub struct UnionScope {
     outermost: bool,
 }
 
+thread_local! {
+    static UNION_LENIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static UNION_EXCLUSIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks an exclusive union (`oneOf`) being decoded; see [`UnionScope::under_exclusive`].
+#[doc(hidden)]
+pub struct ExclusiveScope;
+
+impl Drop for ExclusiveScope {
+    fn drop(&mut self) {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get().saturating_sub(1)));
+    }
+}
+
+/// Runs `f` with `oneOf` exclusivity off: a value two variants accept takes the first. Generated
+/// clients decode responses this way, so a server's ambiguous answer still decodes.
+#[doc(hidden)]
+pub fn lenient_unions<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNION_LENIENT.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(UNION_LENIENT.with(|l| l.replace(true)));
+    f()
+}
+
 impl UnionScope {
+    /// Whether `oneOf` exclusivity is off (see [`lenient_unions`]).
+    pub fn lenient() -> bool {
+        UNION_LENIENT.with(|l| l.get())
+    }
+
+    /// Enters an exclusive union: until the guard drops, nested unions validate every
+    /// candidate at any depth, since each match counts.
+    pub fn exclusive() -> ExclusiveScope {
+        UNION_EXCLUSIVE.with(|e| e.set(e.get() + 1));
+        ExclusiveScope
+    }
+
+    /// Whether an exclusive union is being decoded around this one.
+    pub fn under_exclusive() -> bool {
+        UNION_EXCLUSIVE.with(|e| e.get() > 0)
+    }
+
     pub fn enter() -> Self {
         let depth = UNION_DEPTH.with(|d| {
             let depth = d.get();
@@ -1820,6 +1984,8 @@ pub enum ProblemKind {
     BodyMismatch,
     /// `422`: the body parsed but breaks the spec's constraints.
     InvalidBody,
+    /// `500`: a handler's response body breaks the spec (only with [`ValidateResponses`]).
+    InvalidResponse,
 }
 
 impl Problem {
@@ -1894,6 +2060,108 @@ fn add_challenges(response: &mut Response, challenges: &[&str]) {
 /// already), nor a `500` from a failing `Security` method.
 pub trait ProblemRenderer: Send + Sync + 'static {
     fn render(&self, problem: Problem) -> Response;
+
+    /// Whether handlers' JSON response bodies are checked against the spec before they are
+    /// sent; one that fails is replaced by a `500` [`ProblemKind::InvalidResponse`]. Off by
+    /// default: wrap the renderer in [`ValidateResponses`] (in tests, or in staging).
+    fn validate_responses(&self) -> bool {
+        false
+    }
+}
+
+/// Turns on response validation for a renderer: `router_with_problems(app,
+/// rt::ValidateResponses(rt::DefaultRenderer))`. A handler's JSON body that breaks the spec
+/// (a missing required field can't happen in Rust, but a `maxLength`, a `pattern` or an
+/// `enum` in a string can) is answered with a `500` listing what is wrong, rendered by `R`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateResponses<R>(pub R);
+
+impl<R: ProblemRenderer> ProblemRenderer for ValidateResponses<R> {
+    fn render(&self, problem: Problem) -> Response {
+        self.0.render(problem)
+    }
+
+    fn validate_responses(&self) -> bool {
+        true
+    }
+}
+
+thread_local! {
+    /// While a response is built with validation on: the errors found in its body.
+    static RESPONSE_ERRORS: std::cell::RefCell<Option<Vec<ValidationError>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builds a handler's response, checking its JSON body when the renderer asks for it.
+#[doc(hidden)]
+pub fn checked_response<R: ProblemRenderer>(renderer: &R, build: impl FnOnce() -> Response) -> Response {
+    if !renderer.validate_responses() {
+        return build();
+    }
+    let previous = RESPONSE_ERRORS.with(|e| e.borrow_mut().replace(Vec::new()));
+    let response = build();
+    let errors = RESPONSE_ERRORS.with(|e| std::mem::replace(&mut *e.borrow_mut(), previous)).unwrap_or_default();
+    if errors.is_empty() {
+        return response;
+    }
+    let mut problem = Problem::new(ProblemKind::InvalidResponse, StatusCode::INTERNAL_SERVER_ERROR, "response body failed validation");
+    problem.errors = errors;
+    reject(renderer, problem)
+}
+
+/// Checks a response body's root constraints (and, with a plan, `uniqueItems` on its JSON)
+/// when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn check_response<T: ?Sized>(body: &T, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            check(body, errors);
+        }
+    });
+}
+
+/// `uniqueItems` on a response body's JSON, for items Rust values don't compare exactly.
+fn check_response_plan<T: Serialize + ?Sized>(body: &T, plan: Option<&'static UniquePlan>) {
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut()
+            && let Some(plan) = plan
+            && let Ok(value) = serde_json::to_value(body)
+            && let Err((path, message)) = plan.check(&value)
+        {
+            let mut segments = Vec::new();
+            segments_from_str(&path, &mut segments);
+            errors.push(ValidationError { path: format!("response{}", dotted(&path)), message, location: None, segments, code: ErrorCode::UniqueItems });
+        }
+    });
+}
+
+/// A JSON response, its body checked when [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn json_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    validate_response(body, plan, check);
+    json(status, body)
+}
+
+/// Checks a response body (root constraints, `uniqueItems`, the model's own checks) when
+/// [`checked_response`] asks for it.
+#[doc(hidden)]
+pub fn validate_response<T: Serialize + Validate>(body: &T, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) {
+    let on = RESPONSE_ERRORS.with(|e| e.borrow().is_some());
+    if !on {
+        return;
+    }
+    let before = RESPONSE_ERRORS.with(|e| e.borrow().as_ref().map_or(0, Vec::len));
+    check_response(body, check);
+    check_response_plan(body, plan);
+    RESPONSE_ERRORS.with(|e| {
+        if let Some(errors) = e.borrow_mut().as_mut() {
+            let checked = errors.len() > before;
+            body.validate_at(&Path::Root("response"), errors);
+            if checked {
+                let mut seen = std::collections::HashSet::new();
+                errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+            }
+        }
+    });
 }
 
 /// crabspec's own error body: `{"title", "errors": [{"path", "message"}]}` (plain text for
@@ -1905,6 +2173,69 @@ impl ProblemRenderer for DefaultRenderer {
     #[inline]
     fn render(&self, problem: Problem) -> Response {
         problem.into_response()
+    }
+}
+
+/// Laravel's validation error body, for clients written against a Laravel API (and for ports
+/// of one): `{"message": "The title field is required. (and 1 more error)", "errors":
+/// {"title": ["The title field is required."], "tags.1": ["The tags.1 field must be at most 3
+/// characters long."]}}`.
+///
+/// - Missing, malformed and invalid parameters and bodies answer `422`, as Laravel's
+///   validator does, with each field under its dotted name (`filter.user_id`, `items.0.name`).
+///   A problem with a body's root value is under `body`.
+/// - `401` answers `{"message": "Unauthenticated."}` and `403` `{"message": "This action is
+///   unauthorized."}`, Laravel's texts.
+/// - Everything else (`400` for a body that isn't JSON, `404`, `413`, `415`) answers
+///   `{"message": ...}` with crabspec's status.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LaravelRenderer;
+
+impl ProblemRenderer for LaravelRenderer {
+    fn render(&self, problem: Problem) -> Response {
+        let mut errors: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        let mut first = None;
+        let mut count = 0;
+        for error in &problem.errors {
+            if error.code == ErrorCode::TooManyErrors {
+                continue;
+            }
+            let key = if error.segments.is_empty() {
+                "body".to_string()
+            } else {
+                error.segments.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+            };
+            let field = key.replace('_', " ");
+            let message = match error.code {
+                ErrorCode::Required => format!("The {field} field is required."),
+                ErrorCode::UnknownProperty => format!("The {field} field is prohibited."),
+                _ if error.message.starts_with("must ") || error.message.starts_with("is ") => {
+                    format!("The {field} field {}.", error.message.trim_end_matches('.'))
+                }
+                _ => format!("The {field} field is invalid: {}.", error.message.trim_end_matches('.')),
+            };
+            first.get_or_insert_with(|| message.clone());
+            count += 1;
+            errors.entry(key).or_default().push(message);
+        }
+        let validation = matches!(
+            problem.kind,
+            ProblemKind::MissingParameter | ProblemKind::MalformedParameter | ProblemKind::InvalidParameters | ProblemKind::MissingBody | ProblemKind::BodyMismatch | ProblemKind::InvalidBody
+        );
+        let (status, body) = match problem.kind {
+            _ if validation => {
+                let message = match (first, count) {
+                    (None, _) => problem.title,
+                    (Some(first), 1) => first,
+                    (Some(first), n) => format!("{first} (and {} more error{})", n - 1, if n == 2 { "" } else { "s" }),
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({ "message": message, "errors": errors }))
+            }
+            ProblemKind::Unauthenticated => (problem.status, serde_json::json!({ "message": "Unauthenticated." })),
+            ProblemKind::Forbidden => (problem.status, serde_json::json!({ "message": "This action is unauthorized." })),
+            _ => (problem.status, serde_json::json!({ "message": problem.title })),
+        };
+        (status, axum::Json(body)).into_response()
     }
 }
 
@@ -3000,4 +3331,1273 @@ pub fn base64_encode(bytes: &[u8], out: &mut dyn std::fmt::Write) -> std::fmt::R
         }
     }
     Ok(())
+}
+
+// ------------------------------------------------------------------------------ files
+
+
+/// A file: a part of a `multipart/form-data` body that the spec types `format: binary` (or,
+/// in OpenAPI 3.1, `contentMediaType` without `contentEncoding`).
+///
+/// Received, it holds what the client sent: the part's bytes, and its `filename` and
+/// `Content-Type` when the part had them. To send one, build it with [`Upload::new`] and the
+/// `with_` methods. Outside a multipart body (a JSON body, a form), a file is text: it is
+/// written as a string (invalid UTF-8 replaced) and read from one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct Upload {
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub bytes: axum::body::Bytes,
+}
+
+impl Upload {
+    pub fn new(bytes: impl Into<axum::body::Bytes>) -> Self {
+        Upload { filename: None, content_type: None, bytes: bytes.into() }
+    }
+
+    pub fn with_filename(mut self, filename: impl Into<String>) -> Self {
+        self.filename = Some(filename.into());
+        self
+    }
+
+    pub fn with_content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+}
+
+impl Validate for Upload {
+    #[inline]
+    fn validate_at(&self, _: &Path<'_>, _: &mut Vec<ValidationError>) {}
+}
+
+thread_local! {
+    /// The files of the multipart body being decoded (`false`) or encoded (`true`), and the
+    /// request's marker.
+    static UPLOADS: std::cell::RefCell<Option<(String, Vec<Upload>, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A marker no client can guess: files travel through `serde_json::Value` as
+/// `"<marker><index>"`.
+fn upload_marker() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(0);
+    format!("\u{0}crabspec-file-{:016x}:", hasher.finish())
+}
+
+/// Runs `f` with `uploads` behind `marker`: an [`Upload`] deserialized from `"<marker><i>"`
+/// takes `uploads[i]`.
+#[doc(hidden)]
+pub fn with_uploads<T>(marker: &str, uploads: Vec<Upload>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(String, Vec<Upload>, bool)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UPLOADS.with(|u| *u.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(UPLOADS.with(|u| u.borrow_mut().replace((marker.to_string(), uploads, false))));
+    f()
+}
+
+/// Runs `f` collecting the files it serializes: each [`Upload`] is written as
+/// `"<marker><i>"`. Returns `f`'s result, the marker and the files.
+#[doc(hidden)]
+pub fn collect_uploads<T>(f: impl FnOnce() -> T) -> (T, String, Vec<Upload>) {
+    let marker = upload_marker();
+    let previous = UPLOADS.with(|u| u.borrow_mut().replace((marker.clone(), Vec::new(), true)));
+    let out = f();
+    let (_, uploads, _) = UPLOADS.with(|u| std::mem::replace(&mut *u.borrow_mut(), previous)).unwrap_or_default();
+    (out, marker, uploads)
+}
+
+/// The index in `"<marker><i>"`.
+#[doc(hidden)]
+pub fn upload_index(text: &str, marker: &str) -> Option<usize> {
+    text.strip_prefix(marker)?.parse().ok()
+}
+
+/// A fresh marker, for a decoder that fills the files in itself.
+#[doc(hidden)]
+pub fn new_upload_marker() -> String {
+    upload_marker()
+}
+
+impl Serialize for Upload {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let marked = UPLOADS.with(|u| {
+            u.borrow_mut().as_mut().filter(|(_, _, collecting)| *collecting).map(|(marker, uploads, _)| {
+                uploads.push(self.clone());
+                format!("{marker}{}", uploads.len() - 1)
+            })
+        });
+        match marked {
+            Some(text) => s.serialize_str(&text),
+            None => s.serialize_str(&String::from_utf8_lossy(&self.bytes)),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Upload {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        let found = UPLOADS.with(|u| {
+            u.borrow().as_ref().filter(|(_, _, collecting)| !*collecting).and_then(|(marker, uploads, _)| upload_index(&text, marker).and_then(|i| uploads.get(i).cloned()))
+        });
+        Ok(found.unwrap_or_else(|| Upload::new(text.into_bytes())))
+    }
+}
+
+// ------------------------------------------------------------------------------ XML
+
+/// How a value is written in XML, from its schema and the schema's `xml` objects: generated
+/// for each XML request or response body.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum XmlShape {
+    Text,
+    Integer,
+    Number,
+    Boolean,
+    /// Untyped JSON, unions: text as a string, elements as objects.
+    Any,
+    Nullable(&'static XmlShape),
+    /// Items named `item_name` (else the property's name), inside one wrapping element when
+    /// `wrapped`. Reading accepts either form.
+    Array { item: &'static XmlShape, item_name: Option<&'static str>, wrapped: bool },
+    Map(&'static XmlShape),
+    Object { fields: &'static [XmlField], other: Option<&'static XmlShape> },
+}
+
+/// A property in XML: its name in JSON (`wire`) and in XML, whether it is an attribute.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct XmlField {
+    pub wire: &'static str,
+    pub xml: &'static str,
+    pub attribute: bool,
+    pub required: bool,
+    pub shape: &'static XmlShape,
+}
+
+/// An XML element: its name (without a namespace prefix), attributes, children and text.
+#[doc(hidden)]
+pub struct XmlElement {
+    pub name: String,
+    pub attributes: Vec<(String, String)>,
+    pub children: Vec<XmlElement>,
+    pub text: String,
+}
+
+/// At most this deep XML elements nest, and this many there are.
+const MAX_XML_DEPTH: usize = 64;
+const MAX_XML_NODES: usize = 100_000;
+
+fn xml_local(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+fn xml_find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if from > haystack.len() || needle.is_empty() {
+        return None;
+    }
+    haystack[from..].windows(needle.len()).position(|w| w == needle).map(|i| i + from)
+}
+
+/// Parses an XML document into its root element. Document type declarations are refused, so
+/// there are no entities beyond XML's five and character references (no XXE, no expansion).
+#[doc(hidden)]
+pub fn xml_parse(bytes: &[u8]) -> Result<XmlElement, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "it isn't UTF-8".to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut p = XmlParser { s: text.as_bytes(), i: 0, nodes: 0 };
+    p.misc()?;
+    if !p.peek("<") {
+        return Err("no root element".into());
+    }
+    let root = p.element(0)?;
+    p.misc()?;
+    if p.i != p.s.len() {
+        return Err("content after the root element".into());
+    }
+    Ok(root)
+}
+
+struct XmlParser<'a> {
+    s: &'a [u8],
+    i: usize,
+    nodes: usize,
+}
+
+impl XmlParser<'_> {
+    fn peek(&self, t: &str) -> bool {
+        self.s[self.i..].starts_with(t.as_bytes())
+    }
+
+    fn skip_space(&mut self) {
+        while self.s.get(self.i).is_some_and(|b| b.is_ascii_whitespace()) {
+            self.i += 1;
+        }
+    }
+
+    fn skip_past(&mut self, end: &str) -> Result<(), String> {
+        match xml_find(self.s, end.as_bytes(), self.i) {
+            Some(at) => {
+                self.i = at + end.len();
+                Ok(())
+            }
+            None => Err(format!("`{end}` missing")),
+        }
+    }
+
+    /// Whitespace, comments and processing instructions (the XML declaration among them).
+    fn misc(&mut self) -> Result<(), String> {
+        loop {
+            self.skip_space();
+            if self.peek("<?") {
+                self.skip_past("?>")?;
+            } else if self.peek("<!--") {
+                self.skip_past("-->")?;
+            } else if self.peek("<!") {
+                return Err("document type declarations aren't accepted".into());
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    fn name(&mut self) -> Result<String, String> {
+        let start = self.i;
+        while self.s.get(self.i).is_some_and(|b| !b.is_ascii_whitespace() && !b"/>=<\"'".contains(b)) {
+            self.i += 1;
+        }
+        if start == self.i {
+            return Err("a name is missing".into());
+        }
+        Ok(String::from_utf8_lossy(&self.s[start..self.i]).into_owned())
+    }
+
+    fn text(&self, start: usize, end: usize) -> Result<&str, String> {
+        std::str::from_utf8(&self.s[start..end]).map_err(|_| "it isn't UTF-8".to_string())
+    }
+
+    fn element(&mut self, depth: usize) -> Result<XmlElement, String> {
+        if depth > MAX_XML_DEPTH {
+            return Err("elements are nested too deeply".into());
+        }
+        self.nodes += 1;
+        if self.nodes > MAX_XML_NODES {
+            return Err(format!("more than {MAX_XML_NODES} elements"));
+        }
+        self.i += 1; // `<`
+        let name = self.name()?;
+        let mut element = XmlElement { name: xml_local(&name).to_string(), attributes: Vec::new(), children: Vec::new(), text: String::new() };
+        loop {
+            self.skip_space();
+            if self.i >= self.s.len() {
+                return Err(format!("`<{name}` doesn't end"));
+            }
+            if self.peek("/>") {
+                self.i += 2;
+                return Ok(element);
+            }
+            if self.peek(">") {
+                self.i += 1;
+                break;
+            }
+            let key = self.name()?;
+            self.skip_space();
+            if !self.peek("=") {
+                return Err(format!("attribute `{key}` has no value"));
+            }
+            self.i += 1;
+            self.skip_space();
+            let quote = match self.s.get(self.i) {
+                Some(q @ (b'"' | b'\'')) => *q,
+                _ => return Err(format!("attribute `{key}` isn't quoted")),
+            };
+            self.i += 1;
+            let start = self.i;
+            while self.s.get(self.i).is_some_and(|b| *b != quote) {
+                self.i += 1;
+            }
+            if self.i >= self.s.len() {
+                return Err("an attribute value doesn't end".into());
+            }
+            let raw = self.text(start, self.i)?.to_string();
+            self.i += 1;
+            // Namespace declarations aren't data.
+            if key != "xmlns" && !key.starts_with("xmlns:") {
+                element.attributes.push((xml_local(&key).to_string(), xml_unescape(&raw)?));
+            }
+        }
+        loop {
+            if self.i >= self.s.len() {
+                return Err(format!("`<{name}>` doesn't end"));
+            }
+            if self.peek("</") {
+                self.i += 2;
+                let close = self.name()?;
+                self.skip_space();
+                if close != name || !self.peek(">") {
+                    return Err(format!("`<{name}>` is closed by `</{close}>`"));
+                }
+                self.i += 1;
+                return Ok(element);
+            } else if self.peek("<!--") {
+                self.skip_past("-->")?;
+            } else if self.peek("<![CDATA[") {
+                self.i += 9;
+                let start = self.i;
+                self.skip_past("]]>")?;
+                let text = self.text(start, self.i - 3)?.to_string();
+                element.text.push_str(&text);
+            } else if self.peek("<?") {
+                self.skip_past("?>")?;
+            } else if self.peek("<!") {
+                return Err("declarations aren't accepted inside elements".into());
+            } else if self.peek("<") {
+                let child = self.element(depth + 1)?;
+                element.children.push(child);
+            } else {
+                let start = self.i;
+                while self.s.get(self.i).is_some_and(|b| *b != b'<') {
+                    self.i += 1;
+                }
+                let raw = self.text(start, self.i)?.to_string();
+                element.text.push_str(&xml_unescape(&raw)?);
+            }
+        }
+    }
+}
+
+/// XML's five entities and character references.
+fn xml_unescape(raw: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find(';').ok_or("an `&` without `;`")? + at;
+        let entity = &rest[at + 1..end];
+        let c = match entity {
+            "lt" => '<',
+            "gt" => '>',
+            "amp" => '&',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => {
+                let code = if let Some(hex) = entity.strip_prefix("#x") {
+                    u32::from_str_radix(hex, 16).ok()
+                } else if let Some(dec) = entity.strip_prefix('#') {
+                    dec.parse().ok()
+                } else {
+                    None
+                };
+                code.and_then(char::from_u32).ok_or_else(|| format!("unknown entity `&{entity};`"))?
+            }
+        };
+        out.push(c);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn xml_nil(element: &XmlElement) -> bool {
+    element.attributes.iter().any(|(k, v)| k == "nil" && v == "true")
+}
+
+/// Text as the scalar its shape says; text that isn't one stays a string (so decoding reports
+/// the field).
+fn xml_scalar(text: &str, shape: &'static XmlShape) -> serde_json::Value {
+    use serde_json::Value;
+    let shape = match shape {
+        XmlShape::Nullable(inner) => *inner,
+        shape => shape,
+    };
+    let trimmed = text.trim();
+    match shape {
+        XmlShape::Integer => trimmed.parse::<i64>().map(Value::from).or_else(|_| trimmed.parse::<u64>().map(Value::from)).unwrap_or_else(|_| Value::String(text.to_string())),
+        XmlShape::Number => match trimmed.parse::<f64>().ok().filter(|x| x.is_finite()) {
+            Some(_) if trimmed.parse::<i64>().is_ok() => Value::from(trimmed.parse::<i64>().expect("checked")),
+            Some(x) => serde_json::Number::from_f64(x).map_or_else(|| Value::String(text.to_string()), Value::Number),
+            None => Value::String(text.to_string()),
+        },
+        XmlShape::Boolean => match trimmed {
+            "true" | "1" => Value::Bool(true),
+            "false" | "0" => Value::Bool(false),
+            _ => Value::String(text.to_string()),
+        },
+        _ => Value::String(text.to_string()),
+    }
+}
+
+/// The JSON for an XML element, as its shape says.
+#[doc(hidden)]
+pub fn xml_to_json(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    // `xsi:nil` is `null`, whatever the shape; validation decides whether it is allowed.
+    if xml_nil(element) {
+        return Ok(Value::Null);
+    }
+    match shape {
+        XmlShape::Nullable(inner) => {
+            // An empty element is `null` only for a number or boolean (an object is `{}`, text
+            // is `""`; `xsi:nil` says `null` for those).
+            if element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && matches!(inner, XmlShape::Integer | XmlShape::Number | XmlShape::Boolean) {
+                return Ok(Value::Null);
+            }
+            xml_to_json(element, inner)
+        }
+        XmlShape::Object { .. } | XmlShape::Map(_) => xml_object(element, shape),
+        XmlShape::Any if !element.children.is_empty() || !element.attributes.is_empty() => xml_object(element, shape),
+        // An element whose shape is an array holds the items (a root array, nested arrays).
+        XmlShape::Array { item, .. } => element.children.iter().map(|e| xml_to_json(e, item)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+        shape => Ok(xml_scalar(&element.text, shape)),
+    }
+}
+
+fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    let (fields, other): (&[XmlField], Option<&'static XmlShape>) = match shape {
+        XmlShape::Object { fields, other } => (fields, *other),
+        XmlShape::Map(inner) => (&[], Some(*inner)),
+        _ => (&[], Some(&XmlShape::Any)),
+    };
+    let mut object = serde_json::Map::new();
+    let mut used = vec![false; element.children.len()];
+    for field in fields {
+        if field.attribute {
+            if let Some((_, value)) = element.attributes.iter().find(|(k, _)| k == field.xml) {
+                object.insert(field.wire.to_string(), xml_scalar(value, field.shape));
+            }
+            continue;
+        }
+        let array = match field.shape {
+            XmlShape::Array { item, item_name, wrapped } | XmlShape::Nullable(XmlShape::Array { item, item_name, wrapped }) => Some((*item, *item_name, *wrapped)),
+            _ => None,
+        };
+        let value = match array {
+            Some((item, item_name, wrapped)) => {
+                let item_name = item_name.unwrap_or(field.xml);
+                // Wrapped: one element named after the property, holding the items.
+                // Each element is read once, for the first property that claims it.
+                let wrapper = element.children.iter().enumerate().position(|(i, c)| !used[i] && c.name == field.xml && (wrapped || item_name != field.xml || xml_looks_wrapped(c, item)));
+                match wrapper {
+                    Some(i) if xml_nil(&element.children[i]) => {
+                        used[i] = true;
+                        Some(Value::Null)
+                    }
+                    Some(i) => {
+                        used[i] = true;
+                        let items: Vec<&XmlElement> = element.children[i].children.iter().filter(|c| item_name == field.xml || c.name == item_name).collect();
+                        Some(Value::Array(items.into_iter().map(|e| xml_to_json(e, item)).collect::<Result<_, _>>()?))
+                    }
+                    None => {
+                        let items: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == item_name).map(|(i, _)| i).collect();
+                        if items.is_empty() {
+                            None
+                        } else if let [one] = items.as_slice()
+                            && xml_nil(&element.children[*one])
+                            && !matches!(item, XmlShape::Nullable(_))
+                        {
+                            // One nil element for an array of non-null items: the property is null.
+                            used[*one] = true;
+                            Some(Value::Null)
+                        } else {
+                            items.iter().for_each(|i| used[*i] = true);
+                            Some(Value::Array(items.into_iter().map(|i| xml_to_json(&element.children[i], item)).collect::<Result<_, _>>()?))
+                        }
+                    }
+                }
+            }
+            None => {
+                let found: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == field.xml).map(|(i, _)| i).collect();
+                found.iter().for_each(|i| used[*i] = true);
+                match found.as_slice() {
+                    // Leniently, an attribute of that name (`<owner name="Ann">`).
+                    [] => element.attributes.iter().find(|(k, _)| k == field.xml).map(|(_, v)| xml_scalar(v, field.shape)),
+                    [one] => Some(xml_to_json(&element.children[*one], field.shape)?),
+                    many => Some(Value::Array(many.iter().map(|i| xml_to_json(&element.children[*i], field.shape)).collect::<Result<_, _>>()?)),
+                }
+            }
+        };
+        match value {
+            Some(value) => {
+                object.insert(field.wire.to_string(), value);
+            }
+            // A form of XML can't send an empty array: a required one left out is empty.
+            None if field.required && array.is_some() => {
+                object.insert(field.wire.to_string(), Value::Array(Vec::new()));
+            }
+            None => {}
+        }
+    }
+    // Other elements and attributes: extra properties (a closed object then rejects them).
+    // Repeated elements of one name become one flat array, in order.
+    let mut extra: Vec<(&str, Vec<Value>)> = Vec::new();
+    let mut index: HashMap<&str, usize> = HashMap::new();
+    for (i, child) in element.children.iter().enumerate() {
+        if used[i] || object.contains_key(&child.name) {
+            continue;
+        }
+        // A nil element for a nullable array value: the value is `null`.
+        if xml_nil(child) && matches!(other, Some(XmlShape::Nullable(XmlShape::Array { .. }))) && !index.contains_key(child.name.as_str()) {
+            object.insert(child.name.clone(), Value::Null);
+            continue;
+        }
+        // Extra properties typed as arrays are written as repeated elements: each is an item.
+        let shape = match other {
+            Some(XmlShape::Array { item, .. }) | Some(XmlShape::Nullable(XmlShape::Array { item, .. })) => *item,
+            other => other.unwrap_or(&XmlShape::Any),
+        };
+        let value = xml_to_json(child, shape)?;
+        match index.get(child.name.as_str()) {
+            Some(&at) => extra[at].1.push(value),
+            None => {
+                index.insert(&child.name, extra.len());
+                extra.push((&child.name, vec![value]));
+            }
+        }
+    }
+    let arrays = matches!(other, Some(XmlShape::Array { .. } | XmlShape::Nullable(XmlShape::Array { .. })));
+    for (name, mut values) in extra {
+        let value = if values.len() == 1 && !arrays { values.pop().expect("one value") } else { Value::Array(values) };
+        object.insert(name.to_string(), value);
+    }
+    for (key, value) in &element.attributes {
+        if key == "nil" || fields.iter().any(|f| f.xml == key) {
+            continue;
+        }
+        if let Some(inner) = other {
+            object.insert(key.clone(), xml_scalar(value, inner));
+        }
+    }
+    Ok(Value::Object(object))
+}
+
+/// Whether an element named like an array property holds its items (`<tags><tag/></tags>`)
+/// rather than being one of them.
+fn xml_looks_wrapped(element: &XmlElement, item: &'static XmlShape) -> bool {
+    let item_has = |name: &str| matches!(item, XmlShape::Object { fields, .. } if fields.iter().any(|f| f.xml == name));
+    element.attributes.is_empty()
+        && element.text.trim().is_empty()
+        && element.children.first().is_some_and(|first| element.children.iter().all(|c| c.name == first.name) && !item_has(&first.name))
+}
+
+fn xml_escape_into(text: &str, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+}
+
+fn xml_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.') { format!("_{name}") } else { name }
+}
+
+fn xml_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A JSON value as an XML document whose root element is `root`, written as `shape` says.
+#[doc(hidden)]
+pub fn json_to_xml(value: &serde_json::Value, shape: &'static XmlShape, root: &str) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    xml_write(&xml_name(root), value, shape, true, &mut out);
+    out
+}
+
+/// One element. The root declares the `xsi` namespace that `xsi:nil` uses.
+fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, root: bool, out: &mut String) {
+    use serde_json::Value;
+    let shape = match shape {
+        XmlShape::Nullable(inner) => *inner,
+        shape => shape,
+    };
+    let xsi = if root { " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"" } else { "" };
+    match value {
+        Value::Null => out.push_str(&format!("<{name}{xsi} xsi:nil=\"true\"/>")),
+        Value::Object(map) => {
+            let (fields, other): (&[XmlField], &'static XmlShape) = match shape {
+                XmlShape::Object { fields, other } => (fields, other.unwrap_or(&XmlShape::Any)),
+                XmlShape::Map(inner) => (&[], *inner),
+                _ => (&[], &XmlShape::Any),
+            };
+            out.push_str(&format!("<{name}{xsi}"));
+            for field in fields.iter().filter(|f| f.attribute) {
+                if let Some(v) = map.get(field.wire).filter(|v| !v.is_null()) {
+                    out.push_str(&format!(" {}=\"", xml_name(field.xml)));
+                    xml_escape_into(&xml_text(v), out);
+                    out.push('"');
+                }
+            }
+            out.push('>');
+            for (key, v) in map {
+                match fields.iter().find(|f| f.wire == key) {
+                    Some(field) if field.attribute => {}
+                    Some(field) => xml_property(field.xml, v, field.shape, out),
+                    None => xml_property(key, v, other, out),
+                }
+            }
+            out.push_str(&format!("</{name}>"));
+        }
+        Value::Array(items) => {
+            // A root (or nested) array: one element holding the items.
+            let (item, item_name) = match shape {
+                XmlShape::Array { item, item_name, .. } => (*item, item_name.unwrap_or("item")),
+                _ => (&XmlShape::Any, "item"),
+            };
+            out.push_str(&format!("<{name}{xsi}>"));
+            for v in items {
+                xml_write(&xml_name(item_name), v, item, false, out);
+            }
+            out.push_str(&format!("</{name}>"));
+        }
+        scalar => {
+            out.push_str(&format!("<{name}{xsi}>"));
+            xml_escape_into(&xml_text(scalar), out);
+            out.push_str(&format!("</{name}>"));
+        }
+    }
+}
+
+/// A property: an array as repeated elements, or inside one wrapping element.
+fn xml_property(name: &str, value: &serde_json::Value, shape: &'static XmlShape, out: &mut String) {
+    let array = match shape {
+        XmlShape::Array { item, item_name, wrapped } | XmlShape::Nullable(XmlShape::Array { item, item_name, wrapped }) => Some((*item, *item_name, *wrapped)),
+        _ => None,
+    };
+    match (value, array) {
+        (serde_json::Value::Array(items), Some((item, item_name, wrapped))) => {
+            let item_name = xml_name(item_name.unwrap_or(name));
+            if wrapped {
+                out.push_str(&format!("<{}>", xml_name(name)));
+            }
+            for v in items {
+                xml_write(&item_name, v, item, false, out);
+            }
+            if wrapped {
+                out.push_str(&format!("</{}>", xml_name(name)));
+            }
+        }
+        (serde_json::Value::Array(items), None) => {
+            for v in items {
+                xml_write(&xml_name(name), v, &XmlShape::Any, false, out);
+            }
+        }
+        (value, _) => xml_write(&xml_name(name), value, shape, false, out),
+    }
+}
+
+// ------------------------------------------------------------------------------ forms
+
+/// How a form field's text becomes JSON: generated for each body that can arrive as
+/// `application/x-www-form-urlencoded` or `multipart/form-data`, from the body's type.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum FormShape {
+    Text,
+    Integer,
+    Number,
+    Boolean,
+    File,
+    /// Untyped JSON, unions: the text as a string.
+    Any,
+    /// An empty value is `null`.
+    Nullable(&'static FormShape),
+    Array(&'static FormShape),
+    Map(&'static FormShape),
+    /// Properties: name, shape, and whether it is required. A required array left out is
+    /// empty (a form can't send an empty array, as with unchecked checkboxes).
+    Object(&'static [(&'static str, &'static FormShape, bool)]),
+    /// An object with typed `additionalProperties`: its properties, then the other keys' shape.
+    ObjectWith(&'static [(&'static str, &'static FormShape, bool)], &'static FormShape),
+}
+
+/// The media types a structured body is accepted in, besides JSON.
+#[doc(hidden)]
+pub struct BodyAccept {
+    pub json: bool,
+    pub form: Option<&'static FormShape>,
+    pub multipart: Option<&'static FormShape>,
+    pub xml: Option<&'static XmlShape>,
+}
+
+/// At most this many fields or parts in a form or multipart body.
+const MAX_FORM_FIELDS: usize = 10_000;
+/// At most this deep a key's brackets nest (`a[b][c]`).
+const MAX_FORM_DEPTH: usize = 32;
+/// At most this many keys and nested keys in all, so deep keys can't make memory grow far
+/// beyond the body's size.
+const MAX_FORM_NODES: usize = 50_000;
+
+/// A body accepted as JSON, a form or multipart (whichever its `Content-Type` says and the
+/// operation accepts), decoded into `T` and validated like a JSON body.
+#[doc(hidden)]
+pub fn body_with<T: DeserializeOwned + Validate>(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    required: bool,
+    accept: &BodyAccept,
+    plan: Option<&'static UniquePlan>,
+    check: impl FnOnce(&T, &mut Vec<ValidationError>),
+) -> Result<Option<T>, Problem> {
+    let content_type = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    let is_json = media == "application/json" || media.ends_with("+json");
+    if bytes.is_empty() && (content_type.is_empty() || is_json) {
+        return if required {
+            Err(Problem::new(ProblemKind::MissingBody, StatusCode::BAD_REQUEST, "request body is required"))
+        } else {
+            Ok(None)
+        };
+    }
+    if is_json && accept.json {
+        return json_body_with(headers, bytes, required, plan, check);
+    }
+    if media == "application/x-www-form-urlencoded"
+        && let Some(shape) = accept.form
+    {
+        let value = form_value(bytes, shape)?;
+        return value_body(value, plan, check).map(Some);
+    }
+    if media == "multipart/form-data"
+        && let Some(shape) = accept.multipart
+    {
+        let Some(boundary) = media_param(content_type, "boundary") else {
+            return Err(Problem::new(ProblemKind::MalformedBody, StatusCode::BAD_REQUEST, "multipart request body without a `boundary`"));
+        };
+        let marker = new_upload_marker();
+        let (value, uploads) = multipart_value(bytes, &boundary, shape, &marker)?;
+        return with_uploads(&marker, uploads, || value_body(value, plan, check)).map(Some);
+    }
+    if (media == "application/xml" || media == "text/xml" || media.ends_with("+xml"))
+        && let Some(shape) = accept.xml
+    {
+        let root = xml_parse(bytes).map_err(|e| form_malformed("XML", e))?;
+        let value = xml_to_json(&root, shape).map_err(|e| form_malformed("XML", e))?;
+        return value_body(value, plan, check).map(Some);
+    }
+    let mut accepted = Vec::new();
+    if accept.json {
+        accepted.push("`application/json`");
+    }
+    if accept.form.is_some() {
+        accepted.push("`application/x-www-form-urlencoded`");
+    }
+    if accept.multipart.is_some() {
+        accepted.push("`multipart/form-data`");
+    }
+    if accept.xml.is_some() {
+        accepted.push("`application/xml`");
+    }
+    let got = if media.is_empty() { "none".to_string() } else { format!("`{media}`") };
+    Err(Problem::new(ProblemKind::UnsupportedMediaType, StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("expected a request body of type {}, got {got}", accepted.join(" or "))))
+}
+
+/// A parameter of a `Content-Type` (`boundary`), unquoted.
+fn media_param(content_type: &str, name: &str) -> Option<String> {
+    header_params(content_type).into_iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v).filter(|v| !v.is_empty())
+}
+
+/// `form-data; name="a;b"; filename=x` -> `[("name", "a;b"), ("filename", "x")]`, skipping
+/// the first item. Quoted values may hold `;` and `\"`.
+fn header_params(value: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = match value.find(';') {
+        Some(i) => &value[i + 1..],
+        None => return out,
+    };
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return out;
+        }
+        let eq = rest.find(['=', ';']).unwrap_or(rest.len());
+        let key = rest[..eq].trim().to_string();
+        if !rest[eq..].starts_with('=') {
+            rest = rest.get(eq + 1..).unwrap_or_default();
+            continue;
+        }
+        rest = rest[eq + 1..].trim_start();
+        let mut val = String::new();
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let mut chars = quoted.char_indices();
+            let mut end = quoted.len();
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '\\' => {
+                        if let Some((_, next)) = chars.next() {
+                            val.push(next);
+                        }
+                    }
+                    '"' => {
+                        end = i + 1;
+                        break;
+                    }
+                    c => val.push(c),
+                }
+            }
+            rest = &quoted[end.min(quoted.len())..];
+            rest = rest.find(';').map_or("", |i| &rest[i + 1..]);
+        } else {
+            let end = rest.find(';').unwrap_or(rest.len());
+            val = rest[..end].trim().to_string();
+            rest = rest.get(end + 1..).unwrap_or_default();
+        }
+        out.push((key, val));
+    }
+}
+
+fn form_malformed(what: &str, detail: impl fmt::Display) -> Problem {
+    Problem::new(ProblemKind::MalformedBody, StatusCode::BAD_REQUEST, format!("request body is not valid {what}: {detail}"))
+}
+
+/// A decoded form value: text, or a multipart part.
+enum FormItem {
+    Text(String),
+    Part { data: Bytes, filename: Option<String>, content_type: Option<String> },
+}
+
+/// Form fields by key, with `a[b][0]` keys nested.
+enum FormNode {
+    Leaf(Vec<FormItem>),
+    Branch(Vec<(String, FormNode)>, HashMap<String, usize>),
+}
+
+impl FormNode {
+    fn branch() -> Self {
+        FormNode::Branch(Vec::new(), HashMap::new())
+    }
+
+    fn insert(&mut self, path: &[String], item: FormItem, nodes: &mut usize) -> Result<(), String> {
+        const CLASH: &str = "a key is used both for a value and for nested values";
+        match (self, path) {
+            (FormNode::Leaf(items), []) => {
+                items.push(item);
+                Ok(())
+            }
+            (FormNode::Branch(children, index), [first, rest @ ..]) => {
+                let i = match index.get(first) {
+                    Some(&i) => i,
+                    None => {
+                        *nodes += 1;
+                        if *nodes > MAX_FORM_NODES {
+                            return Err(format!("more than {MAX_FORM_NODES} keys"));
+                        }
+                        index.insert(first.clone(), children.len());
+                        let child = if rest.is_empty() { FormNode::Leaf(Vec::new()) } else { FormNode::branch() };
+                        children.push((first.clone(), child));
+                        children.len() - 1
+                    }
+                };
+                children[i].1.insert(rest, item, nodes)
+            }
+            _ => Err(CLASH.into()),
+        }
+    }
+}
+
+/// `a[b][]` -> `["a", "b"]` (a trailing `[]` appends, like a repeated key); a key without
+/// well-formed brackets is a plain name.
+fn form_key(key: &str) -> Result<Vec<String>, String> {
+    let Some(open) = key.find('[') else {
+        return Ok(vec![key.to_string()]);
+    };
+    if open == 0 || !key.ends_with(']') {
+        return Ok(vec![key.to_string()]);
+    }
+    let mut out = vec![key[..open].to_string()];
+    let mut rest = &key[open..];
+    while let Some(inner) = rest.strip_prefix('[') {
+        let Some(close) = inner.find(']') else {
+            return Ok(vec![key.to_string()]);
+        };
+        out.push(inner[..close].to_string());
+        rest = &inner[close + 1..];
+    }
+    if !rest.is_empty() {
+        return Ok(vec![key.to_string()]);
+    }
+    if out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    if out.iter().skip(1).any(String::is_empty) {
+        return Err(format!("`{key}`: `[]` is only supported at the end of a key"));
+    }
+    if out.len() > MAX_FORM_DEPTH {
+        return Err(format!("`{key}` is nested too deeply"));
+    }
+    Ok(out)
+}
+
+fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    None => return Err("a `%` isn't followed by two hex digits".into()),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).map_err(|_| "a value isn't UTF-8 once decoded".to_string())
+}
+
+/// An `application/x-www-form-urlencoded` body as the JSON its shape says.
+fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Value, Problem> {
+    let text = std::str::from_utf8(bytes).map_err(|_| form_malformed("form data", "it isn't UTF-8"))?;
+    let mut root = FormNode::branch();
+    let mut nodes = 0;
+    for (count, pair) in text.split('&').filter(|p| !p.is_empty()).enumerate() {
+        if count >= MAX_FORM_FIELDS {
+            return Err(form_malformed("form data", format!("more than {MAX_FORM_FIELDS} fields")));
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(key).map_err(|e| form_malformed("form data", e))?;
+        let value = percent_decode(value).map_err(|e| form_malformed("form data", e))?;
+        let path = form_key(&key).map_err(|e| form_malformed("form data", e))?;
+        root.insert(&path, FormItem::Text(value), &mut nodes).map_err(|e| form_malformed("form data", format!("`{key}`: {e}")))?;
+    }
+    let mut files = Vec::new();
+    form_json(root, shape, "", &mut files).map_err(|e| form_malformed("form data", e))
+}
+
+/// A `multipart/form-data` body as the JSON its shape says, and the files it holds.
+fn multipart_value(bytes: &Bytes, boundary: &str, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
+    let parts = multipart_parts(bytes, boundary).map_err(|e| form_malformed("multipart", e))?;
+    let mut root = FormNode::branch();
+    let mut nodes = 0;
+    for (name, item) in parts {
+        let path = form_key(&name).map_err(|e| form_malformed("multipart", e))?;
+        root.insert(&path, item, &mut nodes).map_err(|e| form_malformed("multipart", format!("`{name}`: {e}")))?;
+    }
+    let mut files = Vec::new();
+    let value = form_json(root, shape, marker, &mut files).map_err(|e| form_malformed("multipart", e))?;
+    Ok((value, files))
+}
+
+fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    let first = needle[0];
+    let mut i = from;
+    while i + needle.len() <= haystack.len() {
+        i += haystack[i..haystack.len() - needle.len() + 1].iter().position(|&b| b == first)?;
+        if &haystack[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The parts of a multipart body, by name.
+fn multipart_parts(bytes: &Bytes, boundary: &str) -> Result<Vec<(String, FormItem)>, String> {
+    if boundary.len() > 200 {
+        return Err("the boundary is too long".into());
+    }
+    let delimiter = format!("--{boundary}");
+    let delimiter = delimiter.as_bytes();
+    let next = format!("\r\n--{boundary}");
+    let next = next.as_bytes();
+    let mut at = match find(bytes, delimiter, 0) {
+        Some(0) => delimiter.len(),
+        // A preamble ends with a line break before the first delimiter.
+        _ => find(bytes, next, 0).ok_or("no boundary found")? + next.len(),
+    };
+    let mut parts = Vec::new();
+    loop {
+        if bytes[at..].starts_with(b"--") {
+            return Ok(parts);
+        }
+        // Transport padding, then a line break.
+        while bytes.get(at).is_some_and(|b| *b == b' ' || *b == b'\t') {
+            at += 1;
+        }
+        if !bytes[at..].starts_with(b"\r\n") {
+            return Err("a boundary isn't followed by a line break".into());
+        }
+        at += 2;
+        if parts.len() >= MAX_FORM_FIELDS {
+            return Err(format!("more than {MAX_FORM_FIELDS} parts"));
+        }
+        let headers_end = find(bytes, b"\r\n\r\n", at)
+            .map(|i| i + 2)
+            .or_else(|| bytes[at..].starts_with(b"\r\n").then_some(at))
+            .ok_or("a part's headers don't end")?;
+        if headers_end - at > 16 * 1024 {
+            return Err("a part's headers are too long".into());
+        }
+        let head = std::str::from_utf8(&bytes[at..headers_end]).map_err(|_| "a part's headers aren't UTF-8")?;
+        let (mut name, mut filename, mut content_type) = (None, None, None);
+        for line in head.split("\r\n").filter(|l| !l.is_empty()) {
+            let Some((key, value)) = line.split_once(':') else {
+                return Err(format!("invalid part header `{line}`"));
+            };
+            if key.trim().eq_ignore_ascii_case("content-disposition") {
+                for (k, v) in header_params(value) {
+                    if k.eq_ignore_ascii_case("name") {
+                        name = Some(v);
+                    } else if k.eq_ignore_ascii_case("filename") {
+                        filename = Some(v);
+                    }
+                }
+            } else if key.trim().eq_ignore_ascii_case("content-type") {
+                content_type = Some(value.trim().to_string());
+            }
+        }
+        let data_start = headers_end + 2;
+        let end = find(bytes, next, data_start).ok_or("the body ends inside a part")?;
+        let name = name.ok_or("a part has no name")?;
+        parts.push((name, FormItem::Part { data: bytes.slice(data_start..end), filename, content_type }));
+        at = end + next.len();
+    }
+}
+
+fn is_json_media(content_type: &str) -> bool {
+    let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    media == "application/json" || media.ends_with("+json")
+}
+
+/// The JSON for the fields under one key.
+fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    match (shape, node) {
+        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Text(t)] if t.is_empty()) => Ok(Value::Null),
+        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, .. }] if data.is_empty()) => Ok(Value::Null),
+        (FormShape::Nullable(inner), node) => form_json(node, inner, marker, files),
+        // A whole array sent as one JSON part (the default for multipart).
+        (FormShape::Array(inner), FormNode::Leaf(mut items))
+            if !matches!(inner, FormShape::File | FormShape::Nullable(FormShape::File)) && matches!(items.as_slice(), [FormItem::Part { content_type: Some(t), .. }] if is_json_media(t)) =>
+        {
+            let value = form_item(items.pop().expect("one item"), shape, marker, files)?;
+            Ok(if value.is_array() { value } else { Value::Array(vec![value]) })
+        }
+        (FormShape::Array(inner), FormNode::Leaf(items)) => items.into_iter().map(|item| form_item(item, inner, marker, files)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+        (FormShape::Array(inner), FormNode::Branch(children, _)) if children.iter().all(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) => {
+            let mut children: Vec<(u128, FormNode)> = children.into_iter().map(|(k, v)| (k.parse().unwrap_or(u128::MAX), v)).collect();
+            children.sort_by_key(|(i, _)| *i);
+            children.into_iter().map(|(_, node)| form_json(node, inner, marker, files)).collect::<Result<Vec<_>, _>>().map(Value::Array)
+        }
+        (shape, FormNode::Branch(children, _)) => {
+            let mut object = serde_json::Map::new();
+            if let FormShape::Object(fields) | FormShape::ObjectWith(fields, _) = shape {
+                for (name, field, required) in fields.iter() {
+                    if *required && matches!(field, FormShape::Array(_) | FormShape::Nullable(FormShape::Array(_))) && !children.iter().any(|(k, _)| k == name) {
+                        object.insert(name.to_string(), Value::Array(Vec::new()));
+                    }
+                }
+            }
+            for (key, node) in children {
+                let inner = match shape {
+                    FormShape::Object(fields) => fields.iter().find(|(name, _, _)| *name == key).map_or(&FormShape::Any, |(_, s, _)| *s),
+                    FormShape::ObjectWith(fields, other) => fields.iter().find(|(name, _, _)| *name == key).map_or(*other, |(_, s, _)| *s),
+                    FormShape::Map(inner) => *inner,
+                    _ => &FormShape::Any,
+                };
+                let value = form_json(node, inner, marker, files)?;
+                object.insert(key, value);
+            }
+            Ok(Value::Object(object))
+        }
+        (shape, FormNode::Leaf(mut items)) => {
+            if items.len() == 1 {
+                form_item(items.pop().expect("one item"), shape, marker, files)
+            } else {
+                items.into_iter().map(|item| form_item(item, shape, marker, files)).collect::<Result<Vec<_>, _>>().map(Value::Array)
+            }
+        }
+    }
+}
+
+/// The JSON for one value: a file is the marker of its place in `files`; JSON parts are
+/// parsed; text is converted to the scalar its shape says, staying a string when it isn't one
+/// (so decoding reports the field).
+fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
+    use serde_json::Value;
+    let shape = match shape {
+        // An empty value is `null` where `null` is allowed.
+        FormShape::Nullable(inner) => {
+            let empty = match &item {
+                FormItem::Text(text) => text.is_empty(),
+                FormItem::Part { data, filename, .. } => data.is_empty() && filename.is_none(),
+            };
+            if empty {
+                return Ok(Value::Null);
+            }
+            *inner
+        }
+        shape => shape,
+    };
+    let text = match item {
+        FormItem::Part { data, filename, content_type } if matches!(shape, FormShape::File) && !marker.is_empty() => {
+            files.push(Upload { filename, content_type, bytes: data });
+            return Ok(Value::String(format!("{marker}{}", files.len() - 1)));
+        }
+        FormItem::Part { data, content_type: Some(content_type), .. } if is_json_media(&content_type) => {
+            return serde_json::from_slice(&data).map_err(|e| format!("a JSON part isn't valid JSON: {e}"));
+        }
+        FormItem::Part { data, .. } => String::from_utf8(data.to_vec()).map_err(|_| "a part that isn't a file isn't UTF-8".to_string())?,
+        FormItem::Text(text) => text,
+    };
+    Ok(match shape {
+        FormShape::Integer => text
+            .parse::<i64>()
+            .map(Value::from)
+            .or_else(|_| text.parse::<u64>().map(Value::from))
+            .unwrap_or(Value::String(text)),
+        FormShape::Number => match text.parse::<f64>().ok().filter(|x| x.is_finite()).and_then(serde_json::Number::from_f64) {
+            // Integers stay integers, so `1` reads as an integer and a float alike.
+            Some(_) if text.parse::<i64>().is_ok() => Value::from(text.parse::<i64>().expect("checked")),
+            Some(n) => Value::Number(n),
+            None => Value::String(text),
+        },
+        FormShape::Boolean => match text.as_str() {
+            "true" | "1" => Value::Bool(true),
+            "false" | "0" => Value::Bool(false),
+            _ => Value::String(text),
+        },
+        // An object or array sent as one value is JSON (the default for multipart).
+        FormShape::Object(_) | FormShape::ObjectWith(..) | FormShape::Map(_) | FormShape::Array(_) => match serde_json::from_str::<Value>(&text) {
+            Ok(value @ (Value::Object(_) | Value::Array(_))) => value,
+            _ => Value::String(text),
+        },
+        _ => Value::String(text),
+    })
+}
+
+/// A body decoded into JSON by some other means than parsing it (a form, multipart), checked
+/// like a JSON body.
+fn value_body<T: DeserializeOwned + Validate>(value: serde_json::Value, plan: Option<&'static UniquePlan>, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Result<T, Problem> {
+    if let Some(plan) = plan
+        && let Err((path, message)) = plan.check(&value)
+    {
+        let mut segments = Vec::new();
+        segments_from_str(&path, &mut segments);
+        let mut problem = Problem::new(ProblemKind::BodyMismatch, StatusCode::UNPROCESSABLE_ENTITY, "request body does not match the schema");
+        problem.errors.push(shape_error(format!("body{}", dotted(&path)), Location::Body, segments, message));
+        return Err(problem);
+    }
+    let parsed: T = match serde_path_to_error::deserialize::<_, T>(&value) {
+        Ok(parsed) => parsed,
+        Err(located) => {
+            let message = located.inner().to_string();
+            let (inner, message) = split_nested(&message);
+            let mut segments = path_segments(located.path());
+            if let Some(inner) = inner {
+                segments_from_str(inner, &mut segments);
+            }
+            let path = join_paths(&located.path().to_string(), inner);
+            let mut problem = Problem::new(ProblemKind::BodyMismatch, StatusCode::UNPROCESSABLE_ENTITY, "request body does not match the schema");
+            problem.errors.push(shape_error(if path == "." { "body".to_string() } else { format!("body.{path}") }, Location::Body, segments, message.to_string()));
+            return Err(problem);
+        }
+    };
+    let mut errors = Vec::new();
+    check(&parsed, &mut errors);
+    let checked = errors.len();
+    parsed.validate_at(&Path::Body, &mut errors);
+    if checked > 0 {
+        let mut seen = std::collections::HashSet::new();
+        errors.retain(|e| seen.insert((e.path.clone(), e.message.clone())));
+    }
+    if !errors.is_empty() {
+        let mut problem = Problem::new(ProblemKind::InvalidBody, StatusCode::UNPROCESSABLE_ENTITY, "request body failed validation");
+        problem.errors = errors;
+        return Err(problem);
+    }
+    Ok(parsed)
+}
+
+// ------------------------------------------------------------------------------ XML responses
+
+thread_local! {
+    /// While a response is built: whether the request asked for XML over JSON (`Accept`).
+    static WANTS_XML: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `Accept` asks for XML rather than JSON: an XML type listed with a higher quality
+/// than any JSON type (or with JSON absent).
+#[doc(hidden)]
+pub fn accepts_xml(headers: &HeaderMap) -> bool {
+    let (mut xml, mut json, mut any) = (-1.0f32, None::<f32>, -1.0f32);
+    for value in headers.get_all(header::ACCEPT).iter().filter_map(|v| v.to_str().ok()) {
+        for item in value.split(',') {
+            let mut parts = item.split(';');
+            let media = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+            let q = parts.filter_map(|p| p.trim().strip_prefix("q=")).find_map(|q| q.parse::<f32>().ok()).unwrap_or(1.0);
+            if media == "application/xml" || media == "text/xml" || media.ends_with("+xml") {
+                xml = xml.max(q);
+            } else if media == "application/json" || media.ends_with("+json") {
+                json = Some(json.map_or(q, |j| j.max(q)));
+            } else if media == "*/*" || media == "application/*" {
+                any = any.max(q);
+            }
+        }
+    }
+    // An explicit JSON quality wins over a wildcard (`application/json;q=0` refuses JSON).
+    let json = json.unwrap_or(any);
+    xml > 0.0 && xml > json
+}
+
+/// Builds a handler's response with `wants_xml` known to the response arms.
+#[doc(hidden)]
+pub fn with_wants_xml(wants_xml: bool, build: impl FnOnce() -> Response) -> Response {
+    let previous = WANTS_XML.with(|w| w.replace(wants_xml));
+    let response = build();
+    WANTS_XML.with(|w| w.set(previous));
+    response
+}
+
+/// Whether the response being built should be XML.
+#[doc(hidden)]
+pub fn wants_xml() -> bool {
+    WANTS_XML.with(|w| w.get())
+}
+
+/// An XML response, its body checked like a JSON one when the router validates responses.
+#[doc(hidden)]
+pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+    // The checks (and the 500 they may cause) are those of a JSON body.
+    validate_response(body, plan, check);
+    xml_plain(status, body, shape, root, content_type)
+}
+
+/// An XML response, unchecked (typed formats, written through `rt::Ser`).
+#[doc(hidden)]
+pub fn xml_plain<T: Serialize + ?Sized>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str) -> Response {
+    match serde_json::to_value(body) {
+        Ok(value) => {
+            let mut response = Response::new(Body::from(json_to_xml(&value, shape, root)));
+            *response.status_mut() = status;
+            if let Ok(content_type) = HeaderValue::from_str(content_type) {
+                response.headers_mut().insert(header::CONTENT_TYPE, content_type);
+            }
+            response
+        }
+        Err(err) => text(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to serialize response: {err}")),
+    }
 }

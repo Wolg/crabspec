@@ -227,6 +227,114 @@ components:
       oneOf:
         - $ref: "#/components/schemas/Part"
         - $ref: "#/components/schemas/Outer"
+    # oneOf: exactly one variant may accept the value.
+    EitherKey:
+      oneOf:
+        - {type: object, required: [a], properties: {a: {type: string}}}
+        - {type: object, required: [b], properties: {b: {type: string}}}
+    IntOrNumber:
+      oneOf: [{type: integer}, {type: number}]
+    # Exclusivity holds below the depth where untagged unions stop validating.
+    Nest1:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/Nest2"}}, {type: boolean}]
+    Nest2:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/Nest3"}}, {type: boolean}]
+    Nest3:
+      anyOf: [{type: array, items: {$ref: "#/components/schemas/IntOrNumber"}}, {type: boolean}]
+    # A binary string with a length is checked text.
+    BinaryText:
+      type: object
+      properties:
+        b: {type: string, format: binary, maxLength: 3}
+    # An earlier non-nullable `$ref` keeps `null` out.
+    ShortText: {type: string, minLength: 2}
+    NullBase:
+      type: object
+      properties:
+        x: {$ref: "#/components/schemas/ShortText"}
+    NullNarrowed:
+      allOf:
+        - $ref: "#/components/schemas/NullBase"
+        - type: object
+          properties:
+            x: {type: string, nullable: true}
+    # A later definition that allows `null` doesn't loosen an earlier one.
+    WidenBase:
+      type: object
+      properties:
+        w: {type: string}
+    Widened:
+      allOf:
+        - $ref: "#/components/schemas/WidenBase"
+        - type: object
+          properties:
+            w: {type: [string, "null"]}
+    # `null` matches both members, so `oneOf` rejects it.
+    TwoNullable:
+      type: object
+      properties:
+        v:
+          oneOf: [{type: [string, "null"]}, {type: [integer, "null"]}]
+    MaybeShort: {type: [string, "null"]}
+    RefNullable:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: [integer, "null"]}]
+    RefOrNull:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: "null"}]
+    NamedRefOrNull:
+      oneOf: [{$ref: "#/components/schemas/MaybeShort"}, {type: "null"}]
+    UsesNamedRefOrNull:
+      type: object
+      properties:
+        v: {$ref: "#/components/schemas/NamedRefOrNull"}
+    OuterOneOf:
+      type: object
+      properties:
+        v:
+          oneOf: [{$ref: "#/components/schemas/NamedRefOrNull"}, {type: "null"}]
+    # Key rules, checked on the keys as sent.
+    Patch:
+      type: object
+      minProperties: 1
+      maxProperties: 2
+      properties:
+        name: {type: string}
+        card: {type: string}
+        cvv: {type: string}
+      dependentRequired:
+        card: [cvv]
+    CappedLabels:
+      type: object
+      additionalProperties: {type: string}
+      maxProperties: 2
+    WithLabels:
+      type: object
+      properties:
+        labels: {$ref: "#/components/schemas/CappedLabels"}
+    # anyOf: any match will do.
+    AnyKey:
+      anyOf:
+        - {type: object, required: [a], properties: {a: {type: string}}}
+        - {type: object, required: [b], properties: {b: {type: string}}}
+    # allOf: an inherited property's constraints are intersected with a redefinition's.
+    NamedBase:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 5}
+        score: {type: integer, minimum: 0}
+    Narrowed:
+      allOf:
+        - $ref: "#/components/schemas/NamedBase"
+        - type: object
+          properties:
+            name: {type: string, minLength: 2}
+            score: {type: integer, maximum: 10}
 
     # ------------------------------------------------------------------ uniqueItems, multipleOf
     Collections:

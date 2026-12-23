@@ -55,9 +55,34 @@ pub struct CreateRequest {
 - Path, query, header and cookie parameters are parsed into their types. Required parameters and parameters with a `default` are plain values; other optional parameters are `Option`.
 - Query arrays follow the parameter's `explode`: repeated keys (`?ids=1&ids=2`) with `explode: true`, the default when `style` is omitted or is `form`, or comma-separated values (`?ids=1,2`) with `explode: false`.
 - Query objects (a parameter whose schema is an object or a map) are read from several keys, as the parameter's `style` says, into the schema's struct or a `HashMap<String, T>` for `additionalProperties`. See [Object query parameters](#object-query-parameters).
-- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Non-JSON bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
+- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
 
 By the time your method runs, everything in the request has passed the spec's checks. See [Validation](validation.md) for what is checked.
+
+### Forms and file uploads
+
+A form or multipart body is read into the same struct as JSON. Text becomes what the schema says: `age=3` an integer, `vaccinated=true` (or `1`) a boolean, an empty value `null` for a nullable property. Text that isn't the type stays text, so the property is reported with `422` like a JSON body of the wrong type.
+
+- **Arrays**: repeated keys (`tags=a&tags=b`), PHP's `tags[]=a&tags[]=b`, or indexes (`visits[0][day]=1`). A scalar property sent twice is rejected rather than picking one.
+- **Objects**: brackets, as PHP and Laravel write them (`owner[name]=Ann`), nested up to 32 levels. In multipart, an object or array may also be one `application/json` part (the OpenAPI default for them).
+- **Files**: a property typed `format: binary` (or, in OpenAPI 3.1, `contentMediaType` without `contentEncoding`, other than JSON or `text/*`) is an `rt::Upload` with the part's `bytes`, and its `filename` and `content_type` when the client sent them. Arrays of them take repeated file parts. A file field sent as a plain text part (`curl -F file=hello`) is a file without a filename. A binary property with `minLength`, `maxLength` or a `pattern` stays a checked `String`: those rules are about text.
+
+```rust
+async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, Self::Error> {
+    let file: rt::Upload = request.body.file;
+    let name = file.filename.as_deref().unwrap_or("upload");
+    store(name, &file.bytes).await?;
+    // ...
+}
+```
+
+**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name doesn't matter), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
+
+Responses whose spec lists XML are written in XML the same way, root element named after the schema's `xml.name` (or the model): always when XML is all the spec lists, and when the request's `Accept` prefers XML when it lists JSON too. They are checked like JSON responses under `rt::ValidateResponses`. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
+
+The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
+
+Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does. A JSON body can't be sent cross-site without a preflight, because crabspec requires its `Content-Type`; a request without a body (a `GET`, a `DELETE`, or an optional body left out) can, as always, so cookie-authenticated operations that change state without a body need protection too.
 
 ### Object query parameters
 
@@ -92,6 +117,20 @@ By the time your method runs, everything in the request has passed the spec's ch
 - Values are validated like any parameter, at the parameter's name and then the property: `filter.user_id`. See [Validation](validation.md#error-responses).
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
+
+### Upgrading to 0.6.0: exclusive `oneOf`, intersected `allOf`, and files
+
+Requests that 0.5 accepted may now be rejected, as the spec says they should be:
+
+- An untagged `oneOf` rejects a value two variants accept (`{"a": 1, "b": 2}` against variants requiring `a` and `b`; `1` against `integer | number`). Where `oneof-ambiguous` was reported, the spec probably meant `anyOf`, or a discriminator.
+- A property redefined in an `allOf` member keeps the earlier definition's constraints (`maxLength: 5`, then `minLength: 1`: both apply).
+- `minProperties`, `maxProperties` and `dependentRequired` are checked on objects.
+
+Code changes:
+
+- `format: binary` fields are `rt::Upload` (`.bytes`, `.filename`, `.content_type`) instead of `String`; build one with `rt::Upload::new(bytes)`.
+- An operation that lists a form or multipart body beside JSON now takes it: the body struct is the same.
+- Baselines that accepted `union-untagged` or `oneof-ambiguous` (now a note) report those entries as resolved: re-record them.
 
 ### Upgrading to 0.5.0: specs split across files, `allOf` aliases, and the command line
 
@@ -162,7 +201,17 @@ pub enum DeleteResponse {
 - A response with a JSON body carries it; a response without one is a unit variant.
 - Response headers in the spec become fields next to `body`; optional headers are `Option`.
 - `default` becomes `Other { status, body }`, and ranges like `4XX` become `ClientError { status, ... }`: you pick the status. It must be one a client reads back as that response: inside the range, and not a status another response declares (exact codes win over ranges, and ranges over `default`, as in the client). Otherwise an empty `500` is sent instead: `Other { status: StatusCode::OK, .. }` next to a declared `200` would make clients parse the error as the `200` body.
-- Non-JSON responses (files, server-sent events) carry a raw `axum::body::Body`.
+- Non-JSON responses (files, server-sent events) carry a raw `axum::body::Body`. For server-sent events, build it with axum's own `Sse` (any `Stream` of events, e.g. from `tokio-stream` or `async-stream`):
+
+  ```rust
+  use axum::response::{IntoResponse, sse::{Event, KeepAlive, Sse}};
+
+  let events = updates.map(|u| Ok::<_, Infallible>(Event::default().event("update").json_data(u).unwrap()));
+  let body = Sse::new(events).keep_alive(KeepAlive::default()).into_response().into_body();
+  Ok(WatchResponse::ok(body))
+  ```
+
+  The generated client reads them as they arrive with `<operation>_events` (see [Server-sent events](client.md#server-sent-events)).
 
 Because the enum only has the statuses the spec defines, a successful return can't use an undocumented status: it doesn't compile. (The error path below can return any status.)
 

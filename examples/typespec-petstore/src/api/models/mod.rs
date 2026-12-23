@@ -83,3 +83,5 @@ mod owner_input;
 pub use owner_input::*;
 mod dog_input;
 pub use dog_input::*;
+mod pets_upload_photo_body;
+pub use pets_upload_photo_body::*;

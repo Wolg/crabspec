@@ -18,6 +18,12 @@ use crate::shape::{method_ident, models_prefix, request_name, response_name};
 /// The client's runtime, appended to `client/mod.rs`.
 pub const RUNTIME: &str = include_str!("runtime/client.rs");
 
+/// The client's form and multipart encoding, for APIs with such bodies.
+pub const RUNTIME_FORMS: &str = include_str!("runtime/client_forms.rs");
+
+/// The client's XML encoding and decoding, for APIs with XML bodies.
+pub const RUNTIME_XML: &str = include_str!("runtime/client_xml.rs");
+
 /// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
 /// one file per tag.
 ///
@@ -38,6 +44,7 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
         "with_transport",
         "with_max_response_size",
         "send",
+        "open",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -243,6 +250,14 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
                 #(#setters)*
                 #(#accessors)*
 
+                /// Sends `call` and reads its response as server-sent events.
+                async fn open(&self, call: Call) -> Result<EventStream, ClientError> {
+                    let mut request = call.build(&self.base_url)?;
+                    request.extensions_mut().insert(ResponseLimit(self.max_response_size));
+                    let response = self.transport.open(request).await?;
+                    open_events(response, self.max_response_size).await
+                }
+
                 async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
                     let mut request = call.build(&self.base_url)?;
                     let limit = self.max_response_size;
@@ -257,7 +272,12 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
         },
     )];
     for (group, name, _, ops) in &tags {
-        let methods = ops.iter().map(|op| operation(op, &api.models, &schemes));
+        let mut names: HashSet<String> =
+            ops.iter().map(|op| method_ident(op).to_string()).collect();
+        let methods: Vec<TokenStream> = ops
+            .iter()
+            .map(|op| operation(op, &api.models, &schemes, &mut names))
+            .collect();
         let types = ops
             .iter()
             .filter(|_| client_only)
@@ -312,7 +332,12 @@ fn is_query_object(p: &Param, models: &Models) -> bool {
         }
 }
 
-fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> TokenStream {
+fn operation(
+    op: &Operation,
+    models: &Models,
+    schemes: &[&SecurityScheme],
+    taken: &mut HashSet<String>,
+) -> TokenStream {
     let method = method_ident(op);
     let request = request_name(op);
     let response = response_name(op);
@@ -367,20 +392,79 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
     });
     let body = op.body.as_ref().map(|b| match &b.kind {
         BodyKind::Json(ty) => {
+            // JSON when the operation takes it, else a form, else multipart.
+            let encode = if b.media.json {
+                "json"
+            } else if b.media.form {
+                "form"
+            } else if b.media.multipart {
+                "multipart"
+            } else {
+                "xml"
+            };
+            let encode_ident = format_ident!("{}", encode);
+            // XML in the media type the spec names, with the names of its `xml` objects.
+            let (statics, media) = if encode == "xml" {
+                let media = b.xml_media.clone().unwrap_or_else(|| "application/xml".into());
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &b.xml, models);
+                let root_name = crate::emit_server::xml_root(ty, &b.xml, models);
+                (statics, quote!(, &#root, #root_name, #media))
+            } else {
+                (quote!(), quote!())
+            };
             if b.required {
                 let value = arg(ty, models, quote!(&request.body));
-                quote!(call.json(#value)?;)
+                quote!({ #statics call.#encode_ident(#value #media)?; })
             } else {
                 let value = arg(ty, models, quote!(body));
-                quote!(if let Some(body) = &request.body { call.json(#value)?; })
+                quote!(if let Some(body) = &request.body { #statics call.#encode_ident(#value #media)?; })
             }
         }
         BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),
     });
     let auth = auth(op, schemes);
     let arms = response_arms(op, models);
+    // Responses only in XML: ask for it.
+    let accept_xml = op
+        .responses
+        .iter()
+        .find(|r| !r.json && r.xml_media.is_some())
+        .and_then(|r| r.xml_media.clone())
+        .map(|media| quote!(call.accept_xml(#media);));
     let mutable =
-        (!op.params.is_empty() || op.body.is_some() || !auth.is_empty()).then(|| quote!(mut));
+        (!op.params.is_empty() || op.body.is_some() || !auth.is_empty() || accept_xml.is_some())
+            .then(|| quote!(mut));
+    let params: Vec<TokenStream> = params.collect();
+    // An operation that answers with server-sent events also gets `<method>_events`, which
+    // reads them as they arrive.
+    let events = op
+        .responses
+        .iter()
+        .any(|r| {
+            matches!(&r.body, Some(BodyKind::Raw(media)) if media.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/event-stream"))
+                && matches!(r.status, Status::Code(200..=299) | Status::Range(2))
+        })
+        .then(|| {
+            // `list_events` may be another operation's method: then `list_events2`.
+            let events = format_ident!("{}", unique(&format!("{method}_events"), taken));
+            let doc = doc_attr(&Some(format!(
+                "`{} {}`, read as server-sent events as they arrive. A status other than 2xx is a [`ClientError::UnexpectedStatus`].",
+                op.http_method.to_uppercase(),
+                op.path
+            )));
+            quote! {
+                #doc
+                pub async fn #events(&self, request: #request) -> Result<EventStream, ClientError> {
+                    #unused
+                    let mut call = Call::new(Method::#http_method, #path);
+                    #(#params)*
+                    #body
+                    #auth
+                    call.raw_header("accept", "text/event-stream")?;
+                    self.client.open(call).await
+                }
+            }
+        });
     quote! {
         #doc
         pub async fn #method(&self, request: #request) -> Result<#response, ClientError> {
@@ -389,9 +473,12 @@ fn operation(op: &Operation, models: &Models, schemes: &[&SecurityScheme]) -> To
             #(#params)*
             #body
             #auth
+            #accept_xml
             let response = self.client.send(call).await?;
             #arms
         }
+
+        #events
     }
 }
 
@@ -518,7 +605,17 @@ fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -
     let variant = ident(&r.variant);
     let body = r.body.as_ref().map(|b| match b {
         BodyKind::Json(ty) => match wire_tokens(ty, models) {
+            Some(wire) if r.xml_media.is_some() => {
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &r.xml, models);
+                quote!({ #statics json_or_xml::<rt::De<#wire>>(&response, &#root)?.0 })
+            }
             Some(wire) => quote!(json::<rt::De<#wire>>(&response)?.0),
+            // In XML or JSON, as the response's `Content-Type` says.
+            None if r.xml_media.is_some() => {
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &r.xml, models);
+                let ty = ty_tokens(ty, &models_prefix());
+                quote!({ #statics json_or_xml::<#ty>(&response, &#root)? })
+            }
             None => {
                 let ty = ty_tokens(ty, &models_prefix());
                 quote!(json::<#ty>(&response)?)

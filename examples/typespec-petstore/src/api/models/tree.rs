@@ -28,20 +28,28 @@ impl<'de> Deserialize<'de> for Tree {
             && let Ok(v) = <LeafA as Deserialize>::deserialize(&value)
         {
             let candidate = Self::LeafA(Box::new(v));
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.attempt()
             && value.as_object().is_some_and(|o| true && o.contains_key("n"))
             && let Ok(v) = <LeafB as Deserialize>::deserialize(&value)
         {
             let candidate = Self::LeafB(Box::new(v));
-            if !scope.explore() || rt::Validate::validate(&candidate).is_ok() {
+            if !scope.explore() && !rt::UnionScope::under_exclusive() {
                 return Ok(candidate);
             }
-            parsed.get_or_insert(candidate);
+            if rt::Validate::validate(&candidate).is_ok() {
+                return Ok(candidate);
+            } else {
+                parsed.get_or_insert(candidate);
+            }
         }
         if scope.aborted() {
             return Err(

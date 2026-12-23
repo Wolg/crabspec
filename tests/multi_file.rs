@@ -167,8 +167,8 @@ fn refs_that_cant_be_followed_are_diagnosed_in_their_file() {
         (
             "unsupported-keyword",
             Some("thing.yaml"),
-            "/Thing/minProperties",
-            "thing.yaml#/Thing: schema keyword `minProperties`",
+            "/Thing/propertyNames",
+            "thing.yaml#/Thing: schema keyword `propertyNames`",
         ),
         (
             "dangling-ref",
@@ -434,7 +434,7 @@ fn absolute_paths_are_never_shown() {
     std::fs::create_dir_all(&secret).unwrap();
     std::fs::write(
         secret.join("thing.yaml"),
-        "type: object\nminProperties: 1\n",
+        "type: object\npropertyNames: {maxLength: 9}\n",
     )
     .unwrap();
     let secret = secret.to_str().unwrap().to_string();
