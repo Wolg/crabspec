@@ -267,6 +267,16 @@ The crabspec [Agent Skill](https://agentskills.io): `SKILL.md` (the workflow for
 
 Running it again updates the files to this version. A file you edited since it was installed is kept (listed as `skipped`, with a `next` hint); `install` tells its own files from edited ones by the hashes it records in `.crabspec-skill.json` next to them, and never overwrites a file it didn't write. It refuses (exit 4) to write through a symlink anywhere on the path below the current directory, home or `--dir` (a symlinked `.claude`, `skills/` or file), unless `--force`; even then a symlinked file is replaced, never written through. `print` writes `SKILL.md` to stdout.
 
+## `crabspec new`
+
+```
+crabspec new <SPEC> <DIR> [--name <NAME>] [--format-types <LIST>] [--client] [--tag <TAG>]... [--operation <ID>]... [--format <FORMAT>]
+```
+
+Starts a server crate in `DIR` (which must not exist, or be empty): a `Cargo.toml` with exactly the dependencies the generated code needs plus tokio, the API generated into `src/api` (as `generate --module`), handler stubs in `src/handlers` (as `scaffold`), a `main.rs` that serves the router on `127.0.0.1:3000` (`ADDR` changes it) and a `.gitignore`. `cargo run` serves every route at once: stubs answer `501` until written (routes the spec protects answer `401` until `impl Security` is written), and requests are already checked against the spec.
+
+`--name` sets the crate name (default: the directory's name); `--format-types`, `--client`, `--tag` and `--operation` are as for `generate`, and recorded in `src/api/crabspec.json`. Afterwards, from inside the crate, `crabspec generate -o src/api` regenerates and `crabspec scaffold src/api -o src/handlers` adds stubs for new operations. To add an API to an existing crate, use `generate --module` and `scaffold` instead.
+
 ## `crabspec scaffold`
 
 ```

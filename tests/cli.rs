@@ -1650,3 +1650,44 @@ fn webhooks_are_generated_to_receive_and_recorded() {
     ));
     assert_eq!(json["operations"].as_array().unwrap().len(), 3, "{json}");
 }
+
+/// `new` writes a crate that names its dependencies, keeps its regeneration options, and is
+/// never written over.
+#[test]
+fn new_starts_a_crate_once() {
+    let dir = scratch("new");
+    let output = crabspec(&dir, &["new", SPEC, "my-api"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let root = dir.join("my-api");
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("name = \"my-api\""), "{cargo}");
+    for dep in ["axum = ", "serde = ", "serde_json = ", "tokio = "] {
+        assert!(cargo.contains(dep), "missing {dep} in {cargo}");
+    }
+    let main = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+    assert!(main.contains("mod api;") && main.contains("handlers::router("));
+    assert!(root.join("src/api/crabspec.json").exists());
+    assert!(root.join("src/handlers/mod.rs").exists());
+
+    // The `next` hint: regenerating from inside the crate finds the recorded spec.
+    let check = crabspec(&root, &["check", "src/api"]);
+    assert!(check.status.success(), "{}", stderr(&check));
+
+    // A second run refuses, leaving the crate alone.
+    std::fs::write(root.join("src/main.rs"), "// mine\n").unwrap();
+    let again = crabspec(&dir, &["new", SPEC, "my-api"]);
+    assert!(!again.status.success());
+    assert!(stderr(&again).contains("isn't empty"), "{}", stderr(&again));
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/main.rs")).unwrap(),
+        "// mine\n"
+    );
+
+    // A name Cargo would refuse is a usage error, before anything is written.
+    let bad = crabspec(&dir, &["new", SPEC, "other", "--name", "bad name"]);
+    assert!(!bad.status.success());
+    assert!(!dir.join("other").exists());
+    let reserved = crabspec(&dir, &["new", SPEC, "deps"]);
+    assert!(!reserved.status.success());
+    assert!(!dir.join("deps").exists());
+}

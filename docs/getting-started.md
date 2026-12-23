@@ -12,6 +12,17 @@ mise use -g github:Wolg/crabspec  # a prebuilt binary, pinned per project with m
 
 Prebuilt binaries for Linux (x86_64, arm64), macOS (Intel, Apple silicon) and Windows are attached to each [GitHub release](https://github.com/Wolg/crabspec/releases), with SHA-256 sums.
 
+## The short way: a new crate
+
+```sh
+crabspec new openapi.yaml todo-server
+cd todo-server && cargo run     # serves on 127.0.0.1:3000
+```
+
+Every route answers `501` until its handler is written; routes the spec protects answer `401` until you write `impl Security` in `src/handlers/mod.rs`.
+
+This does steps 1, 2 and 4 below in a fresh crate, with the dependencies already in its `Cargo.toml`. Then fill in the handlers in `src/handlers` (step 3). To add the API to a crate you already have, follow the steps.
+
 ## 1. Generate the API
 
 Inside your crate, generate a module from the spec:

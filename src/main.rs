@@ -73,6 +73,29 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+    /// Start a server crate from a spec: `Cargo.toml` with the dependencies the code needs,
+    /// the API generated into `src/api`, handler stubs in `src/handlers` and a `main.rs`, so
+    /// `cargo run` serves every route (stubs answer 501, or 401 where the spec requires auth,
+    /// until written).
+    New {
+        /// OpenAPI document (YAML or JSON), or Swagger 2.0; TypeSpec users: `tsp compile` output.
+        spec: PathBuf,
+        /// The directory to create (it must not exist, or be empty).
+        dir: PathBuf,
+        /// Crate name (defaults to the directory's name).
+        #[arg(long)]
+        name: Option<String>,
+        /// As for `crabspec generate`.
+        #[arg(long, value_name = "LIST", value_parser = parse_format_types)]
+        format_types: Option<crabspec::FormatTypes>,
+        /// Also generate a typed client (`crate::api::client`), e.g. for integration tests.
+        #[arg(long)]
+        client: bool,
+        #[command(flatten)]
+        select: SelectArgs,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
     /// Explain a diagnostic code: what it means, why, how to fix the spec, and an example.
     /// Without a code, list every code.
     Explain {
@@ -255,6 +278,7 @@ impl Command {
             Command::Generate(_) => "generate",
             Command::Check { .. } => "check",
             Command::Scaffold { .. } => "scaffold",
+            Command::New { .. } => "new",
             Command::Handlers { .. } => "handlers",
             Command::Explain { .. } => "explain",
             Command::Operations { .. } => "operations",
@@ -273,6 +297,7 @@ impl Command {
             Command::Generate(args) => args.format,
             Command::Check { format, .. }
             | Command::Scaffold { format, .. }
+            | Command::New { format, .. }
             | Command::Handlers { format, .. }
             | Command::Explain { format, .. }
             | Command::Operations { format, .. }
@@ -1126,6 +1151,232 @@ fn scaffold(
     Ok(outcome)
 }
 
+/// `crabspec new`: a server crate that builds and serves before any handler is written.
+fn new_crate(
+    spec: PathBuf,
+    dir: PathBuf,
+    name: Option<String>,
+    format_types: Option<crabspec::FormatTypes>,
+    client: bool,
+    select: SelectArgs,
+    format: Format,
+) -> Res<Outcome> {
+    let human = format == Format::Human;
+    if dir.exists() {
+        let empty = std::fs::read_dir(&dir)
+            .map_err(|e| invalid(format!("reading {}: {e}", dir.display())))?
+            .next()
+            .is_none();
+        if !empty {
+            return Err(invalid(format!(
+                "{} exists and isn't empty: `crabspec new` starts a crate; to add the API to an existing one, use `crabspec generate --module` and `crabspec scaffold`",
+                dir.display()
+            )));
+        }
+    }
+    let crate_name = name.unwrap_or_else(|| default_crate_name(&dir).replace('_', "-"));
+    if crate_name.is_empty()
+        || crate_name.starts_with(|c: char| c.is_ascii_digit())
+        || !crate_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(usage(format!(
+            "`{crate_name}` isn't a Cargo package name: letters, digits, `-` and `_`, not starting with a digit"
+        )));
+    }
+    if RESERVED_NAMES.contains(&crate_name.replace('-', "_").as_str()) {
+        return Err(usage(format!(
+            "`{crate_name}` is reserved (a Rust keyword, a standard crate or a Cargo directory): pass another with `--name`"
+        )));
+    }
+    // The dependencies, from a first generation that writes nothing; with them in
+    // `Cargo.toml`, the real one (module mode) has nothing to report missing.
+    let mut outcome = Outcome::new("new");
+    outcome.mode = Some("write");
+    let mut loaded = load_spec(&spec, format, &mut outcome)?;
+    loaded
+        .select(&select.selection())
+        .map_err(|e| usage(format!("{e:#}")))?;
+    let probe = crabspec::generate_spec(
+        &loaded,
+        &crabspec::Options {
+            crate_name: crate_name.clone(),
+            module_only: true,
+            command: None,
+            format_types: format_types.unwrap_or_default(),
+            client,
+            client_only: false,
+        },
+    )?;
+    let mut dependencies: String = probe
+        .dependencies
+        .iter()
+        .map(|d| format!("{}\n", d.line))
+        .collect();
+    dependencies
+        .push_str("tokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }\n");
+    let write = |path: &str, text: String| -> Res<()> {
+        let path = dir.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| anyhow::anyhow!("creating {}: {e}", parent.display()))?;
+        }
+        // Never over a file, whatever the path resolves to.
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|e| invalid(format!("writing {}: {e}", path.display())))?;
+        Ok(())
+    };
+    write(
+        "Cargo.toml",
+        format!(
+            "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n{dependencies}"
+        ),
+    )?;
+    write(".gitignore", "/target\n".into())?;
+    write("src/main.rs", NEW_MAIN.into())?;
+    let generated = generate(GenerateArgs {
+        spec: Some(spec.clone()),
+        out: dir.join("src/api"),
+        name: None,
+        module: true,
+        check: false,
+        dry_run: false,
+        format_types,
+        client,
+        client_only: false,
+        select: select.clone(),
+        strict: false,
+        report: None,
+        baseline: None,
+        format,
+    })?;
+    outcome.diagnostics = generated.diagnostics;
+    if generated.exit != Exit::Ok {
+        outcome.exit = generated.exit;
+        return Ok(outcome);
+    }
+    let scaffolded = scaffold(
+        spec,
+        dir.join("src/handlers"),
+        "crate::api".into(),
+        None,
+        select,
+        false,
+        format,
+    )?;
+    if scaffolded.exit != Exit::Ok {
+        outcome.exit = scaffolded.exit;
+        return Ok(outcome);
+    }
+    let shown = shell_quote(&paths::shown(&dir));
+    if human {
+        eprintln!(
+            "created {}: `cargo run` there serves the API on 127.0.0.1:3000",
+            dir.display()
+        );
+    }
+    outcome
+        .data
+        .insert("dir".into(), serde_json::json!(paths::shown(&dir)));
+    outcome.next.push(format!(
+        "`cd {shown} && cargo run` serves every route (501 until written, 401 where the spec requires auth until `impl Security` in src/handlers/mod.rs is); write the handlers in src/handlers"
+    ));
+    outcome.next.push(
+        "when the spec changes, run in the crate `crabspec generate -o src/api` (the spec and options are in src/api/crabspec.json), then `crabspec scaffold src/api -o src/handlers` for new operations".into(),
+    );
+    Ok(outcome)
+}
+
+/// Names `cargo new` refuses for a binary: Rust keywords, standard crates, and the
+/// directories Cargo keeps in `target/<profile>`.
+const RESERVED_NAMES: &[&str] = &[
+    "abstract",
+    "alignof",
+    "as",
+    "async",
+    "await",
+    "become",
+    "box",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "do",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "final",
+    "fn",
+    "for",
+    "gen",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "macro",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "offsetof",
+    "override",
+    "priv",
+    "proc",
+    "pub",
+    "pure",
+    "ref",
+    "return",
+    "self",
+    "sizeof",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "try",
+    "type",
+    "typeof",
+    "unsafe",
+    "unsized",
+    "use",
+    "virtual",
+    "where",
+    "while",
+    "yield",
+    "alloc",
+    "core",
+    "proc_macro",
+    "std",
+    "test",
+    "build",
+    "deps",
+    "examples",
+    "incremental",
+];
+
+/// The `main.rs` of `crabspec new`: yours, written once.
+const NEW_MAIN: &str = r#"mod api;
+mod handlers;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    // `ADDR=0.0.0.0:8080 cargo run` to listen elsewhere.
+    let addr = std::env::var("ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    eprintln!("listening on http://{addr}");
+    axum::serve(listener, handlers::router(handlers::App::default())).await
+}
+"#;
+
 fn run(command: Command) -> Res<Outcome> {
     match command {
         Command::Generate(args) => generate(args),
@@ -1172,6 +1423,15 @@ fn run(command: Command) -> Res<Outcome> {
             dry_run,
             format,
         } => scaffold(spec, out, api, handlers, select, dry_run, format),
+        Command::New {
+            spec,
+            dir,
+            name,
+            format_types,
+            client,
+            select,
+            format,
+        } => new_crate(spec, dir, name, format_types, client, select, format),
         Command::Explain { code, format } => cli::query::explain(code, format),
         Command::Diff { old, new, format } => cli::query::diff(&old, &new, format),
         Command::Skill { action } => match action {
