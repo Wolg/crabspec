@@ -1155,7 +1155,9 @@ pub(crate) fn xml_shapes(
                                 }
                             };
                             let shape = if f.nullable { quote!(&rt::XmlShape::Nullable(#inner)) } else { inner };
-                            quote!(rt::XmlField { wire: #wire, xml: #xml_name, attribute: #attribute, required: #required, shape: #shape })
+                            let opt = |v: &Option<String>| v.as_ref().map_or_else(|| quote!(None), |v| quote!(Some(#v)));
+                            let (prefix, namespace) = (opt(&f.xml.prefix), opt(&f.xml.namespace));
+                            quote!(rt::XmlField { wire: #wire, xml: #xml_name, prefix: #prefix, namespace: #namespace, attribute: #attribute, required: #required, shape: #shape })
                         })
                         .collect();
                     let other = match additional {
@@ -1199,17 +1201,23 @@ pub(crate) fn xml_shapes(
 
 /// The root element's name for an XML body of type `ty`: its model's `xml.name`, else the
 /// model's name; `root` for anything else.
-pub(crate) fn xml_root(ty: &Ty, root_xml: &XmlInfo, models: &Models) -> String {
-    if let Some(name) = &root_xml.name {
-        return name.clone();
-    }
-    match resolve(ty, models) {
-        Ty::Named(name) => models
-            .get(name)
-            .and_then(|m| m.xml_name.clone())
-            .unwrap_or_else(|| name.clone()),
-        _ => "root".into(),
-    }
+pub(crate) fn xml_root(ty: &Ty, root_xml: &XmlInfo, models: &Models) -> TokenStream {
+    let name = root_xml
+        .name
+        .clone()
+        .unwrap_or_else(|| match resolve(ty, models) {
+            Ty::Named(name) => models
+                .get(name)
+                .and_then(|m| m.xml_name.clone())
+                .unwrap_or_else(|| name.clone()),
+            _ => "root".into(),
+        });
+    let opt = |v: &Option<String>| {
+        v.as_ref()
+            .map_or_else(|| quote!(None), |v| quote!(Some(#v)))
+    };
+    let (prefix, namespace) = (opt(&root_xml.prefix), opt(&root_xml.namespace));
+    quote!(&rt::XmlRoot { name: #name, prefix: #prefix, namespace: #namespace })
 }
 
 /// `static`s describing how a form or multipart body's fields become the body's type (see

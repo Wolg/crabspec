@@ -487,6 +487,9 @@ pub struct Field {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct XmlInfo {
     pub name: Option<String>,
+    /// `prefix` and `namespace`, written on the element (reading ignores namespaces).
+    pub prefix: Option<String>,
+    pub namespace: Option<String>,
     pub attribute: bool,
     pub wrapped: bool,
     pub item_name: Option<String>,

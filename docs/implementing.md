@@ -76,7 +76,7 @@ async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse,
 }
 ```
 
-**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name doesn't matter), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
+**XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name and namespaces don't matter when reading, and `prefix`/`namespace` are written), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
 
 Responses whose spec lists XML are written in XML the same way, root element named after the schema's `xml.name` (or the model): always when XML is all the spec lists, and when the request's `Accept` prefers XML when it lists JSON too. They are checked like JSON responses under `rt::ValidateResponses`. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
 

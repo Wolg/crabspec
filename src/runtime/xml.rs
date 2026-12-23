@@ -26,9 +26,22 @@ pub enum XmlShape {
 pub struct XmlField {
     pub wire: &'static str,
     pub xml: &'static str,
+    /// Written as `prefix:name`, declaring `namespace` (reading matches local names).
+    pub prefix: Option<&'static str>,
+    pub namespace: Option<&'static str>,
     pub attribute: bool,
     pub required: bool,
     pub shape: &'static XmlShape,
+}
+
+/// The root element of an XML body: its name, and the `prefix` and `namespace` it is
+/// written with.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct XmlRoot {
+    pub name: &'static str,
+    pub prefix: Option<&'static str>,
+    pub namespace: Option<&'static str>,
 }
 
 /// An XML element: its name (without a namespace prefix), attributes, children and text.
@@ -460,16 +473,37 @@ fn xml_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// A JSON value as an XML document whose root element is `root`, written as `shape` says.
+/// A JSON value as an XML document with the root element `root`, written as `shape` says.
 #[doc(hidden)]
-pub fn json_to_xml(value: &serde_json::Value, shape: &'static XmlShape, root: &str) -> String {
+pub fn json_to_xml(value: &serde_json::Value, shape: &'static XmlShape, root: &XmlRoot) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-    xml_write(&xml_name(root), value, shape, true, &mut out);
+    let name = xml_qualified(root.name, root.prefix);
+    xml_write(&name, &xml_declaration(root.prefix, root.namespace), value, shape, true, &mut out);
     out
 }
 
-/// One element. The root declares the `xsi` namespace that `xsi:nil` uses.
-fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, root: bool, out: &mut String) {
+/// `prefix:name`, or `name`.
+fn xml_qualified(name: &str, prefix: Option<&str>) -> String {
+    match prefix {
+        Some(prefix) => format!("{}:{}", xml_name(prefix), xml_name(name)),
+        None => xml_name(name),
+    }
+}
+
+/// ` xmlns:prefix="namespace"` (or ` xmlns="namespace"`), for an element's opening tag.
+fn xml_declaration(prefix: Option<&str>, namespace: Option<&str>) -> String {
+    let Some(namespace) = namespace else { return String::new() };
+    let mut uri = String::new();
+    xml_escape_into(namespace, &mut uri);
+    match prefix {
+        Some(prefix) => format!(" xmlns:{}=\"{uri}\"", xml_name(prefix)),
+        None => format!(" xmlns=\"{uri}\""),
+    }
+}
+
+/// One element, `name` already qualified; `decl` goes in its opening tag. The root declares
+/// the `xsi` namespace that `xsi:nil` uses.
+fn xml_write(name: &str, decl: &str, value: &serde_json::Value, shape: &'static XmlShape, root: bool, out: &mut String) {
     use serde_json::Value;
     let shape = match shape {
         XmlShape::Nullable(inner) => *inner,
@@ -477,17 +511,19 @@ fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, ro
     };
     let xsi = if root { " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"" } else { "" };
     match value {
-        Value::Null => out.push_str(&format!("<{name}{xsi} xsi:nil=\"true\"/>")),
+        Value::Null => out.push_str(&format!("<{name}{decl}{xsi} xsi:nil=\"true\"/>")),
         Value::Object(map) => {
             let (fields, other): (&[XmlField], &'static XmlShape) = match shape {
                 XmlShape::Object { fields, other } => (fields, other.unwrap_or(&XmlShape::Any)),
                 XmlShape::Map(inner) => (&[], *inner),
                 _ => (&[], &XmlShape::Any),
             };
-            out.push_str(&format!("<{name}{xsi}"));
+            out.push_str(&format!("<{name}{decl}{xsi}"));
             for field in fields.iter().filter(|f| f.attribute) {
                 if let Some(v) = map.get(field.wire).filter(|v| !v.is_null()) {
-                    out.push_str(&format!(" {}=\"", xml_name(field.xml)));
+                    // A prefixed attribute declares its namespace on this element.
+                    out.push_str(&xml_declaration(field.prefix, field.namespace.filter(|_| field.prefix.is_some())));
+                    out.push_str(&format!(" {}=\"", xml_qualified(field.xml, field.prefix)));
                     xml_escape_into(&xml_text(v), out);
                     out.push('"');
                 }
@@ -496,8 +532,8 @@ fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, ro
             for (key, v) in map {
                 match fields.iter().find(|f| f.wire == key) {
                     Some(field) if field.attribute => {}
-                    Some(field) => xml_property(field.xml, v, field.shape, out),
-                    None => xml_property(key, v, other, out),
+                    Some(field) => xml_property(&xml_qualified(field.xml, field.prefix), &xml_declaration(field.prefix, field.namespace), v, field.shape, out),
+                    None => xml_property(&xml_name(key), "", v, other, out),
                 }
             }
             out.push_str(&format!("</{name}>"));
@@ -508,44 +544,48 @@ fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, ro
                 XmlShape::Array { item, item_name, .. } => (*item, item_name.unwrap_or("item")),
                 _ => (&XmlShape::Any, "item"),
             };
-            out.push_str(&format!("<{name}{xsi}>"));
+            out.push_str(&format!("<{name}{decl}{xsi}>"));
             for v in items {
-                xml_write(&xml_name(item_name), v, item, false, out);
+                xml_write(&xml_name(item_name), "", v, item, false, out);
             }
             out.push_str(&format!("</{name}>"));
         }
         scalar => {
-            out.push_str(&format!("<{name}{xsi}>"));
+            out.push_str(&format!("<{name}{decl}{xsi}>"));
             xml_escape_into(&xml_text(scalar), out);
             out.push_str(&format!("</{name}>"));
         }
     }
 }
 
-/// A property: an array as repeated elements, or inside one wrapping element.
-fn xml_property(name: &str, value: &serde_json::Value, shape: &'static XmlShape, out: &mut String) {
+/// A property (`name` qualified, `decl` its namespace declaration): an array as repeated
+/// elements, or inside one wrapping element.
+fn xml_property(name: &str, decl: &str, value: &serde_json::Value, shape: &'static XmlShape, out: &mut String) {
     let array = match shape {
         XmlShape::Array { item, item_name, wrapped } | XmlShape::Nullable(XmlShape::Array { item, item_name, wrapped }) => Some((*item, *item_name, *wrapped)),
         _ => None,
     };
     match (value, array) {
-        (serde_json::Value::Array(items), Some((item, item_name, wrapped))) => {
-            let item_name = xml_name(item_name.unwrap_or(name));
-            if wrapped {
-                out.push_str(&format!("<{}>", xml_name(name)));
-            }
+        (serde_json::Value::Array(items), Some((item, item_name, true))) => {
+            out.push_str(&format!("<{name}{decl}>"));
+            let item_name = item_name.map_or_else(|| name.to_string(), xml_name);
             for v in items {
-                xml_write(&item_name, v, item, false, out);
+                xml_write(&item_name, "", v, item, false, out);
             }
-            if wrapped {
-                out.push_str(&format!("</{}>", xml_name(name)));
+            out.push_str(&format!("</{name}>"));
+        }
+        (serde_json::Value::Array(items), Some((item, item_name, false))) => {
+            // Each repeated element carries the property's name and namespace.
+            let item_name = item_name.map_or_else(|| name.to_string(), xml_name);
+            for v in items {
+                xml_write(&item_name, decl, v, item, false, out);
             }
         }
         (serde_json::Value::Array(items), None) => {
             for v in items {
-                xml_write(&xml_name(name), v, &XmlShape::Any, false, out);
+                xml_write(name, decl, v, &XmlShape::Any, false, out);
             }
         }
-        (value, _) => xml_write(&xml_name(name), value, shape, false, out),
+        (value, _) => xml_write(name, decl, value, shape, false, out),
     }
 }

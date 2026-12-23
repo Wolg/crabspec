@@ -1,6 +1,6 @@
 [package]
 name = "crabspec"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Generate Axum servers from OpenAPI 3.0/3.1 and TypeSpec specs: routing, typed requests and responses, validation"
 repository = "https://github.com/Wolg/crabspec"

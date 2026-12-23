@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 — 2026-12-23
+
+### Added
+- XML is written with the spec's `xml.prefix` and `xml.namespace`, on the root element (from the body schema) and on properties (`<c:code xmlns:c="urn:code">`), including prefixed attributes. Reading still matches local names.
+
+### Fixed
+- Documentation: one empty element of an unwrapped XML array of objects reads as one empty object (`[{}]`); only a `wrapped: true` array's empty wrapper is an empty array.
+
 ## 0.6.0 — 2026-12-22
 
 ### Added

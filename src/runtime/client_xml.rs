@@ -4,7 +4,7 @@
 impl Call {
     /// An XML body (in the spec's XML media type): a `root` element, properties as elements or
     /// attributes and arrays wrapped or repeated, as the spec's `xml` objects say.
-    pub fn xml<T: Serialize + ?Sized>(&mut self, value: &T, shape: &'static super::rt::XmlShape, root: &str, content_type: &'static str) -> Result<(), ClientError> {
+    pub fn xml<T: Serialize + ?Sized>(&mut self, value: &T, shape: &'static super::rt::XmlShape, root: &'static super::rt::XmlRoot, content_type: &'static str) -> Result<(), ClientError> {
         let value = serde_json::to_value(value).map_err(|e| ClientError::Request(format!("request body: {e}")))?;
         self.body = Bytes::from(super::rt::json_to_xml(&value, shape, root));
         self.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static(content_type));

@@ -159,9 +159,10 @@ components:
             $ref: "#/components/schemas/Visit"
     XmlPet:
       type: object
-      xml: {name: pet}
+      xml: {name: pet, namespace: "urn:pets"}
       required: [name]
       properties:
+        code: {type: string, xml: {prefix: c, namespace: "urn:code"}}
         id: {type: integer, xml: {attribute: true}}
         name: {type: string, maxLength: 10, xml: {name: petName}}
         tags:

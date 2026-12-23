@@ -117,8 +117,8 @@ impl DefaultApi for App {
     }
 
     async fn one_xml_pet(&self, _: Ctx, _: OneXmlPetRequest) -> Result<OneXmlPetResponse, rt::Error> {
-        let parent = XmlPet { id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None, counts: None };
-        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)), counts: None }))
+        let parent = XmlPet { code: None, id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None, counts: None };
+        Ok(OneXmlPetResponse::ok(XmlPet { code: None, id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)), counts: None }))
     }
 
     async fn xml_pet_names(&self, _: Ctx, _: XmlPetNamesRequest) -> Result<XmlPetNamesResponse, rt::Error> {
@@ -193,6 +193,10 @@ async fn a_form_is_typed_like_json() {
     // Extra keys of an object take its `additionalProperties` type.
     let (status, pet) = send(FORM, "name=Rex&age=1&scores%5Bname%5D=s&scores%5Bmath%5D=5", "/pets").await;
     assert_eq!((status, &pet["scores"]), (StatusCode::OK, &serde_json::json!({"name": "s", "math": 5})));
+    // One empty element of an unwrapped array of objects is one empty object (`[{}]`):
+    // `Visit` requires `day`, so it is rejected at `visits[0]`.
+    let (status, problem) = send("application/xml", "<Pet><name>a</name><age>1</age><visits/></Pet>", "/pets").await;
+    assert_eq!((status, problem["errors"][0]["path"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("body.visits[0]")), "{problem}");
     // An empty item of a nullable array is `null`.
     let (status, pet) = send(FORM, "name=Rex&age=1&ids=1&ids=", "/pets").await;
     assert_eq!((status, &pet["ids"]), (StatusCode::OK, &serde_json::json!([1, null])));
@@ -245,7 +249,7 @@ async fn xml_is_typed_like_json() {
     assert_eq!((status, pets.as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{pets}");
 }
 
-const XML_PET: &str = r#"<?xml version="1.0" encoding="UTF-8"?><pet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="7"><petName>Rex</petName><photo>p1</photo><photo>p2</photo><tags><tag>a</tag><tag>b</tag></tags></pet>"#;
+const XML_PET: &str = r#"<?xml version="1.0" encoding="UTF-8"?><pet xmlns="urn:pets" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="7"><c:code xmlns:c="urn:code">X</c:code><petName>Rex</petName><photo>p1</photo><photo>p2</photo><tags><tag>a</tag><tag>b</tag></tags></pet>"#;
 
 async fn send_accepting(content_type: &str, accept: &str, body: &str, path: &str) -> (StatusCode, Option<String>, String) {
     let request = Request::post(path).header("content-type", content_type).header("accept", accept).body(Body::from(body.to_string())).unwrap();
@@ -261,7 +265,7 @@ async fn xml_names_attributes_and_wrapping_follow_the_spec() {
     // Read by the `xml` objects' names: an attribute, a renamed element, wrapped and unwrapped arrays.
     let (status, content_type, body) = send_accepting("application/xml", "application/json", XML_PET, "/xmlpets").await;
     assert_eq!((status, content_type.as_deref()), (StatusCode::OK, Some("application/json")));
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({"id": 7, "name": "Rex", "tags": ["a", "b"], "photos": ["p1", "p2"]}));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({"code": "X", "id": 7, "name": "Rex", "tags": ["a", "b"], "photos": ["p1", "p2"]}));
     // `Accept` asks for XML: written with the same names.
     let (status, content_type, body) = send_accepting("application/xml", "text/html, application/xml;q=0.9, application/json;q=0.5", XML_PET, "/xmlpets").await;
     assert_eq!((status, content_type.as_deref(), body.as_str()), (StatusCode::OK, Some("application/xml"), XML_PET));
@@ -461,7 +465,7 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // XML with the spec's names both ways: sent, and read back from an XML-only response.
-    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { id: None, name: "P".into(), tags: None, photos: None, parent: None, counts: None })), counts: Some([("a".to_string(), vec![1, 2]), ("b".to_string(), vec![3])].into_iter().collect()) };
+    let pet = XmlPet { code: None, id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { code: None, id: None, name: "P".into(), tags: None, photos: None, parent: None, counts: None })), counts: Some([("a".to_string(), vec![1, 2]), ("b".to_string(), vec![3])].into_iter().collect()) };
     let CreateXmlPetResponse::Ok(back) = client().default().create_xml_pet(CreateXmlPetRequest { body: pet.clone() }).await.unwrap();
     assert_eq!(back, pet);
     let OneXmlPetResponse::Ok(one) = client().default().one_xml_pet(OneXmlPetRequest {}).await.unwrap();

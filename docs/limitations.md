@@ -5,7 +5,7 @@ crabspec is **v0.6 and experimental**. Expect breaking changes. A spec that brea
 ## Not supported yet
 
 - **Other request bodies**: plain text, binary and other media types arrive as raw `Bytes` (when the spec lists only them) or are answered with `415` beside a structured body (`media-type-ignored`). Form, multipart and XML bodies are typed, but read whole, up to axum's `DefaultBodyLimit`: uploads aren't streamed.
-- **XML** follows the spec's `xml` objects' `name`, `attribute` and `wrapped` (and items' `name`); `prefix` and `namespace` aren't written (namespaces are ignored when reading). Reading is lenient: arrays are accepted wrapped or not, and a property may come from an attribute, so one empty element for an array of objects reads as an empty array, not `[{}]`.
+- **XML** follows the spec's `xml` objects (`name`, `attribute`, `wrapped`, `prefix`, `namespace`, and items' `name`). Reading matches local names and ignores namespaces, and is lenient: an unwrapped array also accepts a wrapping element, and a property may come from an attribute of its name.
 - **Non-JSON responses**: server-sent events and files take a raw `axum::body::Body` (axum's `Sse` builds an event stream); the events' data isn't typed from the spec. The client reads events as they arrive, and other bodies whole.
 
 ## Mapped loosely
