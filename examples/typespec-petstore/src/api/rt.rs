@@ -3841,6 +3841,11 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
         if used[i] || object.contains_key(&child.name) {
             continue;
         }
+        // A nil element for a nullable array value: the value is `null`.
+        if xml_nil(child) && matches!(other, Some(XmlShape::Nullable(XmlShape::Array { .. }))) && !index.contains_key(child.name.as_str()) {
+            object.insert(child.name.clone(), Value::Null);
+            continue;
+        }
         // Extra properties typed as arrays are written as repeated elements: each is an item.
         let shape = match other {
             Some(XmlShape::Array { item, .. }) | Some(XmlShape::Nullable(XmlShape::Array { item, .. })) => *item,
