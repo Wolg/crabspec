@@ -268,6 +268,10 @@ async fn xml_names_attributes_and_wrapping_follow_the_spec() {
     // JSON refused outright (`q=0`) wins over a wildcard.
     let (_, content_type, _) = send_accepting("application/xml", "application/json;q=0, application/xml;q=0.8, */*", XML_PET, "/xmlpets").await;
     assert_eq!(content_type.as_deref(), Some("application/xml"));
+    // Many repeated unknown elements: one flat array, not a nesting that grows with each.
+    let many: String = (0..5000).map(|_| "<x>1</x>").collect();
+    let (status, _, _) = send_accepting("application/xml", "application/json", &format!("<pet><petName>a</petName>{many}</pet>"), "/xmlpets").await;
+    assert_eq!(status, StatusCode::OK);
     // Validation uses the property's name, not the element's.
     let (status, _, body) = send_accepting("application/xml", "application/json", "<pet><petName>a-much-too-long-name</petName></pet>", "/xmlpets").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

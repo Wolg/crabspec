@@ -3834,22 +3834,21 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
         }
     }
     // Other elements and attributes: extra properties (a closed object then rejects them).
+    // Repeated elements of one name become one flat array, in order.
+    let mut extra: Vec<(&str, Vec<Value>)> = Vec::new();
     for (i, child) in element.children.iter().enumerate() {
-        if used[i] {
+        if used[i] || object.contains_key(&child.name) {
             continue;
         }
-        let inner = other.unwrap_or(&XmlShape::Any);
-        let value = xml_to_json(child, inner)?;
-        match object.get_mut(&child.name) {
-            Some(Value::Array(items)) if other.is_none() || matches!(inner, XmlShape::Any) => items.push(value),
-            Some(existing) => {
-                let first = existing.take();
-                *existing = Value::Array(vec![first, value]);
-            }
-            None => {
-                object.insert(child.name.clone(), value);
-            }
+        let value = xml_to_json(child, other.unwrap_or(&XmlShape::Any))?;
+        match extra.iter_mut().find(|(name, _)| *name == child.name) {
+            Some((_, values)) => values.push(value),
+            None => extra.push((&child.name, vec![value])),
         }
+    }
+    for (name, mut values) in extra {
+        let value = if values.len() == 1 { values.pop().expect("one value") } else { Value::Array(values) };
+        object.insert(name.to_string(), value);
     }
     for (key, value) in &element.attributes {
         if key == "nil" || fields.iter().any(|f| f.xml == key) {
