@@ -661,6 +661,8 @@ pub struct RequestBody {
     /// The XML media type the spec names (`text/xml`, `application/atom+xml`), which the
     /// client sends.
     pub xml_media: Option<String>,
+    /// The body schema's own `xml` object (root name, array items' name).
+    pub xml: XmlInfo,
     pub required: bool,
     /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
     /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.
@@ -695,6 +697,8 @@ pub struct Response {
     /// The XML media type the spec lists with the body's schema: the body is written in XML
     /// (always without JSON, else when the request's `Accept` prefers it).
     pub xml_media: Option<String>,
+    /// The body schema's own `xml` object.
+    pub xml: XmlInfo,
     pub headers: Vec<ResponseHeader>,
     pub doc: Option<String>,
 }

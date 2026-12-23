@@ -378,7 +378,9 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let api = lower_spec(spec, options.format_types);
     let client = options.client || options.client_only;
     let forms = uses_forms(&api);
-    let upload = if forms || uses_files(&api) {
+    let xml = uses_xml(&api);
+    // The server's forms runtime (for XML too) reads files.
+    let upload = if forms || uses_files(&api) || (xml && !options.client_only) {
         // `Bytes` is axum's re-export with the server, the `bytes` crate without.
         let bytes = if options.client_only {
             "bytes"
@@ -390,7 +392,6 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     } else {
         String::new()
     };
-    let xml = uses_xml(&api);
     let forms_server = if (forms || xml) && !options.client_only {
         RUNTIME_FORMS_SERVER
     } else {

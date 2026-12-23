@@ -3779,7 +3779,8 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
             Some((item, item_name, wrapped)) => {
                 let item_name = item_name.unwrap_or(field.xml);
                 // Wrapped: one element named after the property, holding the items.
-                let wrapper = element.children.iter().position(|c| c.name == field.xml && (wrapped || item_name != field.xml || xml_looks_wrapped(c, item)));
+                // Each element is read once, for the first property that claims it.
+                let wrapper = element.children.iter().enumerate().position(|(i, c)| !used[i] && c.name == field.xml && (wrapped || item_name != field.xml || xml_looks_wrapped(c, item)));
                 match wrapper {
                     Some(i) if xml_nil(&element.children[i]) => {
                         used[i] = true;
@@ -3791,7 +3792,7 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
                         Some(Value::Array(items.into_iter().map(|e| xml_to_json(e, item)).collect::<Result<_, _>>()?))
                     }
                     None => {
-                        let items: Vec<usize> = element.children.iter().enumerate().filter(|(_, c)| c.name == item_name).map(|(i, _)| i).collect();
+                        let items: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == item_name).map(|(i, _)| i).collect();
                         if items.is_empty() {
                             None
                         } else {
@@ -3802,7 +3803,7 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
                 }
             }
             None => {
-                let found: Vec<usize> = element.children.iter().enumerate().filter(|(_, c)| c.name == field.xml).map(|(i, _)| i).collect();
+                let found: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == field.xml).map(|(i, _)| i).collect();
                 found.iter().for_each(|i| used[*i] = true);
                 match found.as_slice() {
                     // Leniently, an attribute of that name (`<owner name="Ann">`).
@@ -4552,9 +4553,15 @@ pub fn wants_xml() -> bool {
 
 /// An XML response, its body checked like a JSON one when the router validates responses.
 #[doc(hidden)]
-pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
     // The checks (and the 500 they may cause) are those of a JSON body.
-    validate_response(body, None, check);
+    validate_response(body, plan, check);
+    xml_plain(status, body, shape, root, content_type)
+}
+
+/// An XML response, unchecked (typed formats, written through `rt::Ser`).
+#[doc(hidden)]
+pub fn xml_plain<T: Serialize + ?Sized>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str) -> Response {
     match serde_json::to_value(body) {
         Ok(value) => {
             let mut response = Response::new(Body::from(json_to_xml(&value, shape, root)));

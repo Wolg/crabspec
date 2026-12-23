@@ -406,8 +406,8 @@ fn operation(
             // XML in the media type the spec names, with the names of its `xml` objects.
             let (statics, media) = if encode == "xml" {
                 let media = b.xml_media.clone().unwrap_or_else(|| "application/xml".into());
-                let (statics, root) = crate::emit_server::xml_shapes(ty, models);
-                let root_name = crate::emit_server::xml_root(ty, models);
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &b.xml, models);
+                let root_name = crate::emit_server::xml_root(ty, &b.xml, models);
                 (statics, quote!(, &#root, #root_name, #media))
             } else {
                 (quote!(), quote!())
@@ -605,10 +605,14 @@ fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -
     let variant = ident(&r.variant);
     let body = r.body.as_ref().map(|b| match b {
         BodyKind::Json(ty) => match wire_tokens(ty, models) {
+            Some(wire) if r.xml_media.is_some() => {
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &r.xml, models);
+                quote!({ #statics json_or_xml::<rt::De<#wire>>(&response, &#root)?.0 })
+            }
             Some(wire) => quote!(json::<rt::De<#wire>>(&response)?.0),
             // In XML or JSON, as the response's `Content-Type` says.
             None if r.xml_media.is_some() => {
-                let (statics, root) = crate::emit_server::xml_shapes(ty, models);
+                let (statics, root) = crate::emit_server::xml_shapes(ty, &r.xml, models);
                 let ty = ty_tokens(ty, &models_prefix());
                 quote!({ #statics json_or_xml::<#ty>(&response, &#root)? })
             }

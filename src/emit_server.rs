@@ -480,6 +480,13 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
             // Typed formats (`--format-types`) are written through `rt::Wire`; their root
             // constraints (`minItems`, ...) are checked when the router validates responses.
+            // In XML when the spec lists only XML (typed formats written through `rt::Ser`).
+            Some(wire) if r.xml_media.is_some() && !r.json => {
+                let (statics, root) = xml_shapes(ty, &r.xml, models);
+                let root_name = xml_root(ty, &r.xml, models);
+                let media = r.xml_media.clone().expect("checked");
+                quote!({ #statics rt::xml_plain(#status, &rt::Ser::<#wire>::new(&body), &#root, #root_name, #media) })
+            }
             Some(wire) => match root_checks(ty, &r.constraints, models) {
                 Some((checks, _)) if !checks.is_empty() => {
                     let check = response_check(ty, &r.constraints, models);
@@ -499,9 +506,9 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
                 let json = quote!(rt::json_checked(#status, &body, #plan, #check));
                 match &r.xml_media {
                     Some(media) => {
-                        let (statics, root) = xml_shapes(ty, models);
-                        let root_name = xml_root(ty, models);
-                        let xml = quote!(rt::xml_checked(#status, &body, &#root, #root_name, #media, #check));
+                        let (statics, root) = xml_shapes(ty, &r.xml, models);
+                        let root_name = xml_root(ty, &r.xml, models);
+                        let xml = quote!(rt::xml_checked(#status, &body, #plan, &#root, #root_name, #media, #check));
                         if r.json {
                             quote!({ #statics if rt::wants_xml() { #xml } else { #json } })
                         } else {
@@ -885,7 +892,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             let form = if b.media.form { quote!(Some(&#root)) } else { quote!(None) };
             let multipart = if b.media.multipart { quote!(Some(&#root)) } else { quote!(None) };
             let (xml_statics, xml) = if b.media.xml {
-                let (statics, root) = xml_shapes(ty, models);
+                let (statics, root) = xml_shapes(ty, &b.xml, models);
                 (statics, quote!(Some(&#root)))
             } else {
                 (quote!(), quote!(None))
@@ -1066,7 +1073,11 @@ fn challenges(security: &OperationSecurity, schemes: &[SecurityScheme]) -> Vec<S
 
 /// `static`s describing how a value is written in XML (see `rt::XmlShape`), with the names
 /// of the spec's `xml` objects: one per struct the type reaches. Returns them and the root's.
-pub(crate) fn xml_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2::Ident) {
+pub(crate) fn xml_shapes(
+    ty: &Ty,
+    root_xml: &XmlInfo,
+    models: &Models,
+) -> (TokenStream, proc_macro2::Ident) {
     type Names = indexmap::IndexMap<String, proc_macro2::Ident>;
 
     fn reference(ty: &Ty, models: &Models, names: &mut Names) -> TokenStream {
@@ -1124,8 +1135,16 @@ pub(crate) fn xml_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2:
                             let xml_name = f.xml.name.clone().unwrap_or_else(|| f.wire.clone());
                             let attribute = f.xml.attribute;
                             let required = f.required;
-                            let inner = value(&f.ty, Some(&f.xml), models, names);
-                            let shape = if f.nullable { quote!(&rt::XmlShape::Nullable(&#inner)) } else { quote!(&#inner) };
+                            // A struct goes through its static (recursive models end there);
+                            // anything else carries the property's `xml` object (arrays).
+                            let inner = match resolve(&f.ty, models) {
+                                Ty::Named(n) if matches!(models.get(n).map(|m| &m.kind), Some(ModelKind::Struct { .. } | ModelKind::Newtype(_))) => reference(&f.ty, models, names),
+                                _ => {
+                                    let v = value(&f.ty, Some(&f.xml), models, names);
+                                    quote!(&#v)
+                                }
+                            };
+                            let shape = if f.nullable { quote!(&rt::XmlShape::Nullable(#inner)) } else { inner };
                             quote!(rt::XmlField { wire: #wire, xml: #xml_name, attribute: #attribute, required: #required, shape: #shape })
                         })
                         .collect();
@@ -1152,7 +1171,7 @@ pub(crate) fn xml_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2:
     }
 
     let mut names = Names::new();
-    let root_value = value(ty, None, models, &mut names);
+    let root_value = value(ty, Some(root_xml), models, &mut names);
     let root = format_ident!("__XML");
     let mut statics = vec![quote!(static #root: rt::XmlShape = #root_value;)];
     let mut done = 0;
@@ -1170,7 +1189,10 @@ pub(crate) fn xml_shapes(ty: &Ty, models: &Models) -> (TokenStream, proc_macro2:
 
 /// The root element's name for an XML body of type `ty`: its model's `xml.name`, else the
 /// model's name; `root` for anything else.
-pub(crate) fn xml_root(ty: &Ty, models: &Models) -> String {
+pub(crate) fn xml_root(ty: &Ty, root_xml: &XmlInfo, models: &Models) -> String {
+    if let Some(name) = &root_xml.name {
+        return name.clone();
+    }
     match resolve(ty, models) {
         Ty::Named(name) => models
             .get(name)

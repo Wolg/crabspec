@@ -68,6 +68,18 @@ paths:
           content:
             application/xml:
               schema: {$ref: "#/components/schemas/XmlPet"}
+  /xmlpets/names:
+    get:
+      operationId: xmlPetNames
+      responses:
+        "200":
+          description: Names, in XML only.
+          content:
+            application/xml:
+              schema:
+                type: array
+                xml: {name: names}
+                items: {type: string, xml: {name: "n"}}
   /login:
     post:
       operationId: login
@@ -159,6 +171,7 @@ components:
         photos:
           type: array
           items: {type: string, xml: {name: photo}}
+        parent: {$ref: "#/components/schemas/XmlPet"}
     Owner:
       type: object
       properties:

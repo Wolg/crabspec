@@ -117,7 +117,12 @@ impl DefaultApi for App {
     }
 
     async fn one_xml_pet(&self, _: Ctx, _: OneXmlPetRequest) -> Result<OneXmlPetResponse, rt::Error> {
-        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]) }))
+        let parent = XmlPet { id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None };
+        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)) }))
+    }
+
+    async fn xml_pet_names(&self, _: Ctx, _: XmlPetNamesRequest) -> Result<XmlPetNamesResponse, rt::Error> {
+        Ok(XmlPetNamesResponse::ok(vec!["a".into(), "b".into()]))
     }
 
     async fn login(&self, _: Ctx, request: LoginRequest) -> Result<LoginResponse, rt::Error> {
@@ -269,7 +274,14 @@ async fn xml_names_attributes_and_wrapping_follow_the_spec() {
     let response = router(Arc::new(App)).oneshot(request).await.unwrap();
     assert_eq!(response.headers()["content-type"], "application/xml");
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert!(String::from_utf8_lossy(&bytes).contains("<petName>Rex &amp; Co</petName>"));
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(text.contains("<petName>Rex &amp; Co</petName>"), "{text}");
+    // A recursive property is an element of the same shape.
+    assert!(text.contains(r#"<parent id="1"><petName>Mum</petName></parent>"#), "{text}");
+    // A root array: named after the schema's `xml.name`, items after the items'.
+    let response = router(Arc::new(App)).oneshot(Request::get("/xmlpets/names").body(Body::empty()).unwrap()).await.unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&bytes).ends_with(r#"<names xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><n>a</n><n>b</n></names>"#), "{}", String::from_utf8_lossy(&bytes));
 }
 
 #[tokio::test]
@@ -442,11 +454,14 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // XML with the spec's names both ways: sent, and read back from an XML-only response.
-    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]) };
+    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { id: None, name: "P".into(), tags: None, photos: None, parent: None })) };
     let CreateXmlPetResponse::Ok(back) = client().default().create_xml_pet(CreateXmlPetRequest { body: pet.clone() }).await.unwrap();
     assert_eq!(back, pet);
     let OneXmlPetResponse::Ok(one) = client().default().one_xml_pet(OneXmlPetRequest {}).await.unwrap();
     assert_eq!((one.id, one.name.as_str(), one.tags.as_deref().map(<[String]>::len)), (Some(7), "Rex & Co", Some(2)));
+    assert_eq!(one.parent.map(|p| p.name), Some("Mum".to_string()));
+    let XmlPetNamesResponse::Ok(names) = client().default().xml_pet_names(XmlPetNamesRequest {}).await.unwrap();
+    assert_eq!(names, ["a", "b"]);
 
     // An XML-only operation is called with XML.
     let one = Pet { name: "A&B <c>".into(), age: 1, weight: Some(2.5), vaccinated: Some(true), tags: Some(vec!["x".into(), "y".into()]), nickname: Presence::Absent, ids: Some(vec![Some(1), None, Some(2)]), owner: Some(Owner { name: Some("Ann".into()), phone: None }), scores: None, visits: Some(vec![Visit { day: 3 }]) };

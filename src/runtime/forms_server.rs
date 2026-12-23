@@ -576,9 +576,15 @@ pub fn wants_xml() -> bool {
 
 /// An XML response, its body checked like a JSON one when the router validates responses.
 #[doc(hidden)]
-pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
+pub fn xml_checked<T: Serialize + Validate>(status: StatusCode, body: &T, plan: Option<&'static UniquePlan>, shape: &'static XmlShape, root: &str, content_type: &'static str, check: impl FnOnce(&T, &mut Vec<ValidationError>)) -> Response {
     // The checks (and the 500 they may cause) are those of a JSON body.
-    validate_response(body, None, check);
+    validate_response(body, plan, check);
+    xml_plain(status, body, shape, root, content_type)
+}
+
+/// An XML response, unchecked (typed formats, written through `rt::Ser`).
+#[doc(hidden)]
+pub fn xml_plain<T: Serialize + ?Sized>(status: StatusCode, body: &T, shape: &'static XmlShape, root: &str, content_type: &'static str) -> Response {
     match serde_json::to_value(body) {
         Ok(value) => {
             let mut response = Response::new(Body::from(json_to_xml(&value, shape, root)));

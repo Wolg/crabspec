@@ -330,7 +330,8 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
             Some((item, item_name, wrapped)) => {
                 let item_name = item_name.unwrap_or(field.xml);
                 // Wrapped: one element named after the property, holding the items.
-                let wrapper = element.children.iter().position(|c| c.name == field.xml && (wrapped || item_name != field.xml || xml_looks_wrapped(c, item)));
+                // Each element is read once, for the first property that claims it.
+                let wrapper = element.children.iter().enumerate().position(|(i, c)| !used[i] && c.name == field.xml && (wrapped || item_name != field.xml || xml_looks_wrapped(c, item)));
                 match wrapper {
                     Some(i) if xml_nil(&element.children[i]) => {
                         used[i] = true;
@@ -342,7 +343,7 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
                         Some(Value::Array(items.into_iter().map(|e| xml_to_json(e, item)).collect::<Result<_, _>>()?))
                     }
                     None => {
-                        let items: Vec<usize> = element.children.iter().enumerate().filter(|(_, c)| c.name == item_name).map(|(i, _)| i).collect();
+                        let items: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == item_name).map(|(i, _)| i).collect();
                         if items.is_empty() {
                             None
                         } else {
@@ -353,7 +354,7 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
                 }
             }
             None => {
-                let found: Vec<usize> = element.children.iter().enumerate().filter(|(_, c)| c.name == field.xml).map(|(i, _)| i).collect();
+                let found: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == field.xml).map(|(i, _)| i).collect();
                 found.iter().for_each(|i| used[*i] = true);
                 match found.as_slice() {
                     // Leniently, an attribute of that name (`<owner name="Ann">`).

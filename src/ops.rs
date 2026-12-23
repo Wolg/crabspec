@@ -504,6 +504,7 @@ fn lower_body(
     let mut constraints = Constraints::default();
     let mut media = BodyMedia::default();
     let mut xml_media: Option<String> = None;
+    let mut xml = XmlInfo::default();
     let empty = serde_json::Map::new();
     let content = body
         .get("content")
@@ -527,6 +528,7 @@ fn lower_body(
                 .unwrap_or_else(|| format!("{type_prefix}Body"));
             let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Write);
             constraints = c;
+            xml = l.xml_info(&schema, true);
             // A multipart `encoding` with a file's content type (`*/*`, `image/png`; not JSON or
             // text) makes the property a file, whatever its schema says (TypeSpec writes
             // `HttpPart<File>` as `{}` with `contentType: '*/*'`).
@@ -617,6 +619,7 @@ fn lower_body(
         kind,
         media,
         xml_media,
+        xml,
         required,
         constraints,
     }
@@ -659,6 +662,7 @@ fn lower_responses(
         let variant = unique(&status_variant(key), &mut variants);
 
         let mut constraints = Constraints::default();
+        let mut xml = XmlInfo::default();
         let content_map = response.get("content").and_then(Value::as_object);
         // An XML representation: alone, or beside JSON with the same schema.
         let xml_entry = content_map.and_then(|c| {
@@ -688,6 +692,7 @@ fn lower_responses(
                         .unwrap_or_else(|| format!("{type_prefix}{variant}Body"));
                     let (ty, _, c) = l.ty_of(&schema, &ptr, &name, Dir::Read);
                     constraints = c;
+                    xml = l.xml_info(&schema, true);
                     BodyKind::Json(ty)
                 } else {
                     BodyKind::Raw(media.clone())
@@ -752,6 +757,7 @@ fn lower_responses(
             constraints,
             json,
             xml_media,
+            xml,
             headers,
             doc: str_field(response, "description").map(str::to_string),
         });
@@ -768,6 +774,7 @@ fn lower_responses(
             constraints: Constraints::default(),
             json: false,
             xml_media: None,
+            xml: XmlInfo::default(),
             headers: Vec::new(),
             doc: Some("The spec describes no responses: any status, any body.".into()),
         });

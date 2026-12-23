@@ -710,7 +710,7 @@ impl<'a> Lowerer<'a> {
                 boxed: false,
                 constraints,
                 default: schema.get("default").cloned(),
-                xml: self.xml_info(&schema),
+                xml: self.xml_info(&schema, false),
             });
         }
         let (additional, additional_constraints) = match additional {
@@ -758,8 +758,10 @@ impl<'a> Lowerer<'a> {
             >= 2
     }
 
-    /// A property's `xml` object (followed through a `$ref`), and its array items' element name.
-    fn xml_info(&self, schema: &Value) -> XmlInfo {
+    /// A schema's `xml` object, and its array items' element name. For a body's root
+    /// (`follow`), a `$ref`'d schema's own `xml` counts; for a property it doesn't (a
+    /// referenced model's name names its items and roots, not the property's element).
+    pub fn xml_info(&self, schema: &Value, follow: bool) -> XmlInfo {
         let resolved = |s: &Value| -> Value {
             match get_ref(s).and_then(ref_pointer) {
                 Some(target) => self.resolve(target).clone(),
@@ -769,7 +771,11 @@ impl<'a> Lowerer<'a> {
         let own = schema
             .get("xml")
             .cloned()
-            .or_else(|| resolved(schema).get("xml").cloned())
+            .or_else(|| {
+                follow
+                    .then(|| resolved(schema).get("xml").cloned())
+                    .flatten()
+            })
             .unwrap_or(Value::Null);
         let items = resolved(schema).get("items").map(&resolved);
         XmlInfo {
