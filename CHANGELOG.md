@@ -6,7 +6,7 @@
 - XML is written with the spec's `xml.prefix` and `xml.namespace`, on the root element (from the body schema) and on properties (`<c:code xmlns:c="urn:code">`), including prefixed attributes. Reading still matches local names.
 
 ### Changed
-- CI: the fixture crates build under `target/` (`CRABSPEC_FIXTURE_DIR`), so the cache keeps their dependencies; the Intel macOS release binary is cross-compiled on Apple silicon instead of waiting for an Intel runner.
+- CI: the fixture crates build in a directory the cache keeps (`CRABSPEC_FIXTURE_DIR`), so their dependencies don't recompile on every run; the Intel macOS release binary is cross-compiled on Apple silicon instead of waiting for an Intel runner.
 
 ### Fixed
 - Documentation: one empty element of an unwrapped XML array of objects reads as one empty object (`[{}]`); only a `wrapped: true` array's empty wrapper is an empty array.
