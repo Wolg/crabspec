@@ -375,6 +375,15 @@ fn unions_and_extra_keys() {
 }
 
 #[tokio::test]
+async fn typed_formats_in_xml() {
+    let id = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    let (status, headers, body) = send("POST", "/ids", &[("accept", "application/xml")], Some(&format!("[\"{id}\"]"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(headers.iter().any(|(k, v)| k == "content-type" && v == "application/xml"), "{headers:?}");
+    assert!(body.contains(&format!("<item>{id}</item>")), "{body}");
+}
+
+#[tokio::test]
 async fn root_bodies_are_typed() {
     // A root array's items are parsed by their type (a `String` root body isn't validated:
     // constraints on a body's root schema aren't enforced).

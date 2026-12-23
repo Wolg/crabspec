@@ -480,23 +480,33 @@ fn response_arm(op: &Operation, r: &Response, models: &Models) -> TokenStream {
         Some(BodyKind::Json(ty)) => match wire_tokens(ty, models) {
             // Typed formats (`--format-types`) are written through `rt::Wire`; their root
             // constraints (`minItems`, ...) are checked when the router validates responses.
-            // In XML when the spec lists only XML (typed formats written through `rt::Ser`).
-            Some(wire) if r.xml_media.is_some() && !r.json => {
-                let (statics, root) = xml_shapes(ty, &r.xml, models);
-                let root_name = xml_root(ty, &r.xml, models);
-                let media = r.xml_media.clone().expect("checked");
-                quote!({ #statics rt::xml_plain(#status, &rt::Ser::<#wire>::new(&body), &#root, #root_name, #media) })
+            // Typed formats (`--format-types`) are written through `rt::Ser`, in JSON or XML;
+            // their root constraints (`minItems`, ...) are checked when the router validates
+            // responses.
+            Some(wire) => {
+                let check = match root_checks(ty, &r.constraints, models) {
+                    Some((checks, _)) if !checks.is_empty() => {
+                        let check = response_check(ty, &r.constraints, models);
+                        quote!(rt::check_response(&body, #check);)
+                    }
+                    _ => quote!(),
+                };
+                let json = quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body)));
+                let written = match &r.xml_media {
+                    Some(media) => {
+                        let (statics, root) = xml_shapes(ty, &r.xml, models);
+                        let root_name = xml_root(ty, &r.xml, models);
+                        let xml = quote!(rt::xml_plain(#status, &rt::Ser::<#wire>::new(&body), &#root, #root_name, #media));
+                        if r.json {
+                            quote!({ #statics if rt::wants_xml() { #xml } else { #json } })
+                        } else {
+                            quote!({ #statics #xml })
+                        }
+                    }
+                    None => json,
+                };
+                quote!({ #check #written })
             }
-            Some(wire) => match root_checks(ty, &r.constraints, models) {
-                Some((checks, _)) if !checks.is_empty() => {
-                    let check = response_check(ty, &r.constraints, models);
-                    quote!({
-                        rt::check_response(&body, #check);
-                        rt::json(#status, &rt::Ser::<#wire>::new(&body))
-                    })
-                }
-                _ => quote!(rt::json(#status, &rt::Ser::<#wire>::new(&body))),
-            },
             // Checked against the schema when the router validates responses.
             None => {
                 let check = response_check(ty, &r.constraints, models);
