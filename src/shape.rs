@@ -51,6 +51,8 @@ pub(crate) fn body_ty(body: &RequestBody) -> TokenStream {
             }
         }
         BodyKind::Raw(_) => quote!(Bytes),
+        BodyKind::Text(_) if body.required => quote!(String),
+        BodyKind::Text(_) => quote!(Option<String>),
     }
 }
 

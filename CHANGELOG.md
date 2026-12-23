@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+This is a minor release: text bodies change type, and servers reject text requests with another `Content-Type`. See [Upgrading to 0.7.0](docs/implementing.md#upgrading-to-070-text-bodies-are-strings).
+
+### Changed
+- `text/*` request and response bodies (`text/plain`, `text/csv`, `text/html`; not XML or event streams) are `String`s on server and client instead of raw bytes. Requests need the spec's `Content-Type` (`415`), UTF-8 (`400`), and pass a string schema's `minLength`, `maxLength`, `pattern` and format (`422`).
+
 ### Added
 - `crabspec new <spec> <dir>`: a server crate that runs at once: `Cargo.toml` with exactly the dependencies the generated code needs, the API in `src/api`, handler stubs in `src/handlers` and a `main.rs`; `cargo run` serves every route (stubs answer 501, protected routes 401 until `impl Security` is written; requests are already checked).
 - ROADMAP.md: what comes next, and the criteria for 1.0. README and Limitations no longer say "expect breaking changes": they come only in minor releases.

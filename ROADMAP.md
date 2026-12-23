@@ -4,7 +4,6 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 
 ## Next (0.7)
 
-- **Typed text and binary bodies**: `text/plain` as `String`, `application/octet-stream` as `Bytes` with the spec's length limits, on both sides.
 - **Streaming uploads**: multipart files read as a stream instead of whole, for large uploads.
 - **Typed server-sent events on the server**: an `Sse` helper whose events carry the spec's schema, matching the client's `<method>_events`.
 - **Schema keywords still reported, not enforced**: `not`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `if`/`then`/`else`, in order of how often the [corpus](corpus/STATS.md) uses them.
