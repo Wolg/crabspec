@@ -26,7 +26,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # The fixture tests' generated crates build outside the workspace (they aren't members),
+      # in a directory the cache keeps, so their dependencies don't recompile on every run.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ${{ runner.temp }}/fixture-crates/target
 
       # Only crabspec's own sources: generated code is formatted by prettyplease and checked
       # by `examples_are_up_to_date` instead.
@@ -43,6 +47,8 @@ jobs:
       # Includes the fixture tests, which generate a crate per spec and run clippy on it with
       # -D warnings, and the check that the examples' generated code is up to date.
       - name: Tests
+        env:
+          CRABSPEC_FIXTURE_DIR: ${{ runner.temp }}/fixture-crates
         run: cargo test --workspace
 
   # The Laravel for Rust example builds on its own (it's outside the workspace, with a large

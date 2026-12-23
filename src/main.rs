@@ -17,7 +17,7 @@ use cli::paths::{self, Anchor, shell_quote};
 #[command(
     name = "crabspec",
     version,
-    about = "OpenAPI / TypeSpec in, fast idiomatic Axum out",
+    about = "OpenAPI, Swagger 2.0 or TypeSpec in: a validating Axum server and a typed reqwest client out",
     after_help = "Exit codes: 0 ok, 1 stale (--check), 2 usage, 3 rejected by --strict, 4 invalid input, 5 I/O or internal error."
 )]
 struct Cli {

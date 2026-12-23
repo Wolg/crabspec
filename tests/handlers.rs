@@ -32,7 +32,10 @@ fn memory_files() -> Vec<(String, String)> {
 #[test]
 fn generated_handlers_compile_and_behave() {
     let spec = fixture("todos.yaml");
-    let work = std::env::temp_dir().join("crabspec-fixture-crates");
+    let work = std::env::var_os("CRABSPEC_FIXTURE_DIR").map_or_else(
+        || std::env::temp_dir().join("crabspec-fixture-crates"),
+        std::path::PathBuf::from,
+    );
     let out = work.join("todos-memory");
     let _ = std::fs::remove_dir_all(out.join("src"));
     let _ = std::fs::remove_dir_all(out.join("tests"));

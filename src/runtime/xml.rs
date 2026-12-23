@@ -26,9 +26,22 @@ pub enum XmlShape {
 pub struct XmlField {
     pub wire: &'static str,
     pub xml: &'static str,
+    /// Written as `prefix:name`, declaring `namespace` (reading matches local names).
+    pub prefix: Option<&'static str>,
+    pub namespace: Option<&'static str>,
     pub attribute: bool,
     pub required: bool,
     pub shape: &'static XmlShape,
+}
+
+/// The root element of an XML body: its name, and the `prefix` and `namespace` it is
+/// written with.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct XmlRoot {
+    pub name: &'static str,
+    pub prefix: Option<&'static str>,
+    pub namespace: Option<&'static str>,
 }
 
 /// An XML element: its name (without a namespace prefix), attributes, children and text.
@@ -460,47 +473,103 @@ fn xml_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// A JSON value as an XML document whose root element is `root`, written as `shape` says.
+/// A JSON value as an XML document with the root element `root`, written as `shape` says.
 #[doc(hidden)]
-pub fn json_to_xml(value: &serde_json::Value, shape: &'static XmlShape, root: &str) -> String {
+pub fn json_to_xml(value: &serde_json::Value, shape: &'static XmlShape, root: &XmlRoot) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-    xml_write(&xml_name(root), value, shape, true, &mut out);
+    let name = XmlName { local: root.name, prefix: root.prefix, namespace: root.namespace };
+    xml_write(&name, &[], value, shape, true, &mut out);
     out
 }
 
-/// One element. The root declares the `xsi` namespace that `xsi:nil` uses.
-fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, root: bool, out: &mut String) {
+/// An element's or attribute's name as the spec gives it.
+#[derive(Clone, Copy)]
+struct XmlName<'a> {
+    local: &'a str,
+    prefix: Option<&'a str>,
+    namespace: Option<&'a str>,
+}
+
+impl XmlName<'_> {
+    fn plain(local: &str) -> XmlName<'_> {
+        XmlName { local, prefix: None, namespace: None }
+    }
+}
+
+/// The opening tag's pieces for `name` in a scope where `bound` prefixes are declared: the
+/// written name, and a declaration to add (once per tag, tracked in `declared`). A prefix with
+/// no namespace and no binding in scope is dropped, so the name never refers to an undeclared
+/// prefix.
+fn xml_resolve(name: &XmlName<'_>, bound: &[String], declared: &mut Vec<String>) -> (String, String) {
+    let local = xml_name(name.local);
+    match (name.prefix.map(xml_name), name.namespace) {
+        (Some(prefix), Some(namespace)) => {
+            let qualified = format!("{prefix}:{local}");
+            if declared.contains(&prefix) {
+                return (qualified, String::new());
+            }
+            declared.push(prefix.clone());
+            let mut uri = String::new();
+            xml_escape_into(namespace, &mut uri);
+            (qualified, format!(" xmlns:{prefix}=\"{uri}\""))
+        }
+        (Some(prefix), None) if bound.contains(&prefix) || declared.contains(&prefix) => (format!("{prefix}:{local}"), String::new()),
+        (None, Some(namespace)) => {
+            let mut uri = String::new();
+            xml_escape_into(namespace, &mut uri);
+            (local, format!(" xmlns=\"{uri}\""))
+        }
+        _ => (local, String::new()),
+    }
+}
+
+/// One element. `bound`: the prefixes declared by its ancestors. The root declares the `xsi`
+/// namespace that `xsi:nil` uses.
+fn xml_write(name: &XmlName<'_>, bound: &[String], value: &serde_json::Value, shape: &'static XmlShape, root: bool, out: &mut String) {
     use serde_json::Value;
     let shape = match shape {
         XmlShape::Nullable(inner) => *inner,
         shape => shape,
     };
-    let xsi = if root { " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"" } else { "" };
+    let mut declared: Vec<String> = Vec::new();
+    let (tag, decl) = xml_resolve(name, bound, &mut declared);
+    let xsi = if root && !declared.iter().any(|p| p == "xsi") && !bound.iter().any(|p| p == "xsi") {
+        // Recorded, so an attribute with the `xsi` prefix doesn't declare it again.
+        declared.push("xsi".to_string());
+        " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+    } else {
+        ""
+    };
     match value {
-        Value::Null => out.push_str(&format!("<{name}{xsi} xsi:nil=\"true\"/>")),
+        Value::Null => out.push_str(&format!("<{tag}{decl}{xsi} xsi:nil=\"true\"/>")),
         Value::Object(map) => {
             let (fields, other): (&[XmlField], &'static XmlShape) = match shape {
                 XmlShape::Object { fields, other } => (fields, other.unwrap_or(&XmlShape::Any)),
                 XmlShape::Map(inner) => (&[], *inner),
                 _ => (&[], &XmlShape::Any),
             };
-            out.push_str(&format!("<{name}{xsi}"));
+            out.push_str(&format!("<{tag}{decl}{xsi}"));
             for field in fields.iter().filter(|f| f.attribute) {
                 if let Some(v) = map.get(field.wire).filter(|v| !v.is_null()) {
-                    out.push_str(&format!(" {}=\"", xml_name(field.xml)));
+                    // An attribute without a prefix is in no namespace: a namespace alone is
+                    // ignored for it.
+                    let attribute = XmlName { local: field.xml, prefix: field.prefix, namespace: field.namespace.filter(|_| field.prefix.is_some()) };
+                    let (name, decl) = xml_resolve(&attribute, bound, &mut declared);
+                    out.push_str(&format!("{decl} {name}=\""));
                     xml_escape_into(&xml_text(v), out);
                     out.push('"');
                 }
             }
             out.push('>');
+            let scope: Vec<String> = bound.iter().cloned().chain(declared.iter().cloned()).collect();
             for (key, v) in map {
                 match fields.iter().find(|f| f.wire == key) {
                     Some(field) if field.attribute => {}
-                    Some(field) => xml_property(field.xml, v, field.shape, out),
-                    None => xml_property(key, v, other, out),
+                    Some(field) => xml_property(&XmlName { local: field.xml, prefix: field.prefix, namespace: field.namespace }, &scope, v, field.shape, out),
+                    None => xml_property(&XmlName::plain(key), &scope, v, other, out),
                 }
             }
-            out.push_str(&format!("</{name}>"));
+            out.push_str(&format!("</{tag}>"));
         }
         Value::Array(items) => {
             // A root (or nested) array: one element holding the items.
@@ -508,44 +577,51 @@ fn xml_write(name: &str, value: &serde_json::Value, shape: &'static XmlShape, ro
                 XmlShape::Array { item, item_name, .. } => (*item, item_name.unwrap_or("item")),
                 _ => (&XmlShape::Any, "item"),
             };
-            out.push_str(&format!("<{name}{xsi}>"));
+            out.push_str(&format!("<{tag}{decl}{xsi}>"));
+            let scope: Vec<String> = bound.iter().cloned().chain(declared.iter().cloned()).collect();
             for v in items {
-                xml_write(&xml_name(item_name), v, item, false, out);
+                xml_write(&XmlName::plain(item_name), &scope, v, item, false, out);
             }
-            out.push_str(&format!("</{name}>"));
+            out.push_str(&format!("</{tag}>"));
         }
         scalar => {
-            out.push_str(&format!("<{name}{xsi}>"));
+            out.push_str(&format!("<{tag}{decl}{xsi}>"));
             xml_escape_into(&xml_text(scalar), out);
-            out.push_str(&format!("</{name}>"));
+            out.push_str(&format!("</{tag}>"));
         }
     }
 }
 
-/// A property: an array as repeated elements, or inside one wrapping element.
-fn xml_property(name: &str, value: &serde_json::Value, shape: &'static XmlShape, out: &mut String) {
+/// A property: an array as repeated elements (each with the property's name), or inside one
+/// wrapping element.
+fn xml_property(name: &XmlName<'_>, bound: &[String], value: &serde_json::Value, shape: &'static XmlShape, out: &mut String) {
     let array = match shape {
         XmlShape::Array { item, item_name, wrapped } | XmlShape::Nullable(XmlShape::Array { item, item_name, wrapped }) => Some((*item, *item_name, *wrapped)),
         _ => None,
     };
     match (value, array) {
-        (serde_json::Value::Array(items), Some((item, item_name, wrapped))) => {
-            let item_name = xml_name(item_name.unwrap_or(name));
-            if wrapped {
-                out.push_str(&format!("<{}>", xml_name(name)));
-            }
+        (serde_json::Value::Array(items), Some((item, item_name, true))) => {
+            let mut declared = Vec::new();
+            let (tag, decl) = xml_resolve(name, bound, &mut declared);
+            out.push_str(&format!("<{tag}{decl}>"));
+            let scope: Vec<String> = bound.iter().cloned().chain(declared).collect();
+            let item_name = item_name.map_or(XmlName::plain(name.local), XmlName::plain);
             for v in items {
-                xml_write(&item_name, v, item, false, out);
+                xml_write(&item_name, &scope, v, item, false, out);
             }
-            if wrapped {
-                out.push_str(&format!("</{}>", xml_name(name)));
+            out.push_str(&format!("</{tag}>"));
+        }
+        (serde_json::Value::Array(items), Some((item, item_name, false))) => {
+            let item_name = item_name.map_or(*name, XmlName::plain);
+            for v in items {
+                xml_write(&item_name, bound, v, item, false, out);
             }
         }
         (serde_json::Value::Array(items), None) => {
             for v in items {
-                xml_write(&xml_name(name), v, &XmlShape::Any, false, out);
+                xml_write(name, bound, v, &XmlShape::Any, false, out);
             }
         }
-        (value, _) => xml_write(&xml_name(name), value, shape, false, out),
+        (value, _) => xml_write(name, bound, value, shape, false, out),
     }
 }

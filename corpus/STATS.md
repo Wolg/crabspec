@@ -1,22 +1,25 @@
 # Corpus statistics
 
-- Timeout per spec: 60 s; total run time: 135 s
+- crabspec: 0.6.1 (v0.6.1 branch)
+- Run: 2026-12-23
+- Timeout per spec: 60 s; total run time: 374 s
 
 ## Totals
 
-**1520 OpenAPI 3.x specs: 1520 generated, 0 rejected with an error message, 0 crashes, 0 timeouts.**
+**2529 specs: 2529 generated, 0 rejected with an error message, 0 crashes, 0 timeouts.**
+
+- OpenAPI 3.x: 1521 specs, 1521 generated, 0 rejected, 0 crashes, 0 timeouts.
+- Swagger 2.0: 1008 specs, 1008 generated, 0 rejected, 0 crashes, 0 timeouts.
 
 | status | count |
 |---|---|
-| ok | 1520 |
+| ok | 2529 |
 | rejected | 0 |
 | crash | 0 |
 | timeout | 0 |
-| download failed (not run) | 1 |
-| not supported (Swagger 2.0) (not run) | 1008 |
 
-Generated specs: 756 with warnings (42010 warnings total), 764 clean.
-Operations in generated specs: 102153.
+Generated specs: 783 with warnings (27183 warnings total), 1746 clean.
+Operations in generated specs: 123339.
 
 ## Rejection reasons (grouped)
 
@@ -29,4 +32,4 @@ None.
 
 ## Compile sample
 
-40 generated crates (seed 1, `compile_sample.py --n 40 --seed 1`), `cargo check` one at a time: **40 compile, 0 fail.**
+40 generated crates (seed 1, `compile_sample.py --n 40 --seed 1`; 12 of them from Swagger 2.0 specs), `cargo check` one at a time: **40 compile, 0 fail.**

@@ -780,6 +780,8 @@ impl<'a> Lowerer<'a> {
         let items = resolved(schema).get("items").map(&resolved);
         XmlInfo {
             name: str_field(&own, "name").map(str::to_string),
+            prefix: str_field(&own, "prefix").map(str::to_string),
+            namespace: str_field(&own, "namespace").map(str::to_string),
             attribute: bool_field(&own, "attribute"),
             wrapped: bool_field(&own, "wrapped"),
             item_name: items
