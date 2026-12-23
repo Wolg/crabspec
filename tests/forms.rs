@@ -265,6 +265,9 @@ async fn xml_names_attributes_and_wrapping_follow_the_spec() {
     // `Accept` asks for XML: written with the same names.
     let (status, content_type, body) = send_accepting("application/xml", "text/html, application/xml;q=0.9, application/json;q=0.5", XML_PET, "/xmlpets").await;
     assert_eq!((status, content_type.as_deref(), body.as_str()), (StatusCode::OK, Some("application/xml"), XML_PET));
+    // JSON refused outright (`q=0`) wins over a wildcard.
+    let (_, content_type, _) = send_accepting("application/xml", "application/json;q=0, application/xml;q=0.8, */*", XML_PET, "/xmlpets").await;
+    assert_eq!(content_type.as_deref(), Some("application/xml"));
     // Validation uses the property's name, not the element's.
     let (status, _, body) = send_accepting("application/xml", "application/json", "<pet><petName>a-much-too-long-name</petName></pet>", "/xmlpets").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

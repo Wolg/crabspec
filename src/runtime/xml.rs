@@ -293,7 +293,9 @@ pub fn xml_to_json(element: &XmlElement, shape: &'static XmlShape) -> Result<ser
     }
     match shape {
         XmlShape::Nullable(inner) => {
-            if element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && !matches!(inner, XmlShape::Text) {
+            // An empty element is `null` only for a number or boolean (an object is `{}`, text
+            // is `""`; `xsi:nil` says `null` for those).
+            if element.children.is_empty() && element.attributes.is_empty() && element.text.trim().is_empty() && matches!(inner, XmlShape::Integer | XmlShape::Number | XmlShape::Boolean) {
                 return Ok(Value::Null);
             }
             xml_to_json(element, inner)
@@ -346,6 +348,13 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
                         let items: Vec<usize> = element.children.iter().enumerate().filter(|(i, c)| !used[*i] && c.name == item_name).map(|(i, _)| i).collect();
                         if items.is_empty() {
                             None
+                        } else if let [one] = items.as_slice()
+                            && xml_nil(&element.children[*one])
+                            && !matches!(item, XmlShape::Nullable(_))
+                        {
+                            // One nil element for an array of non-null items: the property is null.
+                            used[*one] = true;
+                            Some(Value::Null)
                         } else {
                             items.iter().for_each(|i| used[*i] = true);
                             Some(Value::Array(items.into_iter().map(|i| xml_to_json(&element.children[i], item)).collect::<Result<_, _>>()?))

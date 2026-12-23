@@ -543,7 +543,7 @@ thread_local! {
 /// than any JSON type (or with JSON absent).
 #[doc(hidden)]
 pub fn accepts_xml(headers: &HeaderMap) -> bool {
-    let (mut xml, mut json) = (-1.0f32, -1.0f32);
+    let (mut xml, mut json, mut any) = (-1.0f32, None::<f32>, -1.0f32);
     for value in headers.get_all(header::ACCEPT).iter().filter_map(|v| v.to_str().ok()) {
         for item in value.split(',') {
             let mut parts = item.split(';');
@@ -551,11 +551,15 @@ pub fn accepts_xml(headers: &HeaderMap) -> bool {
             let q = parts.filter_map(|p| p.trim().strip_prefix("q=")).find_map(|q| q.parse::<f32>().ok()).unwrap_or(1.0);
             if media == "application/xml" || media == "text/xml" || media.ends_with("+xml") {
                 xml = xml.max(q);
-            } else if media == "application/json" || media.ends_with("+json") || media == "*/*" || media == "application/*" {
-                json = json.max(q);
+            } else if media == "application/json" || media.ends_with("+json") {
+                json = Some(json.map_or(q, |j| j.max(q)));
+            } else if media == "*/*" || media == "application/*" {
+                any = any.max(q);
             }
         }
     }
+    // An explicit JSON quality wins over a wildcard (`application/json;q=0` refuses JSON).
+    let json = json.unwrap_or(any);
     xml > 0.0 && xml > json
 }
 
