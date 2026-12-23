@@ -3836,14 +3836,18 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
     // Other elements and attributes: extra properties (a closed object then rejects them).
     // Repeated elements of one name become one flat array, in order.
     let mut extra: Vec<(&str, Vec<Value>)> = Vec::new();
+    let mut index: HashMap<&str, usize> = HashMap::new();
     for (i, child) in element.children.iter().enumerate() {
         if used[i] || object.contains_key(&child.name) {
             continue;
         }
         let value = xml_to_json(child, other.unwrap_or(&XmlShape::Any))?;
-        match extra.iter_mut().find(|(name, _)| *name == child.name) {
-            Some((_, values)) => values.push(value),
-            None => extra.push((&child.name, vec![value])),
+        match index.get(child.name.as_str()) {
+            Some(&at) => extra[at].1.push(value),
+            None => {
+                index.insert(&child.name, extra.len());
+                extra.push((&child.name, vec![value]));
+            }
         }
     }
     for (name, mut values) in extra {
