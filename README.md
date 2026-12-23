@@ -46,6 +46,17 @@ Petstore, the same in-memory logic in all three servers, `oha` with 64 connectio
 
 What this measures, honestly: most of `rust-axum`'s extra cost comes from one generated pattern, running validation and serialization through `spawn_blocking` twice per request. With that removed by hand, it measured close to crabspec in a later run, so read the table as "crabspec's output has no such overhead", not as a verdict on every generator. Petstore has no validation constraints, so this measures routing, extraction and JSON, not validation cost, and the load generator shared the machine. Reproduce it with `bench/setup.sh && cd bench && cargo build --release && ./run-bench.sh`.
 
+## crabspec or something else?
+
+| You want | Use |
+|---|---|
+| The **spec is the contract** (written first, in TypeSpec or OpenAPI, shared with other teams or clients), and Rust handlers checked against it | **crabspec** |
+| The **Rust code is the source of truth** and a spec generated from it | A code-first library: [utoipa](https://github.com/juhaku/utoipa), [aide](https://github.com/tamasfe/aide), [poem-openapi](https://github.com/poem-web/poem) |
+| Only a **client** for someone else's API | crabspec `--client-only`, or [progenitor](https://github.com/oxidecomputer/progenitor) |
+| One generator for **many languages** | [OpenAPI Generator](https://openapi-generator.tech) (crabspec is Rust and Axum only) |
+
+Don't use crabspec if your framework isn't Axum (or Laravel for Rust, which is built on it), or if you need a stable 1.0 API today: see [Stability](#stability).
+
 ## Why another generator?
 
 We ran real specs through OpenAPI Generator's `rust-axum`:
@@ -211,6 +222,15 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - `crabspec check <dir>` fails CI when the generated code is stale (options come from the `crabspec.json` that `generate` writes).
   - `crabspec check <dir> --strict --baseline accepted.json` fails CI only on diagnostics you haven't accepted: record them once with `--report accepted.json`. The same problem on another endpoint is new.
 - **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns, the crates you pick with `--format-types`, and `reqwest` with `--client` (with `--client-only`: `reqwest`, `http` and `bytes`, and no `axum`).
+
+## Stability
+
+crabspec is 0.x. Its rules until 1.0:
+
+- **Patch releases** (0.6.1) add features or fix bugs: regenerating gives the same code for a spec that already worked, plus what's new.
+- **Minor releases** (0.7.0) may change generated code or reject requests that were accepted (when the spec says they're invalid). Each one has upgrade notes in [Implementing the API](docs/implementing.md), and the [changelog](CHANGELOG.md) lists every change.
+- **Stable across 0.x**: the shape of handlers (`async fn op(&self, ctx, request) -> Result<Response, Error>`), the CLI's commands and exit codes, `crabspec.json`, and the `--format json` envelope (`version: 1`).
+- Generated code depends only on crates in your `Cargo.toml` (no runtime crate to keep in step), and needs Rust 1.88 or later.
 
 ## Status
 

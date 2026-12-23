@@ -6,6 +6,8 @@
 - XML is written with the spec's `xml.prefix` and `xml.namespace`, on the root element (from the body schema) and on properties (`<c:code xmlns:c="urn:code">`), including prefixed attributes. Reading still matches local names.
 
 ### Changed
+- README: "crabspec or something else?" (when to use code-first libraries, progenitor or OpenAPI Generator instead) and a Stability section (what patch and minor releases may change, what stays stable across 0.x). `rust-version = "1.88"` is declared.
+- The crate description and `--help` mention Swagger 2.0 and the client; `corpus/STATS.md` says which run it reflects.
 - CI: the fixture crates build in a directory the cache keeps (`CRABSPEC_FIXTURE_DIR`), so their dependencies don't recompile on every run; the Intel macOS release binary is cross-compiled on Apple silicon instead of waiting for an Intel runner.
 
 ### Fixed

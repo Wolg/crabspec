@@ -1,5 +1,7 @@
 # Corpus statistics
 
+> Run on 2026-12-14, before Swagger 2.0 support: the 1,008 Swagger 2.0 specs below weren't run then. crabspec reads them since 0.6.0; this page is updated when the corpus is run again (`corpus/run.sh`).
+
 - Timeout per spec: 60 s; total run time: 135 s
 
 ## Totals
