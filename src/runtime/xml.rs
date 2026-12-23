@@ -392,7 +392,12 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
         if used[i] || object.contains_key(&child.name) {
             continue;
         }
-        let value = xml_to_json(child, other.unwrap_or(&XmlShape::Any))?;
+        // Extra properties typed as arrays are written as repeated elements: each is an item.
+        let shape = match other {
+            Some(XmlShape::Array { item, .. }) | Some(XmlShape::Nullable(XmlShape::Array { item, .. })) => *item,
+            other => other.unwrap_or(&XmlShape::Any),
+        };
+        let value = xml_to_json(child, shape)?;
         match index.get(child.name.as_str()) {
             Some(&at) => extra[at].1.push(value),
             None => {
@@ -401,8 +406,9 @@ fn xml_object(element: &XmlElement, shape: &'static XmlShape) -> Result<serde_js
             }
         }
     }
+    let arrays = matches!(other, Some(XmlShape::Array { .. } | XmlShape::Nullable(XmlShape::Array { .. })));
     for (name, mut values) in extra {
-        let value = if values.len() == 1 { values.pop().expect("one value") } else { Value::Array(values) };
+        let value = if values.len() == 1 && !arrays { values.pop().expect("one value") } else { Value::Array(values) };
         object.insert(name.to_string(), value);
     }
     for (key, value) in &element.attributes {

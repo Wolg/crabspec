@@ -117,8 +117,8 @@ impl DefaultApi for App {
     }
 
     async fn one_xml_pet(&self, _: Ctx, _: OneXmlPetRequest) -> Result<OneXmlPetResponse, rt::Error> {
-        let parent = XmlPet { id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None };
-        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)) }))
+        let parent = XmlPet { id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None, counts: None };
+        Ok(OneXmlPetResponse::ok(XmlPet { id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)), counts: None }))
     }
 
     async fn xml_pet_names(&self, _: Ctx, _: XmlPetNamesRequest) -> Result<XmlPetNamesResponse, rt::Error> {
@@ -461,7 +461,7 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // XML with the spec's names both ways: sent, and read back from an XML-only response.
-    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { id: None, name: "P".into(), tags: None, photos: None, parent: None })) };
+    let pet = XmlPet { id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { id: None, name: "P".into(), tags: None, photos: None, parent: None, counts: None })), counts: Some([("a".to_string(), vec![1, 2]), ("b".to_string(), vec![3])].into_iter().collect()) };
     let CreateXmlPetResponse::Ok(back) = client().default().create_xml_pet(CreateXmlPetRequest { body: pet.clone() }).await.unwrap();
     assert_eq!(back, pet);
     let OneXmlPetResponse::Ok(one) = client().default().one_xml_pet(OneXmlPetRequest {}).await.unwrap();

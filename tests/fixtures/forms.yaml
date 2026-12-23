@@ -172,6 +172,11 @@ components:
           type: array
           items: {type: string, xml: {name: photo}}
         parent: {$ref: "#/components/schemas/XmlPet"}
+        counts:
+          type: object
+          additionalProperties:
+            type: array
+            items: {type: integer}
     Owner:
       type: object
       properties:
