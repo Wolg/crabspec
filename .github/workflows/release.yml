@@ -80,7 +80,7 @@ jobs:
           if [[ "${{ matrix.target }}" == x86_64-apple-darwin ]]; then
             # Built for Intel on an Apple silicon runner: check the architecture (and run it
             # when Rosetta is there).
-            file "$binary" | grep -q x86_64
+            file -b "$binary" | grep -q x86_64
             if arch -x86_64 /usr/bin/true 2>/dev/null; then arch -x86_64 "$binary" --version; fi
           else
             "$binary" --version
