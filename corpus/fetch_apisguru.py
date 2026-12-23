@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the preferred version of every OpenAPI 3.x API from APIs.guru.
+"""Download the preferred version of every OpenAPI 3.x and Swagger 2.0 API from APIs.guru.
 usage: fetch_apisguru.py <list.json> <outdir> [manifest.jsonl]
 Specs are saved as <outdir>/<id>.json (id has ':' and '/' replaced by '__')."""
 import json, sys, time, urllib.request, urllib.parse, os
@@ -13,8 +13,8 @@ for api_id, api in sorted(data.items()):
     ver = v.get("openapiVer", "")
     fid = api_id.replace(":", "__").replace("/", "__")
     row = {"id": api_id, "file": fid + ".json", "openapiVer": ver}
-    if not ver.startswith("3."):
-        row["status"] = "not supported (Swagger 2.0)" if ver.startswith("2.") else "other"
+    if not (ver.startswith("3.") or ver.startswith("2.")):
+        row["status"] = "other"
     else:
         dest = os.path.join(out, fid + ".json")
         if os.path.exists(dest) and os.path.getsize(dest) > 0:

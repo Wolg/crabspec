@@ -30,9 +30,9 @@ crabspec skill install   # .claude/skills/crabspec and .agents/skills/crabspec
 
 The [Agent Skill](docs/agents.md) teaches the workflow (generate, scaffold, implement, `crabspec check`, fix warnings in the spec). Every command takes `--format json` (one versioned object with a `next` list) and has [stable exit codes](docs/cli.md#exit-codes); `crabspec operations` and `crabspec explain <code>` answer questions without reading the whole spec.
 
-## Tested on 1,520 real-world specs
+## Tested on 2,529 real-world specs
 
-All 1,520 OpenAPI 3.x specs downloaded from [APIs.guru](https://apis.guru) (about 102,000 operations, Microsoft Graph and AWS included; one download failed) generate with no crashes, and 40 randomly sampled crates pass `cargo check`; the full corpus isn't compile-checked yet. Reproduce it with `corpus/run.sh`; the numbers are in [corpus/STATS.md](corpus/STATS.md).
+All 2,529 specs on [APIs.guru](https://apis.guru), 1,521 OpenAPI 3.x and 1,008 Swagger 2.0 (about 123,000 operations, Microsoft Graph and AWS included), generate with no crashes or errors, and 40 randomly sampled crates (12 from Swagger 2.0) pass `cargo check`; the full corpus isn't compile-checked yet. Reproduce it with `corpus/run.sh`; the numbers are in [corpus/STATS.md](corpus/STATS.md).
 
 ## Benchmark
 

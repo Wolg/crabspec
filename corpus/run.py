@@ -84,13 +84,23 @@ def write_stats(a, rows, total_time):
     L = ["# Corpus statistics", ""]
     for kv in a.meta: L.append(f"- {kv.replace('=', ': ', 1)}")
     extra = Counter()
+    versions = {}
     if a.manifest and os.path.exists(a.manifest):
         for l in open(a.manifest):
-            s = json.loads(l)["status"]
+            m = json.loads(l)
+            s = m["status"]
             if s != "downloaded": extra[s] += 1
+            versions[re.sub(r"\.(json|ya?ml)$", "", m["file"])] = "Swagger 2.0" if m.get("openapiVer", "").startswith("2.") else "OpenAPI 3.x"
+    by_version = Counter((versions.get(r["id"], "OpenAPI 3.x"), r["status"]) for r in rows)
     L += [f"- Timeout per spec: {a.timeout} s; total run time: {total_time:.0f} s", "", "## Totals", "",
-          f"**{n} OpenAPI 3.x specs: {c['ok']} generated, {c['rejected']} rejected with an error message, "
-          f"{c['crash']} crashes, {c['timeout']} timeouts.**", "", "| status | count |", "|---|---|"]
+          f"**{n} specs: {c['ok']} generated, {c['rejected']} rejected with an error message, "
+          f"{c['crash']} crashes, {c['timeout']} timeouts.**", ""]
+    for v in ("OpenAPI 3.x", "Swagger 2.0"):
+        total = sum(k for (ver, _), k in by_version.items() if ver == v)
+        if total:
+            L.append(f"- {v}: {total} specs, {by_version[(v, 'ok')]} generated, {by_version[(v, 'rejected')]} rejected, "
+                     f"{by_version[(v, 'crash')]} crashes, {by_version[(v, 'timeout')]} timeouts.")
+    L += ["", "| status | count |", "|---|---|"]
     for k in ("ok", "rejected", "crash", "timeout"): L.append(f"| {k} | {c[k]} |")
     for k, v in sorted(extra.items()): L.append(f"| {k} (not run) | {v} |")
     ok = [r for r in rows if r["status"] == "ok"]
