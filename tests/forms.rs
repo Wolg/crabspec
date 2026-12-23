@@ -117,8 +117,8 @@ impl DefaultApi for App {
     }
 
     async fn one_xml_pet(&self, _: Ctx, _: OneXmlPetRequest) -> Result<OneXmlPetResponse, rt::Error> {
-        let parent = XmlPet { code: None, id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None, counts: None };
-        Ok(OneXmlPetResponse::ok(XmlPet { code: None, id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)), counts: None }))
+        let parent = XmlPet { alias: None, code: None, id: Some(1), name: "Mum".into(), tags: None, photos: None, parent: None, counts: None };
+        Ok(OneXmlPetResponse::ok(XmlPet { alias: Some("A".into()), code: Some("K".into()), id: Some(7), name: "Rex & Co".into(), tags: Some(vec!["a".into(), "b".into()]), photos: Some(vec!["p1".into()]), parent: Some(Box::new(parent)), counts: None }))
     }
 
     async fn xml_pet_names(&self, _: Ctx, _: XmlPetNamesRequest) -> Result<XmlPetNamesResponse, rt::Error> {
@@ -287,6 +287,8 @@ async fn xml_names_attributes_and_wrapping_follow_the_spec() {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let text = String::from_utf8_lossy(&bytes).to_string();
     assert!(text.contains("<petName>Rex &amp; Co</petName>"), "{text}");
+    // A prefix with its namespace is declared where used; one without a binding is dropped.
+    assert!(text.contains(r#"<alias>A</alias><c:code xmlns:c="urn:code">K</c:code>"#), "{text}");
     // A recursive property is an element of the same shape.
     assert!(text.contains(r#"<parent id="1"><petName>Mum</petName></parent>"#), "{text}");
     // A root array: named after the schema's `xml.name`, items after the items'.
@@ -465,7 +467,7 @@ async fn the_client_sends_forms_and_files() {
     assert_eq!(summary.meta_name.as_deref(), Some("Ann"));
 
     // XML with the spec's names both ways: sent, and read back from an XML-only response.
-    let pet = XmlPet { code: None, id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { code: None, id: None, name: "P".into(), tags: None, photos: None, parent: None, counts: None })), counts: Some([("a".to_string(), vec![1, 2]), ("b".to_string(), vec![3])].into_iter().collect()) };
+    let pet = XmlPet { alias: None, code: None, id: Some(3), name: "Mo".into(), tags: Some(vec!["t".into()]), photos: Some(vec!["p".into(), "q".into()]), parent: Some(Box::new(XmlPet { alias: None, code: None, id: None, name: "P".into(), tags: None, photos: None, parent: None, counts: None })), counts: Some([("a".to_string(), vec![1, 2]), ("b".to_string(), vec![3])].into_iter().collect()) };
     let CreateXmlPetResponse::Ok(back) = client().default().create_xml_pet(CreateXmlPetRequest { body: pet.clone() }).await.unwrap();
     assert_eq!(back, pet);
     let OneXmlPetResponse::Ok(one) = client().default().one_xml_pet(OneXmlPetRequest {}).await.unwrap();
