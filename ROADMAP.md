@@ -2,7 +2,7 @@
 
 What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec that breaks crabspec, or a gap that blocks a migration, moves to the top. [Open an issue](https://github.com/Wolg/crabspec/issues) with the spec (or the smallest part of it that shows the problem).
 
-## Next (0.7)
+## Next
 
 - **Streaming uploads**: multipart files read as a stream instead of whole, for large uploads.
 - **Typed server-sent events on the server**: an `Sse` helper whose events carry the spec's schema, matching the client's `<method>_events`.
