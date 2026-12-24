@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-24
 
 This is a minor release: text bodies change type, and servers reject text requests with another `Content-Type`. See [Upgrading to 0.7.0](docs/implementing.md#upgrading-to-070-text-bodies-are-strings).
 
