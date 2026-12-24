@@ -626,6 +626,10 @@ pub enum BodyKind {
     Json(Ty),
     /// Passed through as bytes; the content type is recorded for documentation.
     Raw(String),
+    /// A `text/*` body (other than XML and event streams) as a UTF-8 `String`, in the media
+    /// types given (the first is sent; a request is accepted in any); for a request, checked
+    /// against a string schema's constraints.
+    Text(Vec<String>),
 }
 
 /// The media types a structured request body (`BodyKind::Json`) is accepted in: those the
@@ -670,6 +674,8 @@ pub struct RequestBody {
     /// Constraints on the body's root (`minItems` on an array body, `pattern` on a string
     /// one, those of a `$ref`'d alias, ...), checked before the handler like a field's.
     pub constraints: Constraints,
+    /// For a text body: the values a string `enum` (or `const`) allows; empty for any.
+    pub text_values: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

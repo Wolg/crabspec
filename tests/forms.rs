@@ -155,6 +155,21 @@ impl DefaultApi for App {
         Ok(EventsResponse::ok(body))
     }
 
+    async fn note(&self, _: Ctx, request: NoteRequest) -> Result<NoteResponse, rt::Error> {
+        let text: String = request.body;
+        Ok(NoteResponse::ok(text.to_uppercase()))
+    }
+
+    async fn mood(&self, _: Ctx, request: MoodRequest) -> Result<MoodResponse, rt::Error> {
+        assert!(request.body == "happy" || request.body == "sad");
+        Ok(MoodResponse::no_content())
+    }
+
+    async fn any_text(&self, _: Ctx, request: AnyTextRequest) -> Result<AnyTextResponse, rt::Error> {
+        let _: Option<String> = request.body;
+        Ok(AnyTextResponse::no_content())
+    }
+
     async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, rt::Error> {
         let form = request.body;
         Ok(UploadResponse::ok(UploadSummary {
@@ -442,6 +457,41 @@ fn client() -> Client<impl Transport> {
         },
         "http://localhost/",
     )
+}
+
+/// `text/plain` bodies are `String`s, checked against the string schema, both ways.
+#[tokio::test]
+async fn text_bodies_are_strings() {
+    let (status, body) = send("text/plain; charset=utf-8", "héllo", "/notes").await;
+    assert_eq!((status, body), (StatusCode::OK, serde_json::json!("HÉLLO")));
+    let (status, _) = send("application/json", "\"hi\"", "/notes").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (status, problem) = send("text/plain", "this note is far too long", "/notes").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    let (status, _) = send("text/plain", "a # b", "/notes").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send("text/plain", "", "/notes").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send("text/plain", &b"\xff\xfe"[..], "/notes").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Any media type the spec lists with the schema; a `$ref`'d string schema is checked.
+    let (status, _) = send("text/csv", "a,b", "/notes").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send("text/csv", "this csv is far too long", "/notes").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // A string `enum`: one of its values.
+    let request = Request::put("/mood").header("content-type", "text/plain").body(Body::from("sad")).unwrap();
+    assert_eq!(router(Arc::new(App)).oneshot(request).await.unwrap().status(), StatusCode::NO_CONTENT);
+    let request = Request::put("/mood").header("content-type", "text/plain").body(Body::from("meh")).unwrap();
+    assert_eq!(router(Arc::new(App)).oneshot(request).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // `text/*` takes any text.
+    let request = Request::put("/anytext").header("content-type", "text/markdown").body(Body::from("# hi")).unwrap();
+    assert_eq!(router(Arc::new(App)).oneshot(request).await.unwrap().status(), StatusCode::NO_CONTENT);
+    let request = Request::put("/anytext").header("content-type", "application/json").body(Body::from("1")).unwrap();
+    assert_eq!(router(Arc::new(App)).oneshot(request).await.unwrap().status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let AnyTextResponse::NoContent = client().default().any_text(AnyTextRequest { body: Some("x".into()) }).await.unwrap();
+    let NoteResponse::Ok(shouted) = client().default().note(NoteRequest { body: "quiet".into() }).await.unwrap();
+    assert_eq!(shouted, "QUIET");
 }
 
 #[tokio::test]

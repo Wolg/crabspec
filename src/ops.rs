@@ -431,6 +431,92 @@ fn structured_media(media: &str) -> Option<Structured> {
     }
 }
 
+/// A `text/*` media type read as a `String`: not XML (typed from its schema) and not an
+/// event stream (read as it arrives).
+fn is_text(media: &str) -> bool {
+    let bare = media
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    bare.starts_with("text/") && bare != "text/event-stream" && !is_xml(&bare)
+}
+
+/// The constraints a text body's schema puts on the string (`minLength`, `maxLength`,
+/// `pattern`, a format) and the values its `enum` or `const` allows; none unless the schema
+/// is a string.
+fn text_constraints(
+    l: &mut Lowerer,
+    doc: &Value,
+    content: &Value,
+    ptr: &str,
+    type_prefix: &str,
+) -> (Constraints, Vec<String>) {
+    let none = (Constraints::default(), Vec::new());
+    let Some(schema) = content.get("schema") else {
+        return none;
+    };
+    // Inline, so a `$ref`'d string alias gives its constraints, and keywords beside the
+    // `$ref` combine with them (as `allOf`); without `--format-types`, so a format is checked
+    // on the text.
+    let mut parts = vec![deref(doc, schema).clone()];
+    if let Value::Object(fields) = schema
+        && fields.contains_key("$ref")
+    {
+        let siblings: serde_json::Map<String, Value> = fields
+            .iter()
+            .filter(|(k, _)| *k != "$ref")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if !siblings.is_empty() {
+            parts.push(Value::Object(siblings));
+        }
+    }
+    let values: Vec<String> = parts
+        .iter()
+        .find_map(|part| match (part.get("const"), part.get("enum")) {
+            (Some(Value::String(one)), _) => Some(vec![one.clone()]),
+            (_, Some(Value::Array(all))) if all.iter().all(Value::is_string) => Some(
+                all.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let types: Vec<&str> = parts
+        .iter()
+        .filter_map(|p| p.get("type").and_then(Value::as_str))
+        .collect();
+    // A string, or (OpenAPI 3.1) only string values with no other type.
+    let string = types.contains(&"string") || (types.is_empty() && !values.is_empty());
+    if !string {
+        return none;
+    }
+    for part in &mut parts {
+        if let Value::Object(part) = part {
+            part.remove("enum");
+            part.remove("const");
+            part.insert("type".into(), Value::String("string".into()));
+        }
+    }
+    let format_types = std::mem::take(&mut l.format_types);
+    let mut constraints = Constraints::default();
+    let mut plain = true;
+    for part in &parts {
+        let (ty, _, c) = l.ty_of(part, ptr, &format!("{type_prefix}Body"), Dir::Write);
+        plain &= ty == Ty::String;
+        constraints.merge(c);
+    }
+    l.format_types = format_types;
+    if plain {
+        (constraints, values)
+    } else {
+        (Constraints::default(), values)
+    }
+}
+
 fn is_xml(bare: &str) -> bool {
     let bare = bare.to_ascii_lowercase();
     bare == "application/xml" || bare == "text/xml" || bare.ends_with("+xml")
@@ -502,6 +588,7 @@ fn lower_body(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let mut constraints = Constraints::default();
+    let mut text_values = Vec::new();
     let mut media = BodyMedia::default();
     let mut xml_media: Option<String> = None;
     let mut xml = XmlInfo::default();
@@ -599,7 +686,49 @@ fn lower_body(
             BodyKind::Json(ty)
         }
         None => {
+            // A concrete text type types the body before a range like `text/*`.
+            let wildcard = |m: &str| {
+                m.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .ends_with("/*")
+            };
+            let first_text = content
+                .iter()
+                .filter(|(m, _)| is_text(m))
+                .min_by_key(|(m, _)| wildcard(m));
             match content.iter().next() {
+                Some((first, _)) if is_text(first) => {
+                    let (media, text) = first_text.expect("a text media type");
+                    (constraints, text_values) = text_constraints(
+                        l,
+                        doc,
+                        text,
+                        &format!("{body_ptr}/content/{}/schema", escape(media)),
+                        type_prefix,
+                    );
+                    // Every text media type with the same schema is accepted; a range only
+                    // when no text type has another schema, which the range would let through.
+                    let differs = |c: &Value| c.get("schema") != text.get("schema");
+                    let others = content.iter().any(|(m, c)| is_text(m) && differs(c));
+                    let mut medias = Vec::new();
+                    for (m, c) in content.iter().filter(|(m, _)| is_text(m)) {
+                        if differs(c) || (others && wildcard(m)) {
+                            l.warnings.push(
+                                crate::diagnostics::Diagnostic::new(
+                                    "media-type-ignored",
+                                    crate::diagnostics::Impact::RejectsValidInput,
+                                    format!("{type_prefix}: the `{m}` request body has another schema than `{media}`, or would accept text of another schema; only `{media}`'s are accepted, so `{m}` is answered with `415`"),
+                                )
+                                .at(format!("{body_ptr}/content/{}", escape(m))),
+                            );
+                        } else {
+                            medias.push(m.clone());
+                        }
+                    }
+                    BodyKind::Text(medias)
+                }
                 Some((media, _)) => {
                     l.warnings.push(
                     crate::diagnostics::Diagnostic::new(
@@ -617,6 +746,7 @@ fn lower_body(
     };
     RequestBody {
         kind,
+        text_values,
         media,
         xml_media,
         xml,
@@ -694,6 +824,15 @@ fn lower_responses(
                     constraints = c;
                     xml = l.xml_info(&schema, true);
                     BodyKind::Json(ty)
+                } else if is_text(media) {
+                    // Every text type listed, so a concrete one is sent before a range.
+                    let medias = content_map
+                        .into_iter()
+                        .flatten()
+                        .filter(|(m, _)| is_text(m))
+                        .map(|(m, _)| m.clone())
+                        .collect();
+                    BodyKind::Text(medias)
                 } else {
                     BodyKind::Raw(media.clone())
                 }

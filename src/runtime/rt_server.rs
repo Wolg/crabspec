@@ -1216,6 +1216,62 @@ pub fn check_params(errors: Vec<ValidationError>) -> Result<(), Problem> {
     Err(problem)
 }
 
+/// Reads a text request body in one of `media` (`text/plain`, `text/csv`, `text/*`): 415 for
+/// another content type, 400 for bytes that aren't UTF-8, 422 for text that breaks the schema's
+/// constraints (`check`).
+#[doc(hidden)]
+pub fn text_body(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    required: bool,
+    media: &[&'static str],
+    check: impl FnOnce(&String, &mut Vec<ValidationError>),
+) -> Result<Option<String>, Problem> {
+    if bytes.is_empty() && headers.get(header::CONTENT_TYPE).is_none() {
+        return if required {
+            Err(Problem::new(ProblemKind::MissingBody, StatusCode::BAD_REQUEST, "request body is required"))
+        } else {
+            Ok(None)
+        };
+    }
+    let essence = |m: &'static str| m.split(';').next().unwrap_or_default().trim();
+    let expected = essence(media.first().copied().unwrap_or("text/plain"));
+    let given = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(';').next().unwrap_or_default().trim().to_ascii_lowercase());
+    let accepted = |g: &str| {
+        media.iter().any(|m| {
+            let m = essence(m);
+            match m.strip_suffix("/*") {
+                // `text/*`: any subtype of it.
+                Some(kind) => g.split_once('/').is_some_and(|(t, s)| t.eq_ignore_ascii_case(kind) && !s.is_empty()),
+                None => g.eq_ignore_ascii_case(m),
+            }
+        })
+    };
+    if given.as_deref().is_none_or(|g| !accepted(g)) {
+        return Err(Problem::new(
+            ProblemKind::UnsupportedMediaType,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            match given {
+                Some(given) => format!("expected a `{expected}` request body, got `{given}`"),
+                None => format!("expected a `{expected}` request body: send `Content-Type: {expected}`"),
+            },
+        ));
+    }
+    let text = String::from_utf8(bytes.to_vec())
+        .map_err(|_| Problem::new(ProblemKind::MalformedBody, StatusCode::BAD_REQUEST, "request body isn't UTF-8 text"))?;
+    let mut errors = Vec::new();
+    check(&text, &mut errors);
+    if !errors.is_empty() {
+        let mut problem = Problem::new(ProblemKind::InvalidBody, StatusCode::UNPROCESSABLE_ENTITY, "request body failed validation");
+        problem.errors = errors;
+        return Err(problem);
+    }
+    Ok(Some(text))
+}
+
 /// Reads a JSON request body: 415 for a non-JSON content type, 400 for malformed JSON,
 /// 422 for JSON of the wrong shape or values that break the spec's constraints.
 #[doc(hidden)]

@@ -421,6 +421,19 @@ fn operation(
             }
         }
         BodyKind::Raw(media) => quote!(call.raw(request.body, #media);),
+        BodyKind::Text(medias) => {
+            // The first concrete media type; for only `text/*`, plain text.
+            let media = medias
+                .iter()
+                .find(|m| !m.split(';').next().unwrap_or_default().trim().ends_with("/*"))
+                .cloned()
+                .unwrap_or_else(|| "text/plain; charset=utf-8".into());
+            if b.required {
+                quote!(call.raw(request.body.into(), #media);)
+            } else {
+                quote!(if let Some(body) = request.body { call.raw(body.into(), #media); })
+            }
+        }
     });
     let auth = auth(op, schemes);
     let arms = response_arms(op, models);
@@ -622,6 +635,7 @@ fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -
             }
         },
         BodyKind::Raw(_) => quote!(raw(&response)),
+        BodyKind::Text(_) => quote!(text_body(&response)?),
     });
     let fixed = matches!(r.status, Status::Code(_));
     if fixed && r.headers.is_empty() {

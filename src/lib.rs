@@ -981,6 +981,57 @@ components:
         assert_eq!(api.operations[0].params[0].ty, Ty::Vec(Box::new(Ty::I64)));
     }
 
+    /// A text body takes a concrete type's schema before a range's, and a range that would
+    /// let text of another schema through isn't accepted.
+    #[test]
+    fn text_bodies_prefer_concrete_types() {
+        let spec = r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths:
+  /n:
+    post:
+      requestBody:
+        content:
+          text/*: {schema: {type: string}}
+          text/plain: {schema: {type: string, maxLength: 3}}
+          text/csv: {schema: {type: string, maxLength: 3}}
+      responses: {"204": {description: ok}}
+"##;
+        let api = super::lower(&super::spec::load(spec).unwrap());
+        let body = api.operations[0].body.as_ref().unwrap();
+        let BodyKind::Text(medias) = &body.kind else {
+            panic!("a text body: {:?}", body.kind);
+        };
+        assert_eq!(medias, &["text/plain", "text/csv"]);
+        // Keywords beside a `$ref` apply (OpenAPI 3.1).
+        let api = super::lower(
+            &super::spec::load(
+                r##"
+openapi: 3.1.0
+info: {title: t, version: "1"}
+paths:
+  /n:
+    post:
+      requestBody:
+        content:
+          text/plain: {schema: {$ref: "#/components/schemas/T", maxLength: 20, minLength: 2}}
+      responses: {"204": {description: ok}}
+components:
+  schemas:
+    T: {type: string, minLength: 1, maxLength: 9}
+"##,
+            )
+            .unwrap(),
+        );
+        let c = &api.operations[0].body.as_ref().unwrap().constraints;
+        // Combined: the stricter of each.
+        assert_eq!((c.min_length, c.max_length), (Some(2), Some(9)));
+        assert_eq!(body.constraints.max_length, Some(3));
+        assert!(codes(spec).iter().any(|(c, p)| *c == "media-type-ignored"
+            && p.as_deref() == Some("/paths/~1n/post/requestBody/content/text~1*")));
+    }
+
     #[test]
     fn uint64_is_unsigned_and_body_root_constraints_are_kept() {
         let api = super::lower(

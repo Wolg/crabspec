@@ -55,7 +55,7 @@ pub struct CreateRequest {
 - Path, query, header and cookie parameters are parsed into their types. Required parameters and parameters with a `default` are plain values; other optional parameters are `Option`.
 - Query arrays follow the parameter's `explode`: repeated keys (`?ids=1&ids=2`) with `explode: true`, the default when `style` is omitted or is `form`, or comma-separated values (`?ids=1,2`) with `explode: false`.
 - Query objects (a parameter whose schema is an object or a map) are read from several keys, as the parameter's `style` says, into the schema's struct or a `HashMap<String, T>` for `additionalProperties`. See [Object query parameters](#object-query-parameters).
-- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
+- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). A `text/*` body (`text/plain`, `text/csv`; not XML or an event stream) is a `String` (`Option<String>` when optional): another `Content-Type` is a `415`, bytes that aren't UTF-8 a `400`, and a string schema's `minLength`, `maxLength`, `pattern`, format and `enum` are checked (`422`). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
 
 By the time your method runs, everything in the request has passed the spec's checks. See [Validation](validation.md) for what is checked.
 
@@ -117,6 +117,13 @@ Browsers send forms cross-site without asking (no CORS preflight). An operation 
 - Values are validated like any parameter, at the parameter's name and then the property: `filter.user_id`. See [Validation](validation.md#error-responses).
 
 The query is parsed once, as for other parameters. Reading an object borrows from it: besides the values the struct keeps (its `String`s), the only allocation is one list of the object's key-value pairs.
+
+### Upgrading to 0.7.0: text bodies are strings
+
+- A `text/*` request or response body (`text/plain`, `text/csv`, `text/html`; not XML or `text/event-stream`) is a `String` instead of `Bytes` (requests) or `axum::body::Body` (responses): `request.body` is the text, and `XResponse::ok(text)` takes a `String`. An optional text request body is `Option<String>`.
+- Text requests must send the spec's `Content-Type` (else `415`) and be UTF-8 (else `400`), and a string schema's constraints are checked (`422`).
+- On the client, the body is a `String` both ways; a response that isn't UTF-8 is a `ClientError::Decode`.
+- `raw-request-body` is no longer reported for text bodies: baselines list those entries as resolved.
 
 ### Upgrading to 0.6.0: exclusive `oneOf`, intersected `allOf`, and files
 
