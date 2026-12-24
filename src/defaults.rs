@@ -231,6 +231,11 @@ pub fn check(
             Err("null isn't allowed".into())
         };
     }
+    for rule in &c.not {
+        if check(value, ty, false, &rule.constraints, models, depth + 1).is_ok() {
+            return Err(format!("it matches `not: {}`", rule.shown));
+        }
+    }
     match resolve(ty, models) {
         Ty::Json => Ok(()),
         Ty::Upload => Err("a file can't have a default".into()),
@@ -308,6 +313,19 @@ pub fn check(
                 || c.max_properties.is_some_and(|max| keys > max)
             {
                 return Err(format!("has {keys} properties"));
+            }
+            if let Some(key_c) = c.keys.as_deref() {
+                map.keys().try_for_each(|k| {
+                    check(
+                        &Value::String(k.clone()),
+                        &Ty::String,
+                        false,
+                        key_c,
+                        models,
+                        depth + 1,
+                    )
+                    .map_err(|e| format!("key `{k}`: {e}"))
+                })?;
             }
             let item_c = c.items.as_deref().cloned().unwrap_or_default();
             map.values()

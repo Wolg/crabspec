@@ -247,7 +247,8 @@ fn walk(doc: &Doc, value: &Value, ptr: &str, keys: Keys, out: &mut Vec<Diagnosti
 }
 
 /// `minProperties`/`maxProperties` on a schema that becomes a struct or a map, and
-/// `dependentRequired` on one that becomes a struct: crabspec checks those. Elsewhere (next
+/// `dependentRequired` on one that becomes a struct, and string-only `propertyNames` on one
+/// that becomes a map: crabspec checks those. Elsewhere (next
 /// to `oneOf`, on a schema without a type) they are reported.
 fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -> bool {
     let union = ["oneOf", "anyOf", "discriminator", "enum", "const"]
@@ -267,16 +268,36 @@ fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -
     match key {
         "minProperties" | "maxProperties" => !union && (structure || map),
         "dependentRequired" => !union && structure,
+        // Lowering sees the schema with `null` stripped (`type: [string]` becomes `string`;
+        // a nullable schema loses its `not`).
+        "not" => {
+            // (A `not` there can be one hoisted from a `oneOf` member, not this one.)
+            let (stripped, nullable) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            !nullable && crate::lower::checkable_not(&stripped).is_some()
+        }
+        // Lowering sees the schema with `null` stripped (`type: [object, "null"]`).
+        "propertyNames" => {
+            let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            crate::lower::checkable_property_names_on(&stripped).is_some()
+        }
         _ => false,
     }
 }
 
 fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) {
+    walk_member(doc, schema, ptr, false, out);
+}
+
+/// `walk_schema` for a schema that is `hoisted` into the schema around it: an `allOf`
+/// member, or the one non-null member of an `anyOf`/`oneOf` with a null member. Its `not`
+/// and `propertyNames` aren't kept (see `spec::strip_null`), so they are reported.
+fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Vec<Diagnostic>) {
     let Value::Object(map) = schema else { return };
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
+        let dropped = hoisted && matches!(key.as_str(), "not" | "propertyNames");
         if let Some((_, impact)) = UNSUPPORTED_KEYWORDS.iter().find(|(k, _)| k == key)
-            && !enforced_object_keyword(map, key)
+            && (dropped || !enforced_object_keyword(map, key))
         {
             let effect = match impact {
                 Impact::LostType => "the schema is typed as any JSON",
@@ -336,8 +357,22 @@ fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) 
             },
             "allOf" | "anyOf" | "oneOf" => {
                 if let Value::Array(members) = child {
+                    // As `spec::strip_null` decides it.
+                    let rest = members
+                        .iter()
+                        .filter(|m| !crate::spec::is_null_schema(m))
+                        .count();
+                    let nulls = members
+                        .iter()
+                        .filter(|m| crate::spec::is_null_schema(m) || crate::spec::strip_null(m).1)
+                        .count();
+                    // `allOf` members are merged into one schema, which doesn't keep their `not` and
+                    // `propertyNames` either.
+                    let hoists =
+                        key == "allOf" || (rest == 1 && (rest != members.len() || nulls > 0));
                     for (i, s) in members.iter().enumerate() {
-                        walk_schema(doc, s, &format!("{child_ptr}/{i}"), out);
+                        let hoisted = hoists && !crate::spec::is_null_schema(s);
+                        walk_member(doc, s, &format!("{child_ptr}/{i}"), hoisted, out);
                     }
                 }
             }

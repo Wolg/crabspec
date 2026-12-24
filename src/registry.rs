@@ -351,7 +351,7 @@ pub const CODES: &[CodeInfo] = &[
         code: "unsupported-keyword",
         impacts: &[Impact::IgnoredConstraint, Impact::LostType],
         title: "A schema keyword crabspec doesn't implement",
-        cause: "`not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `dependencies`, `prefixItems`, `additionalItems`, `unevaluatedItems`, `unevaluatedProperties` (next to `additionalProperties`), `contains`, `minContains`, `maxContains`, `propertyNames` and `patternProperties` are not enforced, nor are `minProperties`, `maxProperties` and `dependentRequired` beside `oneOf`/`anyOf` or on a schema that isn't an object; `$dynamicRef` and `$recursiveRef` make the schema any JSON.",
+        cause: "`not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `dependencies`, `prefixItems`, `additionalItems`, `unevaluatedItems`, `unevaluatedProperties` (next to `additionalProperties`), `contains`, `minContains`, `maxContains` and `patternProperties` are not enforced, nor are `not` (except a `not` made of bounds, lengths, `pattern`, `multipleOf` and item counts on a plain string, integer or array) and `propertyNames` (except string keywords on a map), nor are `minProperties`, `maxProperties` and `dependentRequired` beside `oneOf`/`anyOf` or on a schema that isn't an object; `$dynamicRef` and `$recursiveRef` make the schema any JSON.",
         fix: "Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler.",
         example: "Box:\n  type: object\n  required: [name]\n  properties: {name: {type: string, minLength: 1}}",
     },

@@ -41,6 +41,9 @@ pub struct Lowerer<'a> {
     /// Implicit discriminator values for component schemas that bundling a multi-file spec
     /// renamed (`Cat` imported as `Cat2` still goes by `"Cat"` on the wire).
     pub implicit_wires: std::collections::BTreeMap<String, String>,
+    /// Whether a `not` or `propertyNames` in the `items`/`additionalProperties` beside a
+    /// `$ref` was left unchecked (see `full_constraints`); reported once by `finish`.
+    rules_beside_ref: std::cell::Cell<bool>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -56,6 +59,7 @@ impl<'a> Lowerer<'a> {
             children: HashMap::new(),
             format_types: FormatTypes::default(),
             implicit_wires: Default::default(),
+            rules_beside_ref: Default::default(),
         };
         let components: Vec<String> = lowerer.component_pointers();
         for ptr in &components {
@@ -811,6 +815,31 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A `$ref`'d schema merged into a struct (by `allOf`, or beside `properties`) loses its
+    /// `not` and `propertyNames`: where `diagnostics::scan` counts them as checked (on the
+    /// schema itself), they are reported here.
+    fn warn_merged_keywords(&mut self, target_schema: &Value, target: &str) {
+        let checked = [
+            ("not", checkable_not(target_schema).is_some()),
+            (
+                "propertyNames",
+                checkable_property_names_on(target_schema).is_some(),
+            ),
+        ];
+        for (key, checked) in checked {
+            if checked {
+                self.warn_once(
+                    crate::diagnostics::Diagnostic::new(
+                        "unsupported-keyword",
+                        crate::diagnostics::Impact::IgnoredConstraint,
+                        format!("#{target}: schema keyword `{key}` is not enforced where the schema is merged into an object by `allOf`"),
+                    )
+                    .at(format!("{target}/{key}")),
+                );
+            }
+        }
+    }
+
     /// Flattens `allOf` into one property set. Later definitions override earlier ones, which
     /// lets a subtype narrow an inherited property (e.g. `kind: string` -> `kind: "cat"`).
     ///
@@ -832,6 +861,7 @@ impl<'a> Lowerer<'a> {
             && visited.insert(target.to_string())
         {
             let target_schema = strip_null(self.resolve(target)).0;
+            self.warn_merged_keywords(&target_schema, target);
             self.collect_fields(&target_schema, target, out, visited);
         }
         if let Some(Value::Array(members)) = s.get("allOf") {
@@ -840,6 +870,7 @@ impl<'a> Lowerer<'a> {
                     Some(target) => {
                         if visited.insert(target.to_string()) {
                             let target_schema = strip_null(self.resolve(target)).0;
+                            self.warn_merged_keywords(&target_schema, target);
                             self.collect_fields(&target_schema, target, out, visited);
                         }
                     }
@@ -955,11 +986,14 @@ impl<'a> Lowerer<'a> {
     /// constraint next to a `$ref` adds to the target's instead of replacing them) and with
     /// those of its array items or map values. `visiting` holds the `$ref`s being followed,
     /// so recursive schemas end instead of looping; any depth of plain nesting is followed.
-    fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
+    pub fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
         let mut c = constraints(s);
-        if let Some(target) = get_ref(s)
-            .or_else(|| single_ref_wrapper(s))
-            .and_then(ref_pointer)
+        // `allOf: [{$ref, ...}]`: the member's own keywords (`items`, ...) apply too, with its
+        // `$ref`'s.
+        if single_ref_wrapper(s).is_some() {
+            c.merge(self.full_constraints(&s["allOf"][0], visiting));
+        }
+        if let Some(target) = get_ref(s).and_then(ref_pointer)
             && !visiting.iter().any(|v| v == target)
         {
             visiting.push(target.to_string());
@@ -969,15 +1003,32 @@ impl<'a> Lowerer<'a> {
         }
         // `items` constrains elements wherever it appears, even next to a `$ref` whose
         // target says `type: array` (the use site needn't repeat the type).
-        let element = s.get("items").or_else(|| match str_field(s, "type") {
+        // (An object's `items` constrains nothing: its values are `additionalProperties`.)
+        let map_values = || match str_field(s, "type") {
             Some("object") | None if s.get("properties").is_none() => {
                 s.get("additionalProperties").filter(|v| v.is_object())
             }
             _ => None,
-        });
+        };
+        let referenced = get_ref(s).is_some() || single_ref_wrapper(s).is_some();
+        if referenced && rules_in_elements(s) {
+            self.rules_beside_ref.set(true);
+        }
+        // An array's elements are `items`, a map's `additionalProperties`, as `ty_of_plain`
+        // decides (following a `$ref`: the use site needn't repeat the type).
+        let element = match self.container(s, &mut HashSet::new()) {
+            Some(Container::Array) => s.get("items"),
+            Some(Container::Map) => map_values(),
+            None => None,
+        };
         if let Some(element) = element {
             let (element, _) = strip_null(element);
-            let inner = self.full_constraints(&element, visiting);
+            let mut inner = self.full_constraints(&element, visiting);
+            // Beside a `$ref`, the element's shape comes from the target, which these
+            // keywords' checks don't follow reliably: they are dropped, and reported.
+            if referenced && strip_rules(&mut inner) {
+                self.rules_beside_ref.set(true);
+            }
             if !inner.is_empty() {
                 c.merge(Constraints {
                     items: Some(Box::new(inner)),
@@ -986,6 +1037,31 @@ impl<'a> Lowerer<'a> {
             }
         }
         c
+    }
+
+    /// Whether a schema becomes an array or a map (`ty_of_plain`), following `$ref`s.
+    fn container(&self, s: &Value, seen: &mut HashSet<String>) -> Option<Container> {
+        match str_field(s, "type") {
+            Some("array") => return Some(Container::Array),
+            Some("object") => return Some(Container::Map),
+            Some(_) => return None,
+            None => {}
+        }
+        // A `$ref` use is what its target is, whatever keywords sit beside it.
+        let Some(target) = get_ref(s)
+            .or_else(|| single_ref_wrapper(s))
+            .and_then(ref_pointer)
+        else {
+            return s
+                .get("additionalProperties")
+                .is_some_and(Value::is_object)
+                .then_some(Container::Map);
+        };
+        if !seen.insert(target.to_string()) {
+            return None;
+        }
+        let (target, _) = strip_null(self.resolve(target));
+        self.container(&target, seen)
     }
 
     /// Types that never need their own model: scalars, arrays and maps.
@@ -1063,6 +1139,13 @@ impl<'a> Lowerer<'a> {
 
     /// Runs the passes that need every model to exist.
     pub fn finish(&mut self) {
+        if self.rules_beside_ref.get() {
+            self.warn_once(crate::diagnostics::Diagnostic::new(
+                "unsupported-keyword",
+                crate::diagnostics::Impact::IgnoredConstraint,
+                "schema keywords `not` and `propertyNames` in the `items` or `additionalProperties` beside a `$ref` are not enforced (the `$ref`'d schema decides the type)",
+            ));
+        }
         self.fix_tag_fields();
         self.newtype_recursive_aliases();
         self.box_cycles();
@@ -1343,6 +1426,171 @@ fn closed_empty_object(s: &Value) -> bool {
         && s.get("additionalProperties") == Some(&Value::Bool(false))
 }
 
+/// Whether `constraints` reads this keyword's value: one it drops (`maxLength: 2.0`, a number
+/// `pattern`) must not count as checked.
+fn read_by_constraints(key: &str, value: &Value) -> bool {
+    match key {
+        "minLength" | "maxLength" | "minItems" | "maxItems" => value.is_u64(),
+        "minimum" | "maximum" | "multipleOf" => value.is_number(),
+        "exclusiveMinimum" | "exclusiveMaximum" => value.is_number() || value.is_boolean(),
+        "pattern" | "format" => value.is_string(),
+        _ => false,
+    }
+}
+
+/// Clears `not` and `keys` (`propertyNames`) at every depth; whether there were any.
+fn strip_rules(c: &mut Constraints) -> bool {
+    let mut any = !c.not.is_empty() || c.keys.is_some();
+    c.not.clear();
+    c.keys = None;
+    if let Some(items) = c.items.as_deref_mut() {
+        any |= strip_rules(items);
+    }
+    any
+}
+
+/// Whether `not` or `propertyNames` appear in a schema's `items` or `additionalProperties`,
+/// at any depth of them.
+fn rules_in_elements(s: &Value) -> bool {
+    ["items", "additionalProperties"].iter().any(|k| {
+        s.get(*k).is_some_and(|e| {
+            e.get("not").is_some() || e.get("propertyNames").is_some() || rules_in_elements(e)
+        })
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Container {
+    Array,
+    Map,
+}
+
+/// Whether a `propertyNames` schema only constrains strings in ways crabspec checks on a map's
+/// keys: length, `pattern` and `format`.
+fn checkable_property_names(names: &Value) -> bool {
+    let Value::Object(names) = names else {
+        return false;
+    };
+    names.iter().all(|(key, value)| match key.as_str() {
+        "type" => value == "string",
+        "minLength" | "maxLength" | "pattern" | "format" => read_by_constraints(key, value),
+        "description" | "title" | "example" | "examples" | "$comment" | "deprecated" => true,
+        _ => false,
+    })
+}
+
+/// The keywords a `not` schema may use for crabspec to check it: those `constraints` reads,
+/// plus annotations. (Anything else, `required`, `enum`, `type`, is reported.)
+const NOT_KEYWORDS: &[&str] = &[
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minItems",
+    "maxItems",
+];
+
+/// A schema's `not`, when crabspec checks it: the schema itself is a plain `string` (without
+/// a `format`, which may make it another Rust type), `integer` or `array`, and the
+/// `not` uses only `NOT_KEYWORDS`, at least one of them.
+pub fn checkable_not(schema: &Value) -> Option<&Value> {
+    let not = schema.get("not")?;
+    checkable_not_for(schema, not).then_some(not)
+}
+
+/// Whether crabspec checks the `not` schema `not` on `schema`.
+fn checkable_not_for(schema: &Value, not: &Value) -> bool {
+    let (Value::Object(map), Value::Object(not)) = (schema, not) else {
+        return false;
+    };
+    // `null` would fail the `not` (see `spec::strip_null`, which drops it while lowering).
+    if map.get("nullable") == Some(&Value::Bool(true)) {
+        return false;
+    }
+    let plain = match map.get("type").and_then(Value::as_str) {
+        // A `format`, `contentMediaType` or `contentEncoding` can make it another Rust type
+        // (a date, an upload, bytes).
+        Some("string") => !["format", "contentMediaType", "contentEncoding"]
+            .iter()
+            .any(|k| map.contains_key(*k)),
+        // Not `number`: an `f64` rounds the value sent (`9007199254740993` arrives as
+        // `9007199254740992`), so a `not` could match a value it doesn't.
+        Some("integer" | "array") => true,
+        _ => false,
+    };
+    let shaped = [
+        "$ref",
+        "enum",
+        "const",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "properties",
+        "discriminator",
+    ]
+    .iter()
+    .any(|k| map.contains_key(*k));
+    let annotation = |k: &str| matches!(k, "description" | "title" | "$comment");
+    // Each value must be one `constraints` reads: a keyword it drops (`minLength: 2.0`) would
+    // make the `not` match more, and reject valid values.
+    let keywords = not
+        .iter()
+        .all(|(k, v)| (k != "format" && read_by_constraints(k, v)) || annotation(k));
+    let any = not.keys().any(|k| NOT_KEYWORDS.contains(&k.as_str()));
+    // Bounds are integers written as integers below 2^53: a decimal literal is rounded on
+    // reading (`1.0000000000000001` is `1`), and so are larger integers in an `f64`, so the
+    // `not` could match values next to its bound.
+    let exact = not.values().all(|v| match v {
+        Value::Number(n) => {
+            n.as_i64().is_some_and(|n| n.unsigned_abs() < 1 << 53)
+                || n.as_u64().is_some_and(|n| n < 1 << 53)
+        }
+        _ => true,
+    });
+    // A numeric `exclusiveMinimum` replaces `minimum` in `constraints` instead of combining
+    // with it: fine for a constraint (the looser bound is kept), wrong under `not`.
+    let numeric = |k: &str| not.get(k).is_some_and(Value::is_number);
+    let both_bounds = (not.contains_key("minimum") && numeric("exclusiveMinimum"))
+        || (not.contains_key("maximum") && numeric("exclusiveMaximum"));
+    plain && !shaped && keywords && any && !both_bounds && exact
+}
+
+/// A schema's `propertyNames`, when crabspec checks it: the schema (with `null` stripped)
+/// becomes a map, not a struct, union or `$ref`, and `propertyNames` is
+/// `checkable_property_names`.
+pub fn checkable_property_names_on(schema: &Value) -> Option<&Value> {
+    let names = schema.get("propertyNames")?;
+    checkable_names_for(schema, names).then_some(names)
+}
+
+/// Whether crabspec checks the `propertyNames` schema `names` on `schema`.
+fn checkable_names_for(schema: &Value, names: &Value) -> bool {
+    let Value::Object(map) = schema else {
+        return false;
+    };
+    let shaped = [
+        "$ref",
+        "enum",
+        "const",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "properties",
+        "discriminator",
+    ]
+    .iter()
+    .any(|k| map.contains_key(*k));
+    let object = map.get("type").and_then(Value::as_str) == Some("object")
+        || map
+            .get("additionalProperties")
+            .is_some_and(Value::is_object);
+    object && !shaped && !closed_empty_object(schema) && checkable_property_names(names)
+}
+
 /// Validation keywords crabspec enforces. Handles both the 3.0 (boolean) and 3.1 (numeric)
 /// forms of `exclusiveMinimum`/`exclusiveMaximum`.
 pub fn constraints(s: &Value) -> Constraints {
@@ -1379,7 +1627,25 @@ pub fn constraints(s: &Value) -> Constraints {
         min_properties: int("minProperties"),
         max_properties: int("maxProperties"),
         items: None,
+        keys: None,
+        not: Vec::new(),
     };
+    if let Some(names) = checkable_property_names_on(s) {
+        let keys = constraints(names);
+        if !keys.is_empty() {
+            c.keys = Some(Box::new(keys));
+        }
+    }
+    if let Some(not) = s.get("not").filter(|not| checkable_not_for(s, not)) {
+        let mut shown = not.clone();
+        if let Value::Object(map) = &mut shown {
+            map.retain(|k, _| NOT_KEYWORDS.contains(&k.as_str()));
+        }
+        c.not.push(NotRule {
+            constraints: constraints(not),
+            shown: serde_json::to_string(&shown).unwrap_or_default(),
+        });
+    }
     if str_field(s, "type").is_none_or(|t| t == "string") {
         c.patterns = str_field(s, "pattern")
             .map(str::to_string)

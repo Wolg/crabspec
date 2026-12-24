@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::ir::*;
 use crate::lower::{Dir, Lowerer};
 use crate::naming::{pascal, snake, status_variant, unique};
-use crate::spec::{escape, get_ref, ref_pointer, str_field, strip_null};
+use crate::spec::{escape, get_ref, ref_pointer, single_ref_wrapper, str_field, strip_null};
 
 const METHODS: &[&str] = &[
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
@@ -446,36 +446,26 @@ fn is_text(media: &str) -> bool {
 /// The constraints a text body's schema puts on the string (`minLength`, `maxLength`,
 /// `pattern`, a format) and the values its `enum` or `const` allows; none unless the schema
 /// is a string.
-fn text_constraints(
-    l: &mut Lowerer,
-    doc: &Value,
-    content: &Value,
-    ptr: &str,
-    type_prefix: &str,
-) -> (Constraints, Vec<String>) {
+fn text_constraints(l: &Lowerer, content: &Value) -> (Constraints, Vec<String>) {
     let none = (Constraints::default(), Vec::new());
     let Some(schema) = content.get("schema") else {
         return none;
     };
-    // Inline, so a `$ref`'d string alias gives its constraints, and keywords beside the
-    // `$ref` combine with them (as `allOf`); without `--format-types`, so a format is checked
-    // on the text.
-    let mut parts = vec![deref(doc, schema).clone()];
-    if let Value::Object(fields) = schema
-        && fields.contains_key("$ref")
-    {
-        let siblings: serde_json::Map<String, Value> = fields
-            .iter()
-            .filter(|(k, _)| *k != "$ref")
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        if !siblings.is_empty() {
-            parts.push(Value::Object(siblings));
+    // What the text is, following `$ref`s and `allOf: [{$ref}]` wrappers: a string, or
+    // (OpenAPI 3.1) only string values with no other type. (`type: [string]` is `string`,
+    // and `null` is stripped, as everywhere else.)
+    let (schema, _) = strip_null(schema);
+    let mut types = Vec::new();
+    // Every `enum`/`const` on the way applies: the values are those all of them allow.
+    let mut values: Option<Vec<String>> = None;
+    // Every schema reached through a `$ref` or an `allOf: [{$ref}]` member, each once.
+    let mut pending = vec![schema.clone()];
+    let mut seen = HashSet::new();
+    while let Some(current) = pending.pop() {
+        if let Some(ty) = current.get("type").and_then(Value::as_str) {
+            types.push(ty.to_string());
         }
-    }
-    let values: Vec<String> = parts
-        .iter()
-        .find_map(|part| match (part.get("const"), part.get("enum")) {
+        let here = match (current.get("const"), current.get("enum")) {
             (Some(Value::String(one)), _) => Some(vec![one.clone()]),
             (_, Some(Value::Array(all))) if all.iter().all(Value::is_string) => Some(
                 all.iter()
@@ -483,38 +473,28 @@ fn text_constraints(
                     .collect(),
             ),
             _ => None,
-        })
-        .unwrap_or_default();
-    let types: Vec<&str> = parts
-        .iter()
-        .filter_map(|p| p.get("type").and_then(Value::as_str))
-        .collect();
-    // A string, or (OpenAPI 3.1) only string values with no other type.
-    let string = types.contains(&"string") || (types.is_empty() && !values.is_empty());
+        };
+        if let Some(here) = here {
+            values = Some(match values {
+                Some(before) => before.into_iter().filter(|v| here.contains(v)).collect(),
+                None => here,
+            });
+        }
+        let targets = [get_ref(&current), single_ref_wrapper(&current)];
+        for target in targets.into_iter().flatten().filter_map(ref_pointer) {
+            if seen.insert(target.to_string()) {
+                pending.push(strip_null(l.resolve(target)).0);
+            }
+        }
+    }
+    let values = values.unwrap_or_default();
+    let string = types.iter().any(|t| t == "string") || (types.is_empty() && !values.is_empty());
     if !string {
         return none;
     }
-    for part in &mut parts {
-        if let Value::Object(part) = part {
-            part.remove("enum");
-            part.remove("const");
-            part.insert("type".into(), Value::String("string".into()));
-        }
-    }
-    let format_types = std::mem::take(&mut l.format_types);
-    let mut constraints = Constraints::default();
-    let mut plain = true;
-    for part in &parts {
-        let (ty, _, c) = l.ty_of(part, ptr, &format!("{type_prefix}Body"), Dir::Write);
-        plain &= ty == Ty::String;
-        constraints.merge(c);
-    }
-    l.format_types = format_types;
-    if plain {
-        (constraints, values)
-    } else {
-        (Constraints::default(), values)
-    }
+    // The text's checks, with those of what it references, as for any other value (a format
+    // is checked on the text: it stays a `String`).
+    (l.full_constraints(&schema, &mut Vec::new()), values)
 }
 
 fn is_xml(bare: &str) -> bool {
@@ -701,13 +681,7 @@ fn lower_body(
             match content.iter().next() {
                 Some((first, _)) if is_text(first) => {
                     let (media, text) = first_text.expect("a text media type");
-                    (constraints, text_values) = text_constraints(
-                        l,
-                        doc,
-                        text,
-                        &format!("{body_ptr}/content/{}/schema", escape(media)),
-                        type_prefix,
-                    );
+                    (constraints, text_values) = text_constraints(l, text);
                     // Every text media type with the same schema is accepted; a range only
                     // when no text type has another schema, which the range would let through.
                     let differs = |c: &Value| c.get("schema") != text.get("schema");

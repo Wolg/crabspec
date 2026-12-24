@@ -732,6 +732,26 @@ fn key_rules_count_the_keys_sent() {
     assert!(validation_extras::rt::lenient_unions(|| serde_json::from_str::<Patch>("{}")).is_ok());
     assert!(body::<WithLabels>(r#"{"labels": {"a": "1", "b": "2"}}"#).is_ok());
     assert_eq!(rejected::<WithLabels>(r#"{"labels": {"a": "1", "b": "2", "c": "3"}}"#).2, "must have at most 2 properties");
+    // `propertyNames`: keys are checked, at the key's path.
+    assert!(body::<WithLabels>(r#"{"tags": {"ab": 1}}"#).is_ok());
+    let (_, path, message) = rejected::<WithLabels>(r#"{"tags": {"ab": 1, "Ab": 2}}"#);
+    assert_eq!(path, "body.tags.Ab");
+    assert!(message.contains("pattern"), "{message}");
+    assert!(rejected::<WithLabels>(r#"{"tags": {"abcdef": 1}}"#).2.contains('5'));
+}
+
+#[test]
+fn not_rejects_what_its_schema_accepts() {
+    assert!(body::<NotRules>(r#"{"port": 65533, "code": "ab", "tags": ["a"]}"#).is_ok());
+    assert!(body::<NotRules>(r#"{"keyed": null}"#).is_ok());
+    assert!(body::<NotRules>(r#"{"keyed": {"ab": "x"}}"#).is_ok());
+    assert_eq!(rejected::<NotRules>(r#"{"keyed": {"abc": "x"}}"#).1, "body.keyed.abc");
+    assert_eq!(rejected::<NotRules>(r#"{"never": ""}"#).1, "body.never");
+    let (_, path, message) = rejected::<NotRules>(r#"{"port": 65534}"#);
+    assert_eq!(path, "body.port");
+    assert!(message.contains("must not match"), "{message}");
+    assert_eq!(rejected::<NotRules>(r#"{"code": "xy"}"#).1, "body.code");
+    assert_eq!(rejected::<NotRules>(r#"{"tags": []}"#).1, "body.tags");
 }
 
 #[test]
