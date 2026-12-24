@@ -208,15 +208,22 @@ pub enum DeleteResponse {
 - A response with a JSON body carries it; a response without one is a unit variant.
 - Response headers in the spec become fields next to `body`; optional headers are `Option`.
 - `default` becomes `Other { status, body }`, and ranges like `4XX` become `ClientError { status, ... }`: you pick the status. It must be one a client reads back as that response: inside the range, and not a status another response declares (exact codes win over ranges, and ranges over `default`, as in the client). Otherwise an empty `500` is sent instead: `Other { status: StatusCode::OK, .. }` next to a declared `200` would make clients parse the error as the `200` body.
-- Non-JSON responses (files, server-sent events) carry a raw `axum::body::Body`. For server-sent events, build it with axum's own `Sse` (any `Stream` of events, e.g. from `tokio-stream` or `async-stream`):
+- Non-JSON responses (files, server-sent events) carry a raw `axum::body::Body`. For server-sent events (`text/event-stream`), `rt::sse(capacity)` gives a sender and the body; send events from a task while the response streams:
 
   ```rust
-  use axum::response::{IntoResponse, sse::{Event, KeepAlive, Sse}};
-
-  let events = updates.map(|u| Ok::<_, Infallible>(Event::default().event("update").json_data(u).unwrap()));
-  let body = Sse::new(events).keep_alive(KeepAlive::default()).into_response().into_body();
+  let (events, body) = rt::sse(16);
+  tokio::spawn(async move {
+      while let Some(update) = updates.recv().await {
+          let event = rt::SseEvent::json(&update).unwrap().event("update").unwrap();
+          if events.send(event).await.is_err() {
+              break; // the client went away
+          }
+      }
+  });
   Ok(WatchResponse::ok(body))
   ```
+
+  `SseEvent::new(text)` sends text (line breaks become several `data:` lines, as the format requires), `SseEvent::json(&value)` a value as JSON; `.event(..)` and `.id(..)` refuse line breaks, and `.retry(..)` sets the client's reconnect delay. `send` waits while `capacity` events are unread, so a slow client slows the sender down instead of filling memory, and fails once the client has gone. `events.comment("")` is a keep-alive for proxies that close quiet connections. The stream ends when every sender (they clone) is dropped. axum's own `Sse` works too: `Sse::new(stream).into_response().into_body()`.
 
   The generated client reads them as they arrive with `<operation>_events` (see [Server-sent events](client.md#server-sent-events)).
 
