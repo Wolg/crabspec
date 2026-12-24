@@ -83,6 +83,7 @@ The [documentation](docs/README.md) covers every step in detail ([online](https:
 
 ```sh
 cargo install crabspec      # or: cargo binstall crabspec, mise use github:Wolg/crabspec
+crabspec new openapi.yaml my-server                 # a server crate that runs: `cd my-server && cargo run`
 crabspec generate openapi.yaml -o my-api            # a whole crate
 crabspec generate openapi.yaml -o src/api --module  # or a module inside your crate
 crabspec generate openapi.yaml -o my-api --client   # plus a typed client sharing the server's types
@@ -234,7 +235,7 @@ crabspec is 0.x. Its rules until 1.0:
 
 ## Status
 
-crabspec is **v0.6 and experimental**. Expect breaking changes. Not supported yet:
+crabspec is **v0.6**: breaking changes come only in minor releases (see [Stability](#stability)), and the [roadmap](ROADMAP.md) says what comes next and what 1.0 needs. Not supported yet:
 
 - **Partial support:**
   - Request bodies that aren't JSON, forms, multipart or XML (plain text, binary) arrive as raw `Bytes`. Bodies are read whole: uploads aren't streamed. XML follows the spec's `xml` objects, namespaces included.

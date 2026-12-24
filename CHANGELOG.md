@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `crabspec new <spec> <dir>`: a server crate that runs at once: `Cargo.toml` with exactly the dependencies the generated code needs, the API in `src/api`, handler stubs in `src/handlers` and a `main.rs`; `cargo run` serves every route (stubs answer 501, protected routes 401 until `impl Security` is written; requests are already checked).
+- ROADMAP.md: what comes next, and the criteria for 1.0. README and Limitations no longer say "expect breaking changes": they come only in minor releases.
+
 ## 0.6.1 — 2026-12-23
 
 ### Added

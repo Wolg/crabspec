@@ -57,6 +57,8 @@ crabspec generate -o src/api
 
 Add `pub mod api;` to the crate root. In module mode, crabspec compares the enclosing crate's `Cargo.toml` with what the generated code needs (axum, serde with `derive`, serde_json, serde_path_to_error, and regex, reqwest or format-types crates when used) and names only the missing ones, one `module-dependency` warning each with the exact line, plus a `next` hint; add them. No warning means nothing is missing.
 
+For a new server with no crate yet, `crabspec new <spec> <dir>` does steps 3 and 4 at once and writes `Cargo.toml` (with the dependencies) and a `main.rs`; `cargo run` in it serves every route. Then go to step 5.
+
 ### 4. Scaffold the handlers
 
 ```sh
