@@ -434,7 +434,7 @@ fn absolute_paths_are_never_shown() {
     std::fs::create_dir_all(&secret).unwrap();
     std::fs::write(
         secret.join("thing.yaml"),
-        "type: object\npropertyNames: {maxLength: 9}\n",
+        "type: object\npatternProperties: {\"^x\": {type: string}}\n",
     )
     .unwrap();
     let secret = secret.to_str().unwrap().to_string();
