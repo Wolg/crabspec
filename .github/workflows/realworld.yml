@@ -39,7 +39,8 @@ jobs:
           extensions: pdo_pgsql
       - name: Install
         run: |
-          composer install --prefer-dist --no-progress --no-interaction
+          # No lock file: current patched releases (the example tracks Laravel 13).
+          composer update --prefer-dist --no-progress --no-interaction
           composer require dedoc/scramble --no-interaction --no-progress
       - name: Configure
         run: |

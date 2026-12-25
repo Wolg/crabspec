@@ -90,24 +90,51 @@ pub mod jwt {
         prv: Option<String>,
     }
 
+    /// `{"typ":"JWT","alg":"HS256"}`, as tymon writes it.
+    const HEADER: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9";
+
+    fn mac(secret: &str, signed: &str) -> hmac::Hmac<sha2::Sha256> {
+        use hmac::Mac;
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
+        mac.update(signed.as_bytes());
+        mac
+    }
+
     /// A token for `user_id`, valid for an hour (tymon's default `ttl`).
     pub fn issue(secret: &str, user_id: i64, iss: &str) -> String {
+        use base64::Engine;
+        use hmac::Mac;
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let now = chrono::Utc::now().timestamp();
         let jti: String = format!("{:016x}", rand_u64());
         let claims = Claims { iss: iss.to_string(), iat: now, exp: now + 3600, nbf: now, jti, sub: user_id.to_string(), prv: Some(prv()) };
-        jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256), &claims, &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes())).expect("HS256 encodes")
+        let signed = format!("{HEADER}.{}", b64.encode(serde_json::to_vec(&claims).expect("claims serialize")));
+        let signature = b64.encode(mac(secret, &signed).finalize().into_bytes());
+        format!("{signed}.{signature}")
     }
 
-    /// The user id in a valid token.
+    /// The user id in a valid token: HS256 only (any other `alg` is refused), the signature
+    /// checked in constant time, then `nbf` and `exp`.
     pub fn verify(secret: &str, token: &str) -> Option<i64> {
-        let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
-        validation.validate_nbf = true;
-        validation.set_required_spec_claims(&["exp", "sub"]);
-        let data = jsonwebtoken::decode::<Claims>(token, &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()), &validation).ok()?;
-        if data.claims.prv.as_deref().is_some_and(|p| p != prv()) {
+        use base64::Engine;
+        use hmac::Mac;
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let (signed, signature) = token.rsplit_once('.')?;
+        let (header, payload) = signed.split_once('.')?;
+        let header: serde_json::Value = serde_json::from_slice(&b64.decode(header).ok()?).ok()?;
+        if header.get("alg").and_then(|a| a.as_str()) != Some("HS256") {
             return None;
         }
-        data.claims.sub.parse().ok()
+        mac(secret, signed).verify_slice(&b64.decode(signature).ok()?).ok()?;
+        let claims: Claims = serde_json::from_slice(&b64.decode(payload).ok()?).ok()?;
+        let now = chrono::Utc::now().timestamp();
+        if claims.nbf > now || claims.exp <= now {
+            return None;
+        }
+        if claims.prv.as_deref().is_some_and(|p| p != prv()) {
+            return None;
+        }
+        claims.sub.parse().ok()
     }
 
     fn rand_u64() -> u64 {
