@@ -700,6 +700,16 @@ pub struct RequestBody {
     pub constraints: Constraints,
     /// For a text body: the values a string `enum` (or `const`) allows; empty for any.
     pub text_values: Vec<String>,
+    /// `x-crabspec-upload: disk`: the server saves a multipart body's files to temporary
+    /// files as they arrive, instead of reading the body into memory.
+    pub disk_uploads: bool,
+}
+
+impl RequestBody {
+    /// Whether the server reads this body with its files saved to disk.
+    pub fn saves_to_disk(&self) -> bool {
+        self.disk_uploads && self.media.multipart && matches!(self.kind, BodyKind::Json(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

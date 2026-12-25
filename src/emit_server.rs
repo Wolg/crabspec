@@ -838,17 +838,36 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     }
     // The body is read after authentication, so an unauthenticated client can't make the
     // server read a large one.
-    let read_body = uses_body.then(|| {
-        quote! {
+    // `x-crabspec-upload: disk`: a multipart body is read as it arrives, its files saved to
+    // temporary files.
+    let disk = op.body.as_ref().filter(|b| b.saves_to_disk());
+    let read_body = uses_body.then(|| match disk.map(|b| &b.kind) {
+        Some(BodyKind::Json(ty)) => {
+            let (statics, root) = form_shapes(ty, models);
+            quote! {
+                let body = {
+                    #statics
+                    match rt::read_body_spooled(&parts, body, &#root).await {
+                        Ok(body) => body,
+                        Err(problem) => return rt::reject(problems, problem),
+                    }
+                };
+            }
+        }
+        _ => quote! {
             let body = match rt::read_body(&parts, body).await {
                 Ok(body) => body,
                 Err(problem) => return rt::reject(problems, problem),
             };
-        }
+        },
     });
     if uses_body {
         build_args.push(quote!(body));
-        build_params.push(quote!(__body: Bytes));
+        if disk.is_some() {
+            build_params.push(quote!(__body: rt::SpooledBody));
+        } else {
+            build_params.push(quote!(__body: Bytes));
+        }
     }
 
     let parses = op.params.iter().map(|p| {
@@ -930,7 +949,11 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
             } else {
                 (quote!(), quote!(None))
             };
-            let call = quote!(rt::body_with::<#parsed>(__headers, &__body, #required, &__ACCEPT, #plan, #check)?#unwrap);
+            let call = if b.saves_to_disk() {
+                quote!(rt::body_with_spooled::<#parsed>(__headers, __body, #required, &__ACCEPT, #plan, #check)?#unwrap)
+            } else {
+                quote!(rt::body_with::<#parsed>(__headers, &__body, #required, &__ACCEPT, #plan, #check)?#unwrap)
+            };
             let bind = if b.required {
                 quote!(let body = #call.expect("required body checked");)
             } else {

@@ -173,6 +173,40 @@ impl DefaultApi for App {
         Ok(AnyTextResponse::no_content())
     }
 
+    async fn disk_upload(&self, _: Ctx, request: DiskUploadRequest) -> Result<DiskUploadResponse, rt::Error> {
+        let form = request.body;
+        assert!(form.file.bytes.is_empty());
+        let len = form.file.len();
+        if let Some(path) = form.file.path() {
+            assert!(path.exists());
+            assert_eq!(std::fs::metadata(path).unwrap().len(), len);
+            *DISK_PATH.lock().unwrap() = Some(path.to_path_buf());
+        }
+        let (filename, content_type) = (form.file.filename.clone(), form.file.content_type.clone());
+        let text = if form.title == "persist" {
+            let to = std::env::temp_dir().join(format!("crabspec-persisted-{}", std::process::id()));
+            let path = form.file.path().unwrap().to_path_buf();
+            form.file.persist(&to).await.unwrap();
+            assert!(!path.exists());
+            let text = std::fs::read_to_string(&to).unwrap();
+            std::fs::remove_file(&to).unwrap();
+            text
+        } else {
+            let bytes = form.file.into_bytes().await.unwrap();
+            if len > 1000 { format!("{len} bytes") } else { String::from_utf8(bytes.to_vec()).unwrap() }
+        };
+        let mut attachments = None;
+        if let Some(files) = form.attachments {
+            let mut out = Vec::new();
+            for f in files {
+                let name = f.filename.clone().unwrap_or_default();
+                out.push(format!("{name}={}", String::from_utf8_lossy(&f.into_bytes().await.unwrap())));
+            }
+            attachments = Some(out);
+        }
+        Ok(DiskUploadResponse::ok(UploadSummary { title: Some(form.title), count: form.count, filename, content_type, text: Some(text), attachments, meta_name: form.meta.and_then(|m| m.name) }))
+    }
+
     async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, rt::Error> {
         let form = request.body;
         Ok(UploadResponse::ok(UploadSummary {
@@ -188,6 +222,9 @@ impl DefaultApi for App {
         }))
     }
 }
+
+/// The temporary file of the last `/disk-uploads` file, to check it's gone afterwards.
+static DISK_PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 async fn send(content_type: &str, body: impl Into<Body>, path: &str) -> (StatusCode, serde_json::Value) {
     let request = Request::post(path).header("content-type", content_type).body(body.into()).unwrap();
@@ -449,6 +486,117 @@ async fn multipart_text_for_a_file_and_bad_bodies() {
     assert_eq!((status, summary["meta_name"].as_str().map(|s| s.starts_with('\0'))), (StatusCode::OK, Some(true)));
 }
 
+#[tokio::test]
+async fn disk_uploads_save_files_to_temporary_files() {
+    // The same body as to `/uploads`, in chunks that split the boundaries.
+    let body = concat!(
+        "preamble\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"title\"\r\n\r\n",
+        "My \"files\"\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"count\"\r\n\r\n",
+        "2\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"file\"; filename=\"a;b.txt\"\r\n",
+        "Content-Type: text/plain\r\n\r\n",
+        "hello\r\n--not a boundary\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"attachments\"; filename=\"x\"\r\n\r\n",
+        "1\r\n",
+        "------b0undary\r\n",
+        "content-disposition: form-data; name=\"attachments\"; filename=\"y\"\r\n\r\n",
+        "\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"meta\"\r\n",
+        "Content-Type: application/json\r\n\r\n",
+        "{\"name\": \"Ann\"}\r\n",
+        "------b0undary--\r\n",
+        "epilogue",
+    );
+    let expected = serde_json::json!({
+        "title": "My \"files\"", "count": 2, "filename": "a;b.txt", "content_type": "text/plain",
+        "text": "hello\r\n--not a boundary", "attachments": ["x=1", "y="], "meta_name": "Ann"
+    });
+    for size in [1, 3, 7, 64, body.len()] {
+        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> = body.as_bytes().chunks(size).map(|c| Ok(axum::body::Bytes::copy_from_slice(c))).collect();
+        let (status, summary) = send(MULTIPART, Body::from_stream(futures_util::stream::iter(chunks)), "/disk-uploads").await;
+        assert_eq!((status, &summary), (StatusCode::OK, &expected), "chunks of {size}");
+        let path = DISK_PATH.lock().unwrap().take().expect("the file was on disk");
+        assert!(!path.exists(), "the temporary file is deleted after the request");
+    }
+    // Validation, missing files and bad bodies answer as for a body in memory.
+    let body = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n--b--\r\n";
+    let long = body.replace("\r\n\r\nt\r\n", &format!("\r\n\r\n{}\r\n", "t".repeat(21)));
+    let (status, problem) = send("multipart/form-data; boundary=b", long, "/disk-uploads").await;
+    assert_eq!((status, problem["errors"][0]["path"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("body.title")));
+    let no_file = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b--\r\n";
+    assert_eq!(send("multipart/form-data; boundary=b", no_file, "/disk-uploads").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(send("multipart/form-data", body, "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data\r\n\r\nt\r\n--b--", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send("multipart/form-data; boundary=b", "", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
+    // A blank first header line ends the headers, in memory and on disk alike.
+    let blank = "--b\r\n\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b--\r\n";
+    for path in ["/uploads", "/disk-uploads"] {
+        assert_eq!(send("multipart/form-data; boundary=b", blank, path).await.0, StatusCode::BAD_REQUEST, "{path}");
+    }
+    // `uniqueItems` compares files on disk by what they hold.
+    let twice = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"a\"\r\n\r\nsame\r\n--b\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"a\"\r\n\r\nsame\r\n--b--\r\n";
+    assert_eq!(send("multipart/form-data; boundary=b", twice, "/disk-uploads").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let different = twice.replacen("same", "other", 1);
+    assert_eq!(send("multipart/form-data; boundary=b", different, "/disk-uploads").await.0, StatusCode::OK);
+    // Files are compared by what they hold, not their names.
+    let renamed = twice.replacen("filename=\"a\"", "filename=\"b\"", 1);
+    for path in ["/uploads", "/disk-uploads"] {
+        assert_eq!(send("multipart/form-data; boundary=b", renamed.clone(), path).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+    }
+    // So do files inside unique objects, in memory and on disk.
+    let pairs = |a: &str, b: &str| format!("--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"pairs[0][doc]\"; filename=\"a\"\r\n\r\n{a}\r\n--b\r\nContent-Disposition: form-data; name=\"pairs[1][doc]\"; filename=\"a\"\r\n\r\n{b}\r\n--b--\r\n");
+    for path in ["/uploads", "/disk-uploads"] {
+        assert_eq!(send("multipart/form-data; boundary=b", pairs("same", "same"), path).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        assert_eq!(send("multipart/form-data; boundary=b", pairs("same", "other"), path).await.0, StatusCode::OK, "{path}");
+        // Bytes that aren't UTF-8 are told apart.
+        let (a, b) = (pairs("\u{fe}", "\u{ff}"), pairs("\u{fe}", "\u{fe}"));
+        assert_eq!(send("multipart/form-data; boundary=b", a, path).await.0, StatusCode::OK, "{path}");
+        assert_eq!(send("multipart/form-data; boundary=b", b, path).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+    }
+    // `persist` moves the file.
+    let persist = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\npersist\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\nkept\r\n--b--\r\n";
+    let (status, summary) = send("multipart/form-data; boundary=b", persist, "/disk-uploads").await;
+    assert_eq!((status, &summary["text"]), (StatusCode::OK, &serde_json::json!("kept")));
+    // A JSON body is read whole, as usual.
+    let (status, _) = send("application/json", r#"{"title": "t", "file": "inline"}"#, "/disk-uploads").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn disk_uploads_keep_body_limits() {
+    let file = |size: usize| format!("--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nbig\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f\"\r\n\r\n{}\r\n--b--\r\n", "x".repeat(size));
+    // axum's default limit (2 MiB) applies to the whole body...
+    assert_eq!(send("multipart/form-data; boundary=b", file(3 << 20), "/disk-uploads").await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    // ...and `DefaultBodyLimit` raises it.
+    let send_big = |body: String| async move {
+        let app = router(Arc::new(App)).layer(axum::extract::DefaultBodyLimit::max(16 << 20));
+        let request = Request::post("/disk-uploads").header("content-type", "multipart/form-data; boundary=b").body(Body::from(body)).unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+    };
+    let (status, summary) = send_big(file(3 << 20)).await;
+    assert_eq!((status, &summary["text"]), (StatusCode::OK, &serde_json::json!(format!("{} bytes", 3 << 20))));
+    // The epilogue counts toward the limit too, and a body of another type stays under 2 MiB.
+    let epilogue = format!("{}{}", file(10), "e".repeat(3 << 20));
+    assert_eq!(send("multipart/form-data; boundary=b", epilogue, "/disk-uploads").await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let app = router(Arc::new(App)).layer(axum::extract::DefaultBodyLimit::max(16 << 20));
+    let json = Request::post("/disk-uploads").header("content-type", "application/json").body(Body::from("x".repeat(3 << 20))).unwrap();
+    assert_eq!(app.oneshot(json).await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    // Fields that aren't files stay in memory, at most 2 MiB of them.
+    let text = format!("--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n{}\r\n--b--\r\n", "t".repeat(3 << 20));
+    assert_eq!(send_big(text).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 /// A client that calls the router in process.
 fn client() -> Client<impl Transport> {
     let router = router(Arc::new(App));
@@ -516,6 +664,7 @@ async fn the_client_sends_forms_and_files() {
         file: Upload::new(b"bytes\r\n--crabspec".to_vec()).with_filename("quote\".bin").with_content_type("application/x-thing"),
         attachments: Some(vec![Upload::new(Bytes::from_static(b"1")).with_filename("one"), Upload::new(Bytes::from_static(b"2"))]),
         meta: Some(Owner { name: Some("Ann".into()), phone: None }),
+        pairs: None,
     };
     let UploadResponse::Ok(summary) = client().default().upload(UploadRequest { body: form }).await.unwrap();
     assert_eq!(summary.title.as_deref(), Some("t"));
@@ -687,6 +836,7 @@ async fn multipart_has_one_part_per_field_and_file() {
         file: Upload::new(b"data".to_vec()).with_filename("f.bin"),
         attachments: None,
         meta: Some(Owner { name: Some("Ann".into()), phone: None }),
+        pairs: None,
     };
     client(seen.clone()).default().upload(UploadRequest { body: form }).await.unwrap();
     let request = seen.lock().unwrap().take().unwrap();

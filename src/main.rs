@@ -1209,13 +1209,25 @@ fn new_crate(
             client_only: false,
         },
     )?;
-    let mut dependencies: String = probe
-        .dependencies
-        .iter()
-        .map(|d| format!("{}\n", d.line))
-        .collect();
-    dependencies
-        .push_str("tokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }\n");
+    // The project's `main` needs tokio too: one line with every feature either needs.
+    let mut tokio_features = vec!["macros", "rt-multi-thread"];
+    let mut dependencies = String::new();
+    for d in &probe.dependencies {
+        if d.name == "tokio" {
+            for f in &d.features {
+                if !tokio_features.contains(f) {
+                    tokio_features.push(f);
+                }
+            }
+        } else {
+            dependencies.push_str(&format!("{}\n", d.line));
+        }
+    }
+    let features: Vec<String> = tokio_features.iter().map(|f| format!("\"{f}\"")).collect();
+    dependencies.push_str(&format!(
+        "tokio = {{ version = \"1\", features = [{}] }}\n",
+        features.join(", ")
+    ));
     let write = |path: &str, text: String| -> Res<()> {
         let path = dir.join(path);
         if let Some(parent) = path.parent() {

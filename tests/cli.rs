@@ -1690,4 +1690,12 @@ fn new_starts_a_crate_once() {
     let reserved = crabspec(&dir, &["new", SPEC, "deps"]);
     assert!(!reserved.status.success());
     assert!(!dir.join("deps").exists());
+
+    // Generated code that needs tokio itself (files saved to disk) shares the one line.
+    let forms = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/forms.yaml");
+    let output = crabspec(&dir, &["new", forms, "uploads"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let cargo = std::fs::read_to_string(dir.join("uploads/Cargo.toml")).unwrap();
+    assert_eq!(cargo.matches("tokio = ").count(), 1, "{cargo}");
+    assert!(cargo.contains(r#"tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "io-util", "rt"] }"#), "{cargo}");
 }

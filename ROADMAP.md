@@ -4,7 +4,7 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 
 ## Next
 
-- **Streaming uploads**: multipart files read as a stream instead of whole, for large uploads.
+- **Streaming uploads to the handler**: a multipart file handed over as a stream (to pass it to object storage without a temporary file), and the client sending a file from disk.
 - **Typed event data**: OpenAPI 3.2's `itemSchema` for `text/event-stream`, so `rt::sse` and the client's `<method>_events` carry the spec's type.
 - **Schema keywords still reported, not enforced**: `prefixItems`, `contains`, `patternProperties`, `if`/`then`/`else`, and `not`/`propertyNames` beyond the checked forms, in order of how often the [corpus](corpus/STATS.md) uses them.
 - **Colliding keywords**: merge (rather than drop) the `additionalProperties`/`items` that `allOf` members, or a nullable union and its member, both define.

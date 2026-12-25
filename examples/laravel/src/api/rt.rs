@@ -783,6 +783,13 @@ pub fn float_key(x: f64) -> u64 {
 /// (`1` equals `1.0`), objects by their keys and values regardless of order.
 #[doc(hidden)]
 pub fn canonical<T: Serialize>(item: &T) -> String {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CANONICAL.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(CANONICAL.with(|c| c.replace(true)));
     let mut out = String::new();
     match serde_json::to_value(item) {
         Ok(value) => write_canonical(&value, &mut out),
@@ -790,6 +797,33 @@ pub fn canonical<T: Serialize>(item: &T) -> String {
         Err(e) => out = format!("!{e}{:p}", item),
     }
     out
+}
+
+thread_local! {
+    /// While [`canonical`] runs: values that can't be JSON (a file saved to disk) write a key.
+    static CANONICAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The key of the file a marker string stands for (see [`set_upload_key`]).
+#[doc(hidden)]
+pub type UploadKey = fn(&str) -> Option<String>;
+
+thread_local! {
+    /// While a multipart body is decoded: the key of the file a marker string stands for.
+    static UPLOAD_KEY: std::cell::Cell<Option<UploadKey>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the resolver of file markers for `uniqueItems` (see [`UPLOAD_KEY`]), returning the
+/// previous one.
+#[doc(hidden)]
+pub fn set_upload_key(key: Option<UploadKey>) -> Option<UploadKey> {
+    UPLOAD_KEY.with(|k| k.replace(key))
+}
+
+/// Whether [`canonical`] is serializing, for values with no JSON form of their own.
+#[doc(hidden)]
+pub fn in_canonical() -> bool {
+    CANONICAL.with(|c| c.get())
 }
 
 /// The canonical form behind [`canonical`]: equal strings for equal JSON values.
@@ -807,9 +841,15 @@ fn write_canonical(value: &serde_json::Value, out: &mut String) {
             let negative = digits != 0 && n.as_f64().is_some_and(|f| f < 0.0);
             let _ = write!(out, "#{}{digits}e{exponent};", if negative { "-" } else { "" });
         }
-        Value::String(s) => {
-            let _ = write!(out, "s{}:{s}", s.len());
-        }
+        Value::String(s) => match UPLOAD_KEY.with(|k| k.get()).and_then(|key| key(s)) {
+            // A file's marker: the file's own key, as `canonical` writes it.
+            Some(key) => {
+                let _ = write!(out, "s{}:{key}", key.len());
+            }
+            None => {
+                let _ = write!(out, "s{}:{s}", s.len());
+            }
+        },
         Value::Array(items) => {
             out.push('[');
             items.iter().for_each(|item| write_canonical(item, out));

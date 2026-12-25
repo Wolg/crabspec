@@ -171,6 +171,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UploadSummary"
+  /disk-uploads:
+    post:
+      operationId: diskUpload
+      x-crabspec-upload: disk
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadForm"
+      responses:
+        "200":
+          description: What arrived, saved to disk.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
 components:
   schemas:
     NoteText: {type: string, minLength: 1, maxLength: 20, pattern: "^[^#]*$"}
@@ -245,6 +262,13 @@ components:
           items: {type: string, format: binary}
         meta:
           $ref: "#/components/schemas/Owner"
+        pairs:
+          type: array
+          uniqueItems: true
+          items:
+            type: object
+            properties:
+              doc: {type: string, format: binary}
     UploadSummary:
       type: object
       properties:

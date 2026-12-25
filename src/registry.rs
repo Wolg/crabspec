@@ -356,6 +356,14 @@ pub const CODES: &[CodeInfo] = &[
         example: "Box:\n  type: object\n  required: [name]\n  properties: {name: {type: string, minLength: 1}}",
     },
     CodeInfo {
+        code: "upload-mode",
+        impacts: OTHER,
+        title: "An `x-crabspec-upload` that doesn't apply",
+        cause: "`x-crabspec-upload` is `disk` or `memory`, and `disk` applies only to an operation whose request body is `multipart/form-data` with properties; otherwise it is ignored.",
+        fix: "Put `x-crabspec-upload: disk` on an operation (or request body) that accepts `multipart/form-data`, or remove it.",
+        example: "post:\n  x-crabspec-upload: disk\n  requestBody:\n    content:\n      multipart/form-data:\n        schema:\n          type: object\n          properties:\n            file: {type: string, format: binary}",
+    },
+    CodeInfo {
         code: "webhooks-ignored",
         impacts: SKIPPED,
         title: "The document's `webhooks` are not generated",

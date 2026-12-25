@@ -36,6 +36,7 @@ impl Call {
                 let (filename, content_type, data): (Option<&str>, Option<&str>, std::borrow::Cow<'_, [u8]>) = match (file, item) {
                     // `null` is an empty field, which the server reads as `null` where allowed.
                     (_, serde_json::Value::Null) => (None, None, std::borrow::Cow::Borrowed(&b""[..])),
+                    (Some(file), _) if file.file.is_some() => return Err(ClientError::Request(format!("`{name}`: a file saved to disk can't be sent; read it with `into_bytes` first"))),
                     (Some(file), _) => (Some(file.filename.as_deref().unwrap_or(name)), Some(file.content_type.as_deref().unwrap_or("application/octet-stream")), std::borrow::Cow::Borrowed(&file.bytes[..])),
                     (None, serde_json::Value::String(text)) => (None, None, std::borrow::Cow::Borrowed(text.as_bytes())),
                     (None, serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {

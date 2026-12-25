@@ -783,6 +783,13 @@ pub fn float_key(x: f64) -> u64 {
 /// (`1` equals `1.0`), objects by their keys and values regardless of order.
 #[doc(hidden)]
 pub fn canonical<T: Serialize>(item: &T) -> String {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CANONICAL.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(CANONICAL.with(|c| c.replace(true)));
     let mut out = String::new();
     match serde_json::to_value(item) {
         Ok(value) => write_canonical(&value, &mut out),
@@ -790,6 +797,33 @@ pub fn canonical<T: Serialize>(item: &T) -> String {
         Err(e) => out = format!("!{e}{:p}", item),
     }
     out
+}
+
+thread_local! {
+    /// While [`canonical`] runs: values that can't be JSON (a file saved to disk) write a key.
+    static CANONICAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The key of the file a marker string stands for (see [`set_upload_key`]).
+#[doc(hidden)]
+pub type UploadKey = fn(&str) -> Option<String>;
+
+thread_local! {
+    /// While a multipart body is decoded: the key of the file a marker string stands for.
+    static UPLOAD_KEY: std::cell::Cell<Option<UploadKey>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the resolver of file markers for `uniqueItems` (see [`UPLOAD_KEY`]), returning the
+/// previous one.
+#[doc(hidden)]
+pub fn set_upload_key(key: Option<UploadKey>) -> Option<UploadKey> {
+    UPLOAD_KEY.with(|k| k.replace(key))
+}
+
+/// Whether [`canonical`] is serializing, for values with no JSON form of their own.
+#[doc(hidden)]
+pub fn in_canonical() -> bool {
+    CANONICAL.with(|c| c.get())
 }
 
 /// The canonical form behind [`canonical`]: equal strings for equal JSON values.
@@ -807,9 +841,15 @@ fn write_canonical(value: &serde_json::Value, out: &mut String) {
             let negative = digits != 0 && n.as_f64().is_some_and(|f| f < 0.0);
             let _ = write!(out, "#{}{digits}e{exponent};", if negative { "-" } else { "" });
         }
-        Value::String(s) => {
-            let _ = write!(out, "s{}:{s}", s.len());
-        }
+        Value::String(s) => match UPLOAD_KEY.with(|k| k.get()).and_then(|key| key(s)) {
+            // A file's marker: the file's own key, as `canonical` writes it.
+            Some(key) => {
+                let _ = write!(out, "s{}:{key}", key.len());
+            }
+            None => {
+                let _ = write!(out, "s{}:{s}", s.len());
+            }
+        },
         Value::Array(items) => {
             out.push('[');
             items.iter().for_each(|item| write_canonical(item, out));
@@ -3399,16 +3439,40 @@ pub fn base64_encode(bytes: &[u8], out: &mut dyn std::fmt::Write) -> std::fmt::R
 /// `Content-Type` when the part had them. To send one, build it with [`Upload::new`] and the
 /// `with_` methods. Outside a multipart body (a JSON body, a form), a file is text: it is
 /// written as a string (invalid UTF-8 replaced) and read from one.
+///
+/// An operation marked `x-crabspec-upload: disk` saves each file to a temporary file instead
+/// of memory: `file` is set and `bytes` is empty. [`Upload::len`] counts either, and the
+/// server's `into_bytes` and `persist` read or move either.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Upload {
     pub filename: Option<String>,
     pub content_type: Option<String>,
     pub bytes: axum::body::Bytes,
+    /// The temporary file holding the data, for an operation marked
+    /// `x-crabspec-upload: disk`; `bytes` is then empty.
+    pub file: Option<UploadFile>,
 }
 
 impl Upload {
     pub fn new(bytes: impl Into<axum::body::Bytes>) -> Self {
-        Upload { filename: None, content_type: None, bytes: bytes.into() }
+        Upload { filename: None, content_type: None, bytes: bytes.into(), file: None }
+    }
+
+    /// The size of the file in bytes, in memory or on disk.
+    pub fn len(&self) -> u64 {
+        match &self.file {
+            Some(file) => file.len(),
+            None => self.bytes.len() as u64,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The temporary file holding the data, when it was saved to disk.
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.file.as_ref().map(UploadFile::path)
     }
 
     pub fn with_filename(mut self, filename: impl Into<String>) -> Self {
@@ -3420,6 +3484,110 @@ impl Upload {
         self.content_type = Some(content_type.into());
         self
     }
+}
+
+/// A temporary file holding an upload, deleted when the last clone is dropped (unless
+/// `persist` moved it).
+#[derive(Clone)]
+pub struct UploadFile(std::sync::Arc<UploadFileInner>);
+
+struct UploadFileInner {
+    path: std::path::PathBuf,
+    len: u64,
+    /// The data's hash under [`upload_hasher`], so equal files compare and hash alike.
+    digest: u64,
+}
+
+/// The hasher of files saved to disk: keyed once per process, so a client can't choose two
+/// files that collide.
+#[doc(hidden)]
+pub fn upload_hasher() -> std::collections::hash_map::DefaultHasher {
+    use std::hash::BuildHasher;
+    static KEYS: std::sync::OnceLock<std::collections::hash_map::RandomState> = std::sync::OnceLock::new();
+    KEYS.get_or_init(std::collections::hash_map::RandomState::new).build_hasher()
+}
+
+impl Drop for UploadFileInner {
+    fn drop(&mut self) {
+        if !self.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl UploadFile {
+    #[doc(hidden)]
+    pub fn new(path: std::path::PathBuf, len: u64, digest: u64) -> Self {
+        UploadFile(std::sync::Arc::new(UploadFileInner { path, len, digest }))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0.path
+    }
+
+    pub fn len(&self) -> u64 {
+        self.0.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    /// The path, if this is the last handle to the file: the file then outlives it.
+    #[doc(hidden)]
+    pub fn into_kept_path(self) -> Result<std::path::PathBuf, Self> {
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(mut inner) => Ok(std::mem::take(&mut inner.path)),
+            Err(shared) => Err(UploadFile(shared)),
+        }
+    }
+}
+
+impl std::fmt::Debug for UploadFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadFile").field("path", &self.0.path).field("len", &self.0.len).finish()
+    }
+}
+
+/// Two files are equal when they hold the same data (as `uniqueItems` compares them): the
+/// same size and the same 64-bit hash, keyed per process so a client can't choose a collision.
+impl PartialEq for UploadFile {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || (self.0.len == other.0.len && self.0.digest == other.0.digest)
+    }
+}
+
+impl Eq for UploadFile {}
+
+impl std::hash::Hash for UploadFile {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.0.len, self.0.digest).hash(state);
+    }
+}
+
+impl Upload {
+    /// The file's identity for `uniqueItems`: its size and keyed hash, the same in memory
+    /// and on disk, and binary-safe.
+    #[doc(hidden)]
+    pub fn unique_key(&self) -> String {
+        let digest = match &self.file {
+            Some(file) => file.0.digest,
+            None => {
+                use std::hash::Hasher;
+                let mut hasher = upload_hasher();
+                hasher.write(&self.bytes);
+                hasher.finish()
+            }
+        };
+        format!("\u{0}crabspec-file:{}:{digest:016x}", self.len())
+    }
+}
+
+/// The key of the file behind a marker, while [`with_uploads`] decodes.
+fn marker_key(text: &str) -> Option<String> {
+    UPLOADS.with(|u| {
+        u.borrow().as_ref().filter(|(_, _, collecting)| !*collecting).and_then(|(marker, uploads, _)| upload_index(text, marker).and_then(|i| uploads.get(i)).map(Upload::unique_key))
+    })
 }
 
 impl Validate for Upload {
@@ -3446,13 +3614,14 @@ fn upload_marker() -> String {
 /// takes `uploads[i]`.
 #[doc(hidden)]
 pub fn with_uploads<T>(marker: &str, uploads: Vec<Upload>, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<(String, Vec<Upload>, bool)>);
+    struct Restore(Option<(String, Vec<Upload>, bool)>, Option<UploadKey>);
     impl Drop for Restore {
         fn drop(&mut self) {
             UPLOADS.with(|u| *u.borrow_mut() = self.0.take());
+            set_upload_key(self.1);
         }
     }
-    let _restore = Restore(UPLOADS.with(|u| u.borrow_mut().replace((marker.to_string(), uploads, false))));
+    let _restore = Restore(UPLOADS.with(|u| u.borrow_mut().replace((marker.to_string(), uploads, false))), set_upload_key(Some(marker_key)));
     f()
 }
 
@@ -3489,6 +3658,8 @@ impl Serialize for Upload {
         });
         match marked {
             Some(text) => s.serialize_str(&text),
+            None if in_canonical() => s.serialize_str(&self.unique_key()),
+            None if self.file.is_some() => Err(serde::ser::Error::custom("a file saved to disk can't be written as text; read it with `into_bytes` first")),
             None => s.serialize_str(&String::from_utf8_lossy(&self.bytes)),
         }
     }
@@ -4298,7 +4469,9 @@ fn form_malformed(what: &str, detail: impl fmt::Display) -> Problem {
 /// A decoded form value: text, or a multipart part.
 enum FormItem {
     Text(String),
-    Part { data: Bytes, filename: Option<String>, content_type: Option<String> },
+    /// `file` holds a part saved to disk (`x-crabspec-upload: disk`, never empty); `data` is
+    /// then empty.
+    Part { data: Bytes, filename: Option<String>, content_type: Option<String>, file: Option<UploadFile> },
 }
 
 /// Form fields by key, with `a[b][0]` keys nested.
@@ -4419,6 +4592,11 @@ fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Va
 /// A `multipart/form-data` body as the JSON its shape says, and the files it holds.
 fn multipart_value(bytes: &Bytes, boundary: &str, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
     let parts = multipart_parts(bytes, boundary).map_err(|e| form_malformed("multipart", e))?;
+    multipart_from_parts(parts, shape, marker)
+}
+
+/// The JSON of multipart parts, with the files behind `marker`.
+fn multipart_from_parts(parts: Vec<(String, FormItem)>, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
     let mut root = FormNode::branch();
     let mut nodes = 0;
     for (name, item) in parts {
@@ -4476,37 +4654,53 @@ fn multipart_parts(bytes: &Bytes, boundary: &str) -> Result<Vec<(String, FormIte
         if parts.len() >= MAX_FORM_FIELDS {
             return Err(format!("more than {MAX_FORM_FIELDS} parts"));
         }
-        let headers_end = find(bytes, b"\r\n\r\n", at)
-            .map(|i| i + 2)
-            .or_else(|| bytes[at..].starts_with(b"\r\n").then_some(at))
-            .ok_or("a part's headers don't end")?;
+        // A blank line ends the headers: at once, for a part without any.
+        let headers_end = if bytes[at..].starts_with(b"\r\n") {
+            at
+        } else {
+            find(bytes, b"\r\n\r\n", at).map(|i| i + 2).ok_or("a part's headers don't end")?
+        };
         if headers_end - at > 16 * 1024 {
             return Err("a part's headers are too long".into());
         }
-        let head = std::str::from_utf8(&bytes[at..headers_end]).map_err(|_| "a part's headers aren't UTF-8")?;
-        let (mut name, mut filename, mut content_type) = (None, None, None);
-        for line in head.split("\r\n").filter(|l| !l.is_empty()) {
-            let Some((key, value)) = line.split_once(':') else {
-                return Err(format!("invalid part header `{line}`"));
-            };
-            if key.trim().eq_ignore_ascii_case("content-disposition") {
-                for (k, v) in header_params(value) {
-                    if k.eq_ignore_ascii_case("name") {
-                        name = Some(v);
-                    } else if k.eq_ignore_ascii_case("filename") {
-                        filename = Some(v);
-                    }
-                }
-            } else if key.trim().eq_ignore_ascii_case("content-type") {
-                content_type = Some(value.trim().to_string());
-            }
-        }
+        let (name, filename, content_type) = part_head(&bytes[at..headers_end])?;
         let data_start = headers_end + 2;
         let end = find(bytes, next, data_start).ok_or("the body ends inside a part")?;
         let name = name.ok_or("a part has no name")?;
-        parts.push((name, FormItem::Part { data: bytes.slice(data_start..end), filename, content_type }));
+        parts.push((name, FormItem::Part { data: bytes.slice(data_start..end), filename, content_type, file: None }));
         at = end + next.len();
     }
+}
+
+/// A part's headers: its name, filename and `Content-Type`.
+#[allow(clippy::type_complexity)]
+fn part_head(head: &[u8]) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+    let head = std::str::from_utf8(head).map_err(|_| "a part's headers aren't UTF-8")?;
+    let (mut name, mut filename, mut content_type) = (None, None, None);
+    for line in head.split("\r\n").filter(|l| !l.is_empty()) {
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(format!("invalid part header `{line}`"));
+        };
+        if key.trim().eq_ignore_ascii_case("content-disposition") {
+            for (k, v) in header_params(value) {
+                if k.eq_ignore_ascii_case("name") {
+                    name = Some(v);
+                } else if k.eq_ignore_ascii_case("filename") {
+                    filename = Some(v);
+                }
+            }
+        } else if key.trim().eq_ignore_ascii_case("content-type") {
+            content_type = Some(value.trim().to_string());
+        }
+    }
+    Ok((name, filename, content_type))
+}
+
+fn unwrap_nullable_shape(mut shape: &'static FormShape) -> &'static FormShape {
+    while let FormShape::Nullable(inner) = shape {
+        shape = inner;
+    }
+    shape
 }
 
 fn is_json_media(content_type: &str) -> bool {
@@ -4519,7 +4713,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
     use serde_json::Value;
     match (shape, node) {
         (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Text(t)] if t.is_empty()) => Ok(Value::Null),
-        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, .. }] if data.is_empty()) => Ok(Value::Null),
+        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, file: None, .. }] if data.is_empty()) => Ok(Value::Null),
         (FormShape::Nullable(inner), node) => form_json(node, inner, marker, files),
         // A whole array sent as one JSON part (the default for multipart).
         (FormShape::Array(inner), FormNode::Leaf(mut items))
@@ -4570,12 +4764,17 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
 /// (so decoding reports the field).
 fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
     use serde_json::Value;
+    // A part saved to disk where its siblings turn out to make it a value (`files[0]` beside
+    // `files[x]`): refused rather than read back into memory.
+    if matches!(&item, FormItem::Part { file: Some(_), .. }) && !matches!(unwrap_nullable_shape(shape), FormShape::File) {
+        return Err("a file is sent where a value is expected".to_string());
+    }
     let shape = match shape {
         // An empty value is `null` where `null` is allowed.
         FormShape::Nullable(inner) => {
             let empty = match &item {
                 FormItem::Text(text) => text.is_empty(),
-                FormItem::Part { data, filename, .. } => data.is_empty() && filename.is_none(),
+                FormItem::Part { data, filename, file, .. } => data.is_empty() && filename.is_none() && file.is_none(),
             };
             if empty {
                 return Ok(Value::Null);
@@ -4585,8 +4784,8 @@ fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mu
         shape => shape,
     };
     let text = match item {
-        FormItem::Part { data, filename, content_type } if matches!(shape, FormShape::File) && !marker.is_empty() => {
-            files.push(Upload { filename, content_type, bytes: data });
+        FormItem::Part { data, filename, content_type, file } if matches!(shape, FormShape::File) && !marker.is_empty() => {
+            files.push(Upload { filename, content_type, bytes: data, file });
             return Ok(Value::String(format!("{marker}{}", files.len() - 1)));
         }
         FormItem::Part { data, content_type: Some(content_type), .. } if is_json_media(&content_type) => {

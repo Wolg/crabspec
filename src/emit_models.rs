@@ -1231,7 +1231,7 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
         _ => (item, false),
     };
     let hashable = match resolve(inner, models) {
-        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) | Ty::Upload => true,
+        Ty::String | Ty::Bool | Ty::I32 | Ty::I64 | Ty::U64 | Ty::Format(_) => true,
         Ty::Named(name) => matches!(
             models.get(name).map(|m| &m.kind),
             Some(
@@ -1269,6 +1269,11 @@ fn unique_check(item: &Ty, models: &Models, errors: &TokenStream) -> TokenStream
     };
     match resolve(inner, models) {
         _ if hashable => quote!(rt::check_unique(&p, v.iter(), #errors);),
+        // Files by what they hold (not their names), in memory or on disk alike.
+        Ty::Upload if nullable => {
+            quote!(rt::check_unique(&p, v.iter().map(|x| x.as_ref().map(rt::Upload::unique_key)), #errors);)
+        }
+        Ty::Upload => quote!(rt::check_unique(&p, v.iter().map(rt::Upload::unique_key), #errors);),
         // Other values holding typed formats (maps of them) are compared as the JSON they are
         // written as.
         _ if wire_tokens(item, models).is_some() => {

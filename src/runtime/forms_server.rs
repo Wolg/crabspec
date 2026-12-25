@@ -166,7 +166,9 @@ fn form_malformed(what: &str, detail: impl fmt::Display) -> Problem {
 /// A decoded form value: text, or a multipart part.
 enum FormItem {
     Text(String),
-    Part { data: Bytes, filename: Option<String>, content_type: Option<String> },
+    /// `file` holds a part saved to disk (`x-crabspec-upload: disk`, never empty); `data` is
+    /// then empty.
+    Part { data: Bytes, filename: Option<String>, content_type: Option<String>, file: Option<UploadFile> },
 }
 
 /// Form fields by key, with `a[b][0]` keys nested.
@@ -287,6 +289,11 @@ fn form_value(bytes: &Bytes, shape: &'static FormShape) -> Result<serde_json::Va
 /// A `multipart/form-data` body as the JSON its shape says, and the files it holds.
 fn multipart_value(bytes: &Bytes, boundary: &str, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
     let parts = multipart_parts(bytes, boundary).map_err(|e| form_malformed("multipart", e))?;
+    multipart_from_parts(parts, shape, marker)
+}
+
+/// The JSON of multipart parts, with the files behind `marker`.
+fn multipart_from_parts(parts: Vec<(String, FormItem)>, shape: &'static FormShape, marker: &str) -> Result<(serde_json::Value, Vec<Upload>), Problem> {
     let mut root = FormNode::branch();
     let mut nodes = 0;
     for (name, item) in parts {
@@ -344,37 +351,53 @@ fn multipart_parts(bytes: &Bytes, boundary: &str) -> Result<Vec<(String, FormIte
         if parts.len() >= MAX_FORM_FIELDS {
             return Err(format!("more than {MAX_FORM_FIELDS} parts"));
         }
-        let headers_end = find(bytes, b"\r\n\r\n", at)
-            .map(|i| i + 2)
-            .or_else(|| bytes[at..].starts_with(b"\r\n").then_some(at))
-            .ok_or("a part's headers don't end")?;
+        // A blank line ends the headers: at once, for a part without any.
+        let headers_end = if bytes[at..].starts_with(b"\r\n") {
+            at
+        } else {
+            find(bytes, b"\r\n\r\n", at).map(|i| i + 2).ok_or("a part's headers don't end")?
+        };
         if headers_end - at > 16 * 1024 {
             return Err("a part's headers are too long".into());
         }
-        let head = std::str::from_utf8(&bytes[at..headers_end]).map_err(|_| "a part's headers aren't UTF-8")?;
-        let (mut name, mut filename, mut content_type) = (None, None, None);
-        for line in head.split("\r\n").filter(|l| !l.is_empty()) {
-            let Some((key, value)) = line.split_once(':') else {
-                return Err(format!("invalid part header `{line}`"));
-            };
-            if key.trim().eq_ignore_ascii_case("content-disposition") {
-                for (k, v) in header_params(value) {
-                    if k.eq_ignore_ascii_case("name") {
-                        name = Some(v);
-                    } else if k.eq_ignore_ascii_case("filename") {
-                        filename = Some(v);
-                    }
-                }
-            } else if key.trim().eq_ignore_ascii_case("content-type") {
-                content_type = Some(value.trim().to_string());
-            }
-        }
+        let (name, filename, content_type) = part_head(&bytes[at..headers_end])?;
         let data_start = headers_end + 2;
         let end = find(bytes, next, data_start).ok_or("the body ends inside a part")?;
         let name = name.ok_or("a part has no name")?;
-        parts.push((name, FormItem::Part { data: bytes.slice(data_start..end), filename, content_type }));
+        parts.push((name, FormItem::Part { data: bytes.slice(data_start..end), filename, content_type, file: None }));
         at = end + next.len();
     }
+}
+
+/// A part's headers: its name, filename and `Content-Type`.
+#[allow(clippy::type_complexity)]
+fn part_head(head: &[u8]) -> Result<(Option<String>, Option<String>, Option<String>), String> {
+    let head = std::str::from_utf8(head).map_err(|_| "a part's headers aren't UTF-8")?;
+    let (mut name, mut filename, mut content_type) = (None, None, None);
+    for line in head.split("\r\n").filter(|l| !l.is_empty()) {
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(format!("invalid part header `{line}`"));
+        };
+        if key.trim().eq_ignore_ascii_case("content-disposition") {
+            for (k, v) in header_params(value) {
+                if k.eq_ignore_ascii_case("name") {
+                    name = Some(v);
+                } else if k.eq_ignore_ascii_case("filename") {
+                    filename = Some(v);
+                }
+            }
+        } else if key.trim().eq_ignore_ascii_case("content-type") {
+            content_type = Some(value.trim().to_string());
+        }
+    }
+    Ok((name, filename, content_type))
+}
+
+fn unwrap_nullable_shape(mut shape: &'static FormShape) -> &'static FormShape {
+    while let FormShape::Nullable(inner) = shape {
+        shape = inner;
+    }
+    shape
 }
 
 fn is_json_media(content_type: &str) -> bool {
@@ -387,7 +410,7 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
     use serde_json::Value;
     match (shape, node) {
         (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Text(t)] if t.is_empty()) => Ok(Value::Null),
-        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, .. }] if data.is_empty()) => Ok(Value::Null),
+        (FormShape::Nullable(_), FormNode::Leaf(items)) if matches!(items.as_slice(), [FormItem::Part { data, filename: None, file: None, .. }] if data.is_empty()) => Ok(Value::Null),
         (FormShape::Nullable(inner), node) => form_json(node, inner, marker, files),
         // A whole array sent as one JSON part (the default for multipart).
         (FormShape::Array(inner), FormNode::Leaf(mut items))
@@ -438,12 +461,17 @@ fn form_json(node: FormNode, shape: &'static FormShape, marker: &str, files: &mu
 /// (so decoding reports the field).
 fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mut Vec<Upload>) -> Result<serde_json::Value, String> {
     use serde_json::Value;
+    // A part saved to disk where its siblings turn out to make it a value (`files[0]` beside
+    // `files[x]`): refused rather than read back into memory.
+    if matches!(&item, FormItem::Part { file: Some(_), .. }) && !matches!(unwrap_nullable_shape(shape), FormShape::File) {
+        return Err("a file is sent where a value is expected".to_string());
+    }
     let shape = match shape {
         // An empty value is `null` where `null` is allowed.
         FormShape::Nullable(inner) => {
             let empty = match &item {
                 FormItem::Text(text) => text.is_empty(),
-                FormItem::Part { data, filename, .. } => data.is_empty() && filename.is_none(),
+                FormItem::Part { data, filename, file, .. } => data.is_empty() && filename.is_none() && file.is_none(),
             };
             if empty {
                 return Ok(Value::Null);
@@ -453,8 +481,8 @@ fn form_item(item: FormItem, shape: &'static FormShape, marker: &str, files: &mu
         shape => shape,
     };
     let text = match item {
-        FormItem::Part { data, filename, content_type } if matches!(shape, FormShape::File) && !marker.is_empty() => {
-            files.push(Upload { filename, content_type, bytes: data });
+        FormItem::Part { data, filename, content_type, file } if matches!(shape, FormShape::File) && !marker.is_empty() => {
+            files.push(Upload { filename, content_type, bytes: data, file });
             return Ok(Value::String(format!("{marker}{}", files.len() - 1)));
         }
         FormItem::Part { data, content_type: Some(content_type), .. } if is_json_media(&content_type) => {
