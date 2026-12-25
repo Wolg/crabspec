@@ -117,9 +117,17 @@ impl<T: Transport> Client<T> {
     }
     /// Sends `call` and reads its response as server-sent events.
     async fn open(&self, call: Call) -> Result<EventStream, ClientError> {
-        let mut request = call.build(&self.base_url)?;
-        request.extensions_mut().insert(ResponseLimit(self.max_response_size));
-        let response = self.transport.open(request).await?;
+        let limit = ResponseLimit(self.max_response_size);
+        let response = match call.into_request(&self.base_url)? {
+            Outgoing::Whole(mut request) => {
+                request.extensions_mut().insert(limit);
+                self.transport.open(request).await?
+            }
+            Outgoing::Stream(mut request) => {
+                request.extensions_mut().insert(limit);
+                self.transport.open_stream(request).await?
+            }
+        };
         open_events(response, self.max_response_size).await
     }
     async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
@@ -171,6 +179,17 @@ pub trait Transport: Send + Sync {
             let (parts, body) = request.into_parts();
             let body = body.read_all()?;
             self.send(http::Request::from_parts(parts, body)).await
+        }
+    }
+
+    /// [`Transport::open`] for a request with files from disk. By default they are read into
+    /// memory and the request goes through [`Transport::open`]; [`ReqwestTransport`] streams
+    /// them.
+    fn open_stream(&self, request: http::Request<StreamBody>) -> impl Future<Output = Result<http::Response<ByteStream>, ClientError>> + Send {
+        async move {
+            let (parts, body) = request.into_parts();
+            let body = body.read_all()?;
+            self.open(http::Request::from_parts(parts, body)).await
         }
     }
 }
@@ -519,11 +538,13 @@ pub struct ReqwestTransport(pub reqwest::Client);
 impl Transport for ReqwestTransport {
     async fn open(&self, request: http::Request<Bytes>) -> Result<http::Response<ByteStream>, ClientError> {
         let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
-        let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
-        let mut out = http::Response::new(());
-        *out.status_mut() = response.status();
-        *out.headers_mut() = response.headers().clone();
-        Ok(out.map(|()| ByteStream::chunks(ReqwestChunks(response))))
+        self.open_request(request).await
+    }
+
+    async fn open_stream(&self, request: http::Request<StreamBody>) -> Result<http::Response<ByteStream>, ClientError> {
+        let (parts, body) = request.into_parts();
+        let request = reqwest::Request::try_from(http::Request::from_parts(parts, reqwest_body(body)?)).map_err(ClientError::transport)?;
+        self.open_request(request).await
     }
 
     async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
@@ -542,6 +563,15 @@ impl Transport for ReqwestTransport {
 }
 
 impl ReqwestTransport {
+    /// Sends a request and hands its response's body over as it arrives.
+    async fn open_request(&self, request: reqwest::Request) -> Result<http::Response<ByteStream>, ClientError> {
+        let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
+        let mut out = http::Response::new(());
+        *out.status_mut() = response.status();
+        *out.headers_mut() = response.headers().clone();
+        Ok(out.map(|()| ByteStream::chunks(ReqwestChunks(response))))
+    }
+
     /// Sends a request, reading the response's body up to `limit` bytes.
     async fn execute(&self, request: reqwest::Request, limit: usize) -> Result<http::Response<Bytes>, ClientError> {
         // reqwest's errors carry the URL, which may hold a query API key: dropped.
