@@ -6,7 +6,8 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 
 - **Streaming uploads**: multipart files read as a stream instead of whole, for large uploads.
 - **Typed server-sent events on the server**: an `Sse` helper whose events carry the spec's schema, matching the client's `<method>_events`.
-- **Schema keywords still reported, not enforced**: `not`, `prefixItems`, `contains`, `propertyNames`, `patternProperties`, `if`/`then`/`else`, in order of how often the [corpus](corpus/STATS.md) uses them.
+- **Schema keywords still reported, not enforced**: `prefixItems`, `contains`, `patternProperties`, `if`/`then`/`else`, and `not`/`propertyNames` beyond the checked forms, in order of how often the [corpus](corpus/STATS.md) uses them.
+- **Colliding keywords**: merge (rather than drop) the `additionalProperties`/`items` that `allOf` members, or a nullable union and its member, both define.
 - **A benchmark on Linux**, on dedicated hardware, against tuned hand-written Axum and OpenAPI Generator's `rust-axum`, replacing the laptop numbers.
 
 ## Later

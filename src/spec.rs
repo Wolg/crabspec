@@ -202,7 +202,6 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         .unwrap_or(false);
     let mut out = obj.clone();
     out.remove("nullable");
-
     if let Some(Value::Array(types)) = obj.get("type") {
         let rest: Vec<Value> = types
             .iter()
@@ -248,12 +247,24 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
             // Hoist the single remaining member, keeping the outer schema's annotations.
             if let Value::Object(inner) = rest.pop().unwrap() {
                 for (k, v) in inner {
+                    // A member's `not` and `propertyNames` aren't hoisted: merged into the
+                    // outer schema they could meet its own or its `format`, so they aren't
+                    // checked, and `diagnostics::scan` reports them.
+                    if k == "not" || k == "propertyNames" {
+                        continue;
+                    }
                     out.entry(k).or_insert(v);
                 }
             }
         } else {
             out.insert(key.into(), Value::Array(rest));
         }
+    }
+    if nullable && obj.contains_key("not") {
+        // The schema's own `not` applies to `null` too, and `null` matches one made of
+        // string, number and array keywords: crabspec doesn't check that, and
+        // `diagnostics::scan` reports it.
+        out.remove("not");
     }
     (Value::Object(out), nullable)
 }

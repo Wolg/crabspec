@@ -316,6 +316,22 @@ components:
       type: object
       properties:
         labels: {$ref: "#/components/schemas/CappedLabels"}
+        # propertyNames: each key is checked as a string.
+        tags:
+          type: object
+          additionalProperties: {type: integer}
+          propertyNames: {type: string, maxLength: 5, pattern: "^[a-z]+$"}
+    # not: values that pass the `not` schema's checks are rejected.
+    NotRules:
+      type: object
+      properties:
+        port: {type: integer, not: {minimum: 65534, maximum: 65534}}
+        code: {type: string, not: {pattern: "^x", description: no x}}
+        # Every string passes `minimum`, so every string is rejected.
+        never: {type: string, not: {minimum: 0}}
+        # A nullable map's keys are checked when it isn't null.
+        keyed: {type: [object, "null"], additionalProperties: {type: string}, propertyNames: {maxLength: 2}}
+        tags: {type: array, items: {type: string}, not: {maxItems: 0}}
     # anyOf: any match will do.
     AnyKey:
       anyOf:

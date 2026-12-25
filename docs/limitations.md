@@ -31,7 +31,8 @@ crabspec is **v0.6**: breaking changes come only in minor releases, with upgrade
 
 - **Remote `$ref`s** (`https://...`) aren't fetched, and a `$ref` to a missing file or to a place missing from a document is treated as any JSON. `$ref`s to other local files are followed (see [Specs split across files](recipes.md#specs-split-across-files)); bundle a spec with remote `$ref`s first.
 - **Callbacks** generate nothing. **Webhooks** generate nothing unless you pass `--webhooks`, which makes them operations to receive (see [Command line](cli.md#receiving-webhooks)); nothing sends them for you.
-- **Schema keywords** that change validation but aren't implemented: `not`, `if`/`then`/`else`, `dependentSchemas`, `prefixItems`, `contains`, `propertyNames`, `patternProperties` and others (the full list is in [Command line](cli.md#diagnostics)); `minProperties`, `maxProperties` and `dependentRequired` work on objects, not next to `oneOf`/`anyOf`.
+- **Colliding keywords are dropped without a warning**: when `allOf` members, or a nullable `anyOf`/`oneOf` member and the schema around it, both define `additionalProperties` (or `items`), only one is kept, with its constraints; likewise `additionalProperties` beside a `$ref` member of a longer `allOf`.
+- **Schema keywords** that change validation but aren't implemented: `if`/`then`/`else`, `dependentSchemas`, `prefixItems`, `contains`, `patternProperties` and others, plus `not` and `propertyNames` beyond the forms in [Validation](validation.md) (the full list is in [Command line](cli.md#diagnostics)); `minProperties`, `maxProperties` and `dependentRequired` work on objects, not next to `oneOf`/`anyOf`.
 
 Each of these is a warning since 0.3.1.
 

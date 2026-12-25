@@ -225,6 +225,18 @@ pub struct Constraints {
     pub max_properties: Option<u64>,
     /// Constraints on each array item or map value.
     pub items: Option<Box<Constraints>>,
+    /// Constraints on each key of a map (`propertyNames` with string keywords only).
+    pub keys: Option<Box<Constraints>>,
+    /// `not` schemas made only of keywords crabspec checks: a value that passes all of one's
+    /// checks is rejected.
+    pub not: Vec<NotRule>,
+}
+
+/// A `not` schema: its checks, and the schema as written, for the error message.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotRule {
+    pub constraints: Constraints,
+    pub shown: String,
 }
 
 /// A `multipleOf` value: the number, and the exact integer when the spec wrote one (an
@@ -410,6 +422,18 @@ impl Constraints {
         self.min_properties = tighter(self.min_properties, other.min_properties, true);
         self.max_properties = tighter(self.max_properties, other.max_properties, false);
         self.items = match (self.items.take(), other.items) {
+            (Some(mut a), Some(b)) => {
+                a.merge(*b);
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        };
+        for rule in other.not {
+            if !self.not.contains(&rule) {
+                self.not.push(rule);
+            }
+        }
+        self.keys = match (self.keys.take(), other.keys) {
             (Some(mut a), Some(b)) => {
                 a.merge(*b);
                 Some(a)

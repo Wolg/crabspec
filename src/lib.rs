@@ -170,6 +170,7 @@ fn lower_parts(
         warnings: lowerer.warnings,
     };
     drop_unsupported_constraints(&mut api);
+    drop_unchecked_nots(&mut api);
     typed::keep_constrained_as_strings(&mut api);
     defaults::apply(&mut api);
     api.warnings.extend(diagnostics::scan(doc, failures));
@@ -227,6 +228,15 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
                 });
             }
             ok
+        });
+        if let Some(keys) = &mut c.keys {
+            check(keys, &format!("{place} keys"), dropped);
+        }
+        // Dropping part of a `not` would reject more values: drop all of it.
+        c.not.retain_mut(|rule| {
+            let before = rule.constraints.clone();
+            check(&mut rule.constraints, &format!("{place} not"), dropped);
+            rule.constraints == before
         });
         if let Some(items) = &mut c.items {
             check(items, &format!("{place}[]"), dropped);
@@ -307,6 +317,156 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
     }
 }
 
+/// A `not` is checked by running its checks on the value: on a type those checks don't cover
+/// (any JSON, a struct, a boolean), the value would always match and be rejected. Such a `not`
+/// is dropped with a warning, as is `propertyNames` on a value that isn't a plain map (a
+/// recursive map becomes a newtype).
+fn drop_unchecked_nots(api: &mut ir::Api) {
+    fn checked(ty: &ir::Ty, models: &ir::Models) -> bool {
+        use ir::{ModelKind, Ty};
+        match emit_models::resolve(ty, models) {
+            // (Not floats: they round the value sent, so a `not` could match one it doesn't.)
+            Ty::String | Ty::I32 | Ty::I64 | Ty::U64 => true,
+            Ty::Vec(_) | Ty::Map(_) | Ty::Nullable(_) => true,
+            Ty::Named(name) => matches!(
+                models.get(name).map(|m| &m.kind),
+                Some(
+                    ModelKind::StringEnum { .. }
+                        | ModelKind::Const { .. }
+                        | ModelKind::IntEnum { .. }
+                )
+            ),
+            _ => false,
+        }
+    }
+    fn fix(
+        ty: &ir::Ty,
+        c: &mut ir::Constraints,
+        models: &ir::Models,
+        place: &str,
+        out: &mut Vec<String>,
+    ) {
+        use ir::Ty;
+        if !c.not.is_empty() && !checked(ty, models) {
+            c.not.clear();
+            out.push(format!("`not` in {place}"));
+        }
+        let map = matches!(
+            emit_models::resolve(ty, models),
+            Ty::Map(_) | Ty::Nullable(_)
+        );
+        if c.keys.is_some() && !map {
+            c.keys = None;
+            out.push(format!("`propertyNames` in {place}"));
+        }
+        match emit_models::resolve(ty, models) {
+            Ty::Nullable(inner) => fix(inner, c, models, place, out),
+            Ty::Vec(inner) | Ty::Map(inner) => {
+                if let Some(items) = c.items.as_deref_mut() {
+                    fix(inner, items, models, &format!("{place}[]"), out);
+                }
+            }
+            // Item rules don't reach inside another type (a recursive array's newtype).
+            _ => {
+                if let Some(items) = c.items.as_deref_mut() {
+                    clear(items, &format!("{place}[]"), out);
+                }
+            }
+        }
+    }
+    fn clear(c: &mut ir::Constraints, place: &str, out: &mut Vec<String>) {
+        if !c.not.is_empty() {
+            c.not.clear();
+            out.push(format!("`not` in {place}"));
+        }
+        if c.keys.take().is_some() {
+            out.push(format!("`propertyNames` in {place}"));
+        }
+        if let Some(items) = c.items.as_deref_mut() {
+            clear(items, &format!("{place}[]"), out);
+        }
+    }
+    let mut places = Vec::new();
+    let models = api.models.clone();
+    for (name, model) in api.models.iter_mut() {
+        match &mut model.kind {
+            ir::ModelKind::Struct {
+                fields,
+                additional,
+                additional_constraints,
+                ..
+            } => {
+                for f in fields.iter_mut() {
+                    fix(
+                        &f.ty,
+                        &mut f.constraints,
+                        &models,
+                        &format!("{name}.{}", f.wire),
+                        &mut places,
+                    );
+                }
+                if let Some(ty) = additional {
+                    fix(
+                        ty,
+                        additional_constraints,
+                        &models,
+                        &format!("{name}.*"),
+                        &mut places,
+                    );
+                }
+            }
+            ir::ModelKind::Untagged { variants, .. } => {
+                for v in variants.iter_mut() {
+                    fix(
+                        &v.ty,
+                        &mut v.constraints,
+                        &models,
+                        &format!("{name}::{}", v.ident),
+                        &mut places,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for op in &mut api.operations {
+        for p in op.params.iter_mut() {
+            let place = format!("{} parameter `{}`", op.type_prefix, p.wire);
+            fix(&p.ty, &mut p.constraints, &models, &place, &mut places);
+        }
+        if let Some(body) = &mut op.body {
+            let ty = match &body.kind {
+                ir::BodyKind::Json(ty) => ty.clone(),
+                ir::BodyKind::Text(_) => ir::Ty::String,
+                _ => ir::Ty::Json,
+            };
+            fix(
+                &ty,
+                &mut body.constraints,
+                &models,
+                &format!("{} body", op.type_prefix),
+                &mut places,
+            );
+        }
+        for response in &mut op.responses {
+            let ty = match &response.body {
+                Some(ir::BodyKind::Json(ty)) => ty.clone(),
+                Some(ir::BodyKind::Text(_)) => ir::Ty::String,
+                _ => ir::Ty::Json,
+            };
+            let place = format!("{} {} response", op.type_prefix, response.variant);
+            fix(&ty, &mut response.constraints, &models, &place, &mut places);
+        }
+    }
+    if !places.is_empty() {
+        api.warnings.push(crate::diagnostics::Diagnostic::new(
+            "unsupported-keyword",
+            crate::diagnostics::Impact::IgnoredConstraint,
+            format!("these schema keywords can't be checked on their value's Rust type, and are not enforced: {}", places.join(", ")),
+        ));
+    }
+}
+
 /// The runtime for files ([`ir::Ty::Upload`]) and multipart bodies.
 const RUNTIME_UPLOAD: &str = include_str!("runtime/upload.rs");
 
@@ -362,7 +522,10 @@ fn uses_files(api: &ir::Api) -> bool {
 /// Whether generated code needs the `regex` crate.
 fn uses_patterns(api: &ir::Api) -> bool {
     fn any(c: &ir::Constraints) -> bool {
-        !c.patterns.is_empty() || c.items.as_deref().is_some_and(any)
+        !c.patterns.is_empty()
+            || c.items.as_deref().is_some_and(any)
+            || c.keys.as_deref().is_some_and(any)
+            || c.not.iter().any(|rule| any(&rule.constraints))
     }
     emit_models::all_constraints(api).into_iter().any(any)
 }

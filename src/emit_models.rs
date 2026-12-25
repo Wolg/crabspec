@@ -218,6 +218,12 @@ fn patterns_module(api: &Api) -> TokenStream {
         if let Some(items) = &c.items {
             collect(items, seen);
         }
+        if let Some(keys) = &c.keys {
+            collect(keys, seen);
+        }
+        for rule in &c.not {
+            collect(&rule.constraints, seen);
+        }
     }
     let mut seen = std::collections::BTreeSet::new();
     for c in all_constraints(api) {
@@ -1003,6 +1009,50 @@ pub fn constraint_checks(
     errors: &TokenStream,
     patterns: &TokenStream,
 ) -> TokenStream {
+    // A nullable value's `not` applies to the value inside, checked by the recursion.
+    if c.not.is_empty() || matches!(resolve(ty, models), Ty::Nullable(_)) {
+        return value_checks(ty, c, models, errors, patterns);
+    }
+    let rest = Constraints {
+        not: Vec::new(),
+        ..c.clone()
+    };
+    let checks = value_checks(ty, &rest, models, errors, patterns);
+    // `not`: the value is rejected when the `not` schema's checks find nothing wrong.
+    let nots = c.not.iter().map(|rule| {
+        let inner = quote!(__not_errors);
+        let checks = constraint_checks(ty, &rule.constraints, models, &inner, patterns);
+        let message = format!("must not match `{}`", rule.shown);
+        let error =
+            quote!(#errors.push(rt::ValidationError::new(&p, rt::ErrorCode::Invalid, #message)););
+        // Nothing to check for this type: every value matches the `not` schema.
+        if checks.is_empty() {
+            return error;
+        }
+        quote! {
+            {
+                let mut __not: Vec<rt::ValidationError> = Vec::new();
+                {
+                    let __not_errors = &mut __not;
+                    #checks
+                }
+                if __not.is_empty() {
+                    #error
+                }
+            }
+        }
+    });
+    quote!(#checks #(#nots)*)
+}
+
+/// `constraint_checks` without `not`.
+fn value_checks(
+    ty: &Ty,
+    c: &Constraints,
+    models: &Models,
+    errors: &TokenStream,
+    patterns: &TokenStream,
+) -> TokenStream {
     // Floats are checked even without constraints (infinity), so only skip types that
     // contain none.
     if c.is_empty() && !contains_float(ty, models) {
@@ -1080,6 +1130,21 @@ pub fn constraint_checks(
                 let (min, max) = (opt_u64(c.min_properties), opt_u64(c.max_properties));
                 quote!(rt::check_properties(&p, v.len(), #min, #max, #errors);)
             });
+            // `propertyNames`: each key is checked as a string, at the key's path.
+            let keys = c
+                .keys
+                .as_deref()
+                .map(|keys| string_checks(keys, errors, patterns))
+                .filter(|checks| !checks.is_empty())
+                .map(|checks| {
+                    quote! {
+                        for k in v.keys() {
+                            let p = rt::Path::Field(&p, k);
+                            let v = k.as_str();
+                            #checks
+                        }
+                    }
+                });
             // Items are checked even without item constraints: float items still need their
             // finite check. An empty check list emits no loop.
             let items = c.items.as_deref().cloned().unwrap_or_default();
@@ -1092,7 +1157,7 @@ pub fn constraint_checks(
                     }
                 }
             });
-            quote!(#count #each)
+            quote!(#count #keys #each)
         }
         // Null items pass; the others are checked as the inner type.
         Ty::Nullable(inner) => {

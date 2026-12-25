@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+This will be a minor release: servers reject input that the newly enforced keywords forbid.
+
+### Added
+- `propertyNames` with string keywords on a map checks each key (`422`, at the key's path).
+- `not` on a plain string, integer or array is enforced when its schema uses only bounds, lengths, `pattern`, `multipleOf`, or item counts (`not: {minimum: 0, maximum: 0}` rejects `0`); a default that matches it is reported. Other `not` schemas are still reported, as is a `not` on a nullable schema (which `null` would fail), on a `number`, or in a place whose Rust type the check can't reach.
+
+### Fixed
+- Keywords beside the `$ref` in an `allOf: [{$ref, ...}]` wrapper member (`items: {maxLength: 3}`, ...) apply, along with the `$ref`'s.
+- An object's `items` no longer constrains its map values; `additionalProperties` does.
+- `text/*` bodies follow `$ref` chains and `allOf: [{$ref}]` wrappers for their checks and `enum`, and accept `type: [string]`.
+
 ## 0.7.0 — 2026-12-24
 
 This is a minor release: text bodies change type, and servers reject text requests with another `Content-Type`. See [Upgrading to 0.7.0](docs/implementing.md#upgrading-to-070-text-bodies-are-strings).
