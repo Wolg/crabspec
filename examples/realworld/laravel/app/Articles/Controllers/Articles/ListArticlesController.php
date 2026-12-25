@@ -14,7 +14,7 @@ class ListArticlesController
     public function list(Request $request): JsonResponse
     {
         $query = Article::query()
-            ->latest()
+            ->latest()->orderByDesc('id')
             ->tag($request->tag)
             ->byAuthor($request->author)
             ->favoritedBy($request->favorited);

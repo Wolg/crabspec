@@ -29,6 +29,8 @@ final class UpdateArticleAction
             $article->body = $request->input('article.body');
         }
 
+        // Timestamps have whole seconds: an update always moves `updatedAt` forward.
+        $article->updated_at = max(now()->startOfSecond(), $article->updated_at->copy()->addSecond());
         $article->save();
 
         if ($request->has('article.tagList')) {

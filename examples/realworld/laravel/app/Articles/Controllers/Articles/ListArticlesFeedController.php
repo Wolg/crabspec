@@ -25,7 +25,7 @@ class ListArticlesFeedController
 
         $articles = Article::with(['author', 'tags', 'favorites'])
             ->whereIn('user_id', $followedIds)
-            ->latest()
+            ->latest()->orderByDesc('id')
             ->skip((int) $request->input('offset', 0))
             ->take((int) $request->input('limit', 20))
             ->get();
