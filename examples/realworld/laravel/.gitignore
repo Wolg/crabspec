@@ -28,3 +28,4 @@ storage-db
 
 **/caddy
 frankenphp
+composer.lock
