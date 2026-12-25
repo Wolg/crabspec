@@ -580,6 +580,11 @@ async fn disk_uploads_save_files_to_temporary_files() {
     assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data\r\n\r\nt\r\n--b--", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(send("multipart/form-data; boundary=b", "", "/disk-uploads").await.0, StatusCode::BAD_REQUEST);
+    // A closing boundary with something after it on its line is malformed, in every parser.
+    let garbage = "--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b--garbage\r\n";
+    for path in ["/uploads", "/disk-uploads", "/stream-uploads"] {
+        assert_eq!(send("multipart/form-data; boundary=b", garbage, path).await.0, StatusCode::BAD_REQUEST, "{path}");
+    }
     // A blank first header line ends the headers, in memory and on disk alike.
     let blank = "--b\r\n\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n--b--\r\n";
     for path in ["/uploads", "/disk-uploads"] {

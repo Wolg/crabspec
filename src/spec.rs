@@ -285,6 +285,23 @@ pub fn is_null_schema(schema: &Value) -> bool {
 ///
 /// Returns the non-null schema and whether null is allowed. Sibling keywords such as
 /// `description` or `minimum` are kept on the returned schema.
+/// Keywords that describe rather than constrain: when a hoisted member and the schema around
+/// it both have one, the outer one is kept.
+const ANNOTATIONS: &[&str] = &[
+    "description",
+    "title",
+    "example",
+    "examples",
+    "default",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "xml",
+    "externalDocs",
+    "discriminator",
+    "x-nullable",
+];
+
 pub fn strip_null(schema: &Value) -> (Value, bool) {
     let Some(obj) = schema.as_object() else {
         return (schema.clone(), false);
@@ -332,6 +349,14 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         }
         // `null` that two `oneOf` members accept matches both, so `oneOf` rejects it.
         nullable = outer_nullable || (null_matches > 0 && (key == "anyOf" || null_matches == 1));
+        // An outer `type` that doesn't list `null` rejects it, whatever the union allows.
+        if !outer_nullable
+            && obj
+                .get("type")
+                .is_some_and(|t| t.is_string() && t != "null")
+        {
+            nullable = false;
+        }
         // A union of one inline member beside keywords of its own (`items`,
         // `additionalProperties`) is that member and those keywords: hoisted too, so both
         // apply. (One with nothing beside it stays as it is.)
@@ -399,7 +424,23 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
                         out.insert(k, both);
                         continue;
                     }
-                    out.entry(k).or_insert(v);
+                    // A keyword both define (`minLength` here and there): both apply, the
+                    // member's through `allOf`. Annotations keep the outer schema's.
+                    match out.get(&k) {
+                        Some(existing) if *existing != v && !ANNOTATIONS.contains(&k.as_str()) => {
+                            let rule = serde_json::json!({ k.clone(): v });
+                            match out.get_mut("allOf") {
+                                Some(Value::Array(all)) => all.push(rule),
+                                _ => {
+                                    out.insert("allOf".into(), Value::Array(vec![rule]));
+                                }
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            out.insert(k, v);
+                        }
+                    }
                 }
             }
         } else {
