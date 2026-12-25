@@ -45,5 +45,6 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `union-nullable-member` | rejects-valid-input | A nullable member inside a union | Make the union itself nullable (`oneOf: [..., {type: 'null'}]` at the property) instead of a member. |
 | `union-tag-mismatch` | other | A variant whose tag disagrees with the mapping | Make the variant's tag value and the mapping agree. |
 | `unsupported-keyword` | ignored-constraint, lost-type | A schema keyword crabspec doesn't implement | Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler. |
+| `upload-mode` | other | An `x-crabspec-upload` that doesn't apply | Put `x-crabspec-upload: disk` on an operation (or request body) that accepts `multipart/form-data`, or remove it. |
 | `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | To receive them, generate with `--webhooks` (each webhook becomes an operation at `/<name>`, tagged `webhooks`; add `--tag webhooks` for only them). Remove `webhooks` from the spec to silence it. |
 <!-- diagnostic-codes:end -->

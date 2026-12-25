@@ -76,11 +76,28 @@ async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse,
 }
 ```
 
+#### Large uploads: saving files to disk
+
+Mark an operation (or its request body) `x-crabspec-upload: disk` (in TypeSpec, `@extension("x-crabspec-upload", "disk")`) and its multipart body is read as it arrives, after authentication: each file part is written to a temporary file in `std::env::temp_dir()` (on Unix, readable only by the server's user) instead of to memory. The other fields stay in memory, at most 2 MiB of them (`413` beyond), as does a body of another type the operation accepts (JSON, a form). Then the body is checked as usual, and the handler runs only if it passes.
+
+The handler's types don't change: a file sent as its own multipart part (a property, or an array's item, typed as a file) arrives as an `rt::Upload` with `file` set (an `rt::UploadFile`, with its `path()` and `len()`) and empty `bytes`; an empty file has neither, and so does a file sent inside a JSON part or a JSON body, which arrives in `bytes` as usual. Handlers that use `len()`, `into_bytes()` or `persist()` work with both. Use `len()` for the size either way, `into_bytes().await` to read it, or `persist(path).await` to move it where it belongs: a rename on the same file system, else a copy to a new file beside `path` that is then renamed over it, so `path` is never half written (and a symbolic link there is replaced, not followed). The temporary file is deleted when the last `Upload` holding it is dropped: when the handler returns, unless it kept the file or persisted it.
+
+```rust
+async fn import(&self, _: Ctx, request: ImportRequest) -> Result<ImportResponse, Self::Error> {
+    let file = request.body.file;
+    let size = file.len();
+    file.persist(format!("/var/data/{}", uuid())).await?;
+    // ...
+}
+```
+
+axum's `DefaultBodyLimit` still bounds the whole body (2 MB by default): raise it for the router, or for the route, to the largest upload you accept, e.g. `router(service).layer(DefaultBodyLimit::max(1 << 30))`. The crate gets `tokio` (`fs`, `io-util`, `rt`), `http-body` and `http-body-util`, which axum already uses. An `Upload` saved to disk can't be sent by the client or written as JSON text until it is read into memory (`into_bytes`). Equal files still compare equal (`uniqueItems`): by what they hold (not their names), by size and a 64-bit hash of their data, keyed per process so a client can't make two files collide. Keys that mix an array's indexes with names (`files[0]` beside `files[x]`) are a `400` here, where a body in memory reaches validation (`422`). One limit in both modes: in an array of objects with `uniqueItems`, a file sent as a part and the same data sent as text in a JSON part don't count as duplicates.
+
 **XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name and namespaces don't matter when reading, and `prefix`/`namespace` are written), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
 
 Responses whose spec lists XML are written in XML the same way, root element named after the schema's `xml.name` (or the model): always when XML is all the spec lists, and when the request's `Accept` prefers XML when it lists JSON too. They are checked like JSON responses under `rt::ValidateResponses`. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.
 
-The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are; uploads aren't streamed to disk. A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
+The body is read whole, up to axum's `DefaultBodyLimit` (2 MB unless you raise it), as JSON bodies are, unless the operation saves its files to disk (below). A body that isn't valid form data or multipart (bad percent-encoding, no `boundary`, a part without a name, a key used for a value and for nested values) is a `400`; a `Content-Type` the operation doesn't take is a `415` that lists those it does.
 
 Browsers send forms cross-site without asking (no CORS preflight). An operation that accepts a form or multipart body and authenticates by cookie needs CSRF protection, as any form handler does. A JSON body can't be sent cross-site without a preflight, because crabspec requires its `Content-Type`; a request without a body (a `GET`, a `DELETE`, or an optional body left out) can, as always, so cookie-authenticated operations that change state without a body need protection too.
 

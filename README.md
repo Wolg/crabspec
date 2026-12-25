@@ -238,7 +238,7 @@ crabspec is 0.x. Its rules until 1.0:
 crabspec is **v0.6**: breaking changes come only in minor releases (see [Stability](#stability)), and the [roadmap](ROADMAP.md) says what comes next and what 1.0 needs. Not supported yet:
 
 - **Partial support:**
-  - Request bodies that aren't JSON, forms, multipart, XML or text (binary, for instance) arrive as raw `Bytes`; text bodies are checked `String`s. Bodies are read whole: uploads aren't streamed. XML follows the spec's `xml` objects, namespaces included.
+  - Request bodies that aren't JSON, forms, multipart, XML or text (binary, for instance) arrive as raw `Bytes`; text bodies are checked `String`s. Bodies are read whole, except that an operation marked `x-crabspec-upload: disk` saves its multipart files to temporary files as they arrive. XML follows the spec's `xml` objects, namespaces included.
   - Server-sent events and other responses that aren't JSON, XML or text take a raw `axum::body::Body`.
 - **Mapped loosely:**
   - Formats are validated `String`s unless you pass `--format-types`; `format: time` and formats with a length or pattern stay `String`s even then. Formats like `uri-reference`, `iri` and `duration` aren't checked.

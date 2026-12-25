@@ -113,7 +113,17 @@ pub fn lower_operations(
             let params = lower_params(l, doc, &shared_params, op, &op_ptr, &item_ptr, &type_prefix);
             let body = op
                 .get("requestBody")
-                .map(|b| lower_body(l, doc, b, &op_ptr, &type_prefix));
+                .map(|b| lower_body(l, doc, op, b, &op_ptr, &type_prefix));
+            if body.is_none() && op.get(UPLOAD_EXTENSION).is_some() {
+                l.warnings.push(
+                    crate::diagnostics::Diagnostic::new(
+                        "upload-mode",
+                        crate::diagnostics::Impact::Other,
+                        format!("{type_prefix}: `{UPLOAD_EXTENSION}` is on an operation without a request body; it is ignored"),
+                    )
+                    .at(format!("{op_ptr}/{UPLOAD_EXTENSION}").as_str()),
+                );
+            }
             let responses = lower_responses(l, doc, op, &op_ptr, &type_prefix);
             // A response to `HEAD` has no body (RFC 9110 9.3.2; hyper drops one), so a declared
             // body is left out of the types rather than promised and never delivered.
@@ -557,11 +567,13 @@ fn non_null_items(l: &mut Lowerer, ty: Ty, what: &str, ptr: &str) -> Ty {
 fn lower_body(
     l: &mut Lowerer,
     doc: &Value,
+    op: &Value,
     body: &Value,
     op_ptr: &str,
     type_prefix: &str,
 ) -> RequestBody {
     let body_ptr = ref_or(body, format!("{op_ptr}/requestBody"));
+    let raw_body = body;
     let body = deref(doc, body);
     let required = body
         .get("required")
@@ -718,7 +730,7 @@ fn lower_body(
             }
         }
     };
-    RequestBody {
+    let mut body = RequestBody {
         kind,
         text_values,
         media,
@@ -726,8 +738,46 @@ fn lower_body(
         xml,
         required,
         constraints,
+        disk_uploads: false,
+    };
+    // `x-crabspec-upload` on the request body, else on the operation.
+    let (upload, upload_ptr) = match (
+        deref(doc, raw_body).get(UPLOAD_EXTENSION),
+        op.get(UPLOAD_EXTENSION),
+    ) {
+        (Some(v), _) => (Some(v), format!("{body_ptr}/{UPLOAD_EXTENSION}")),
+        (None, Some(v)) => (Some(v), format!("{op_ptr}/{UPLOAD_EXTENSION}")),
+        (None, None) => (None, String::new()),
+    };
+    match upload.map(|v| v.as_str()) {
+        None | Some(Some("memory")) => {}
+        Some(Some("disk")) => {
+            body.disk_uploads = true;
+            if !body.saves_to_disk() {
+                l.warnings.push(
+                    crate::diagnostics::Diagnostic::new(
+                        "upload-mode",
+                        crate::diagnostics::Impact::Other,
+                        format!("{type_prefix}: `{UPLOAD_EXTENSION}: disk` applies to a `multipart/form-data` body of properties, which this operation doesn't have; it is ignored"),
+                    )
+                    .at(upload_ptr.as_str()),
+                );
+            }
+        }
+        Some(_) => l.warnings.push(
+            crate::diagnostics::Diagnostic::new(
+                "upload-mode",
+                crate::diagnostics::Impact::Other,
+                format!("{type_prefix}: `{UPLOAD_EXTENSION}` is `disk` or `memory`; another value is ignored"),
+            )
+            .at(upload_ptr.as_str()),
+        ),
     }
+    body
 }
+
+/// Where a multipart body's files go: `disk` or `memory` (the default).
+const UPLOAD_EXTENSION: &str = "x-crabspec-upload";
 
 fn lower_responses(
     l: &mut Lowerer,

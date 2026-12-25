@@ -484,6 +484,16 @@ fn uses_xml(api: &ir::Api) -> bool {
     })
 }
 
+/// The server's reader of multipart bodies whose files are saved to disk.
+const RUNTIME_UPLOADS_DISK: &str = include_str!("runtime/uploads_disk.rs");
+
+/// Whether an operation saves its multipart files to disk (`x-crabspec-upload: disk`).
+fn uses_disk_uploads(api: &ir::Api) -> bool {
+    api.operations
+        .iter()
+        .any(|op| op.body.as_ref().is_some_and(ir::RequestBody::saves_to_disk))
+}
+
 /// The server's writer of server-sent events (`rt::sse`).
 const RUNTIME_SSE_SERVER: &str = include_str!("runtime/sse_server.rs");
 
@@ -589,11 +599,13 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     };
     let sse = uses_sse(&api) && !options.client_only;
     let sse_server = if sse { RUNTIME_SSE_SERVER } else { "" };
+    let disk = uses_disk_uploads(&api) && !options.client_only;
+    let disk_server = if disk { RUNTIME_UPLOADS_DISK } else { "" };
     let runtime = if options.client_only {
         format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}{xml_runtime}")
     } else {
         format!(
-            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}{sse_server}"
+            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}{sse_server}{disk_server}"
         )
     };
     let mut files = vec![("rt.rs".to_string(), runtime)];
@@ -669,12 +681,28 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let (agents_md, claude_md) = agents::files(&api, options);
     let mut warnings = api.warnings;
     let mut required = required_dependencies(needs_regex, options, &dependencies, &format_arg);
-    if sse {
+    if sse || disk {
+        let reason = if sse {
+            "the server's `text/event-stream` responses (`rt::sse`)"
+        } else {
+            "the server's multipart bodies saved to disk (`x-crabspec-upload: disk`)"
+        };
+        required.push(Dependency::new("http-body", "http-body = \"1\"", reason));
+    }
+    if disk {
+        let reason = "the server's multipart bodies saved to disk (`x-crabspec-upload: disk`)";
         required.push(Dependency::new(
-            "http-body",
-            "http-body = \"1\"",
-            "the server's `text/event-stream` responses (`rt::sse`)",
+            "http-body-util",
+            "http-body-util = \"0.1\"",
+            reason,
         ));
+        let mut tokio = Dependency::new(
+            "tokio",
+            "tokio = { version = \"1\", features = [\"fs\", \"io-util\", \"rt\"] }",
+            reason,
+        );
+        tokio.features.extend(["fs", "io-util", "rt"]);
+        required.push(tokio);
     }
     if options.module_only {
         files.push(("mod.rs".to_string(), format!("{HEADER}{mod_body}")));
@@ -1034,6 +1062,55 @@ mod tests {
             .into_iter()
             .map(|d| (d.code, d.pointer))
             .collect()
+    }
+
+    /// `x-crabspec-upload` is read from the request body or the operation, and reported where
+    /// it doesn't apply.
+    #[test]
+    fn upload_mode_applies_to_multipart_bodies() {
+        let spec = |ext_on_op: &str, ext_on_body: &str, media: &str| {
+            format!(
+                "openapi: 3.0.3\ninfo: {{title: t, version: '1'}}\npaths:\n  /u:\n    post:\n{ext_on_op}      requestBody:\n{ext_on_body}        content:\n          {media}:\n            schema: {{type: object, properties: {{f: {{type: string, format: binary}}}}}}\n      responses: {{'204': {{description: ok}}}}\n"
+            )
+        };
+        let disk = |yaml: &str| {
+            let api = super::lower(&super::spec::load(yaml).unwrap());
+            let body = api.operations[0].body.as_ref().unwrap();
+            (
+                body.saves_to_disk(),
+                api.warnings
+                    .iter()
+                    .filter(|d| d.code == "upload-mode")
+                    .map(|d| d.pointer.clone().unwrap_or_default())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let op = "      x-crabspec-upload: disk\n";
+        let body = "        x-crabspec-upload: disk\n";
+        assert_eq!(disk(&spec(op, "", "multipart/form-data")), (true, vec![]));
+        assert_eq!(disk(&spec("", body, "multipart/form-data")), (true, vec![]));
+        assert_eq!(disk(&spec("", "", "multipart/form-data")), (false, vec![]));
+        assert_eq!(
+            disk(&spec(
+                op,
+                "        x-crabspec-upload: memory\n",
+                "multipart/form-data"
+            )),
+            (false, vec![])
+        );
+        assert_eq!(
+            disk(&spec(op, "", "application/json")),
+            (false, vec!["/paths/~1u/post/x-crabspec-upload".to_string()])
+        );
+        assert_eq!(
+            disk(&spec(
+                "      x-crabspec-upload: stream\n",
+                "",
+                "multipart/form-data"
+            ))
+            .1,
+            vec!["/paths/~1u/post/x-crabspec-upload".to_string()]
+        );
     }
 
     /// A dropped pattern is reported once, naming the places that use it, so a baseline that

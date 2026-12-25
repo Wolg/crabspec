@@ -74,7 +74,7 @@ requestBody:
 
 The body arrives in the same struct either way. PHP's bracket syntax works: `items[0][sku]=a&items[0][qty]=2&tags[]=x` becomes `items: [{sku: "a", qty: 2}]` and `tags: ["x"]`, with the text read as the schema's types. An empty value is `null` where the field is nullable, as Laravel's `ConvertEmptyStringsToNull` middleware makes it. A required array left out is empty (unchecked checkboxes send nothing). A boolean takes `true`/`false`/`1`/`0`.
 
-Uploads (`$request->file('avatar')`) are `multipart/form-data` bodies with `format: binary` properties, and arrive as `rt::Upload` with the bytes, the client's file name and content type. See [Forms and file uploads](implementing.md#forms-and-file-uploads).
+Uploads (`$request->file('avatar')`) are `multipart/form-data` bodies with `format: binary` properties, and arrive as `rt::Upload` with the bytes, the client's file name and content type. For large files, mark the operation `x-crabspec-upload: disk` and they are saved to temporary files instead, as PHP does. See [Forms and file uploads](implementing.md#forms-and-file-uploads).
 
 Form posts can come from any site (browsers send them without a CORS preflight): if the Rust service authenticates by session cookie, keep CSRF protection in front of it, as Laravel's `VerifyCsrfToken` did.
 
