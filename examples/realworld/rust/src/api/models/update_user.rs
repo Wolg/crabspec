@@ -5,12 +5,8 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct UpdateUser {
-    #[serde(
-        default,
-        deserialize_with = "rt::non_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
+    pub image: rt::Presence<String>,
     #[serde(
         default,
         deserialize_with = "rt::non_null",
@@ -25,8 +21,12 @@ pub struct UpdateUser {
     pub username: Option<String>,
     #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
     pub bio: rt::Presence<String>,
-    #[serde(default, skip_serializing_if = "rt::Presence::is_absent")]
-    pub image: rt::Presence<String>,
+    #[serde(
+        default,
+        deserialize_with = "rt::non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub email: Option<String>,
 }
 impl Serialize for UpdateUser {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -40,10 +40,5 @@ impl<'de> Deserialize<'de> for UpdateUser {
 }
 impl rt::Validate for UpdateUser {
     #[allow(unused_variables)]
-    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
-        if let Some(v) = &self.email {
-            let p = rt::Path::Field(path, "email");
-            rt::check_format(&p, v, rt::Format::Email, errors);
-        }
-    }
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {}
 }

@@ -133,9 +133,11 @@ impl UserAndAuthenticationApi for App {
             return invalid("email", "has already been taken");
         }
         let password = user.password.as_deref().map(hash_password).transpose()?;
+        // An empty string is `null`, as Laravel's `ConvertEmptyStringsToNull` makes it.
         let presence = |p: &rt::Presence<String>| match p {
             rt::Presence::Absent => (false, None),
             rt::Presence::Null => (true, None),
+            rt::Presence::Value(v) if v.is_empty() => (true, None),
             rt::Presence::Value(v) => (true, Some(v.clone())),
         };
         let (set_bio, bio) = presence(&user.bio);

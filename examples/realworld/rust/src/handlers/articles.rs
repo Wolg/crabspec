@@ -148,7 +148,8 @@ impl ArticlesApi for App {
             _ => row.slug.clone(),
         };
         let mut tx = self.db.begin().await?;
-        sqlx::query("UPDATE articles SET title = COALESCE($2, title), description = COALESCE($3, description), body = COALESCE($4, body), slug = $5, updated_at = now() WHERE id = $1")
+        sqlx::query("UPDATE articles SET title = COALESCE($2, title), description = COALESCE($3, description), body = COALESCE($4, body), slug = $5,
+                updated_at = GREATEST(date_trunc('second', now()), updated_at + interval '1 second') WHERE id = $1")
             .bind(row.id)
             .bind(&change.title)
             .bind(&change.description)

@@ -1,0 +1,13 @@
+overlay: 1.0.0
+info:
+  title: The port's changes to the RealWorld spec
+  version: '1'
+actions:
+  # An empty email is "can't be blank", as Laravel's `required` sees an empty string, not an
+  # invalid email: the handlers check the format after the blank check. Overlay 1.0 can't
+  # remove a key holding a string (`format`), so the property is removed and put back.
+  - target: "$.components.schemas['NewUser','LoginUser','UpdateUser'].properties.email"
+    remove: true
+  - target: "$.components.schemas['NewUser','LoginUser','UpdateUser'].properties"
+    update:
+      email: {type: string}

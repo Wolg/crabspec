@@ -6,8 +6,8 @@ use super::*;
 #[serde(remote = "Self")]
 pub struct NewUser {
     pub username: String,
-    pub email: String,
     pub password: String,
+    pub email: String,
 }
 impl Serialize for NewUser {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -21,11 +21,5 @@ impl<'de> Deserialize<'de> for NewUser {
 }
 impl rt::Validate for NewUser {
     #[allow(unused_variables)]
-    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {
-        {
-            let v = &self.email;
-            let p = rt::Path::Field(path, "email");
-            rt::check_format(&p, v, rt::Format::Email, errors);
-        }
-    }
+    fn validate_at(&self, path: &rt::Path<'_>, errors: &mut Vec<rt::ValidationError>) {}
 }

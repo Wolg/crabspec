@@ -97,6 +97,7 @@ jobs:
             /tmp/laravel-hurl.txt
             /tmp/laravel-junit.xml
             /tmp/laravel.log
+            examples/realworld/laravel/storage/logs/
             /tmp/rust-hurl.txt
             /tmp/rust-junit.xml
             /tmp/rust.log
