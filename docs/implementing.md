@@ -93,6 +93,27 @@ async fn import(&self, _: Ctx, request: ImportRequest) -> Result<ImportResponse,
 
 axum's `DefaultBodyLimit` still bounds the whole body (2 MB by default): raise it for the router, or for the route, to the largest upload you accept, e.g. `router(service).layer(DefaultBodyLimit::max(1 << 30))`. The crate gets `tokio` (`fs`, `io-util`, `rt`), `http-body` and `http-body-util`, which axum already uses. An `Upload` saved to disk can't be written as JSON text until it is read into memory (`into_bytes`); the generated client sends it as a file, streamed from disk. Equal files still compare equal (`uniqueItems`): by what they hold (not their names), by size and a 64-bit hash of their data, keyed per process so a client can't make two files collide. Keys that mix an array's indexes with names (`files[0]` beside `files[x]`) are a `400` here, where a body in memory reaches validation (`422`). One limit in both modes: in an array of objects with `uniqueItems`, a file sent as a part and the same data sent as text in a JSON part don't count as duplicates.
 
+#### Streaming the parts to the handler
+
+To pass a file straight on (to object storage, say) without a temporary file, mark the operation `x-crabspec-upload: stream`. The handler then takes `<Op>Parts`: the parameters, and `body: rt::MultipartStream`, read part by part as it arrives, after authentication and within axum's `DefaultBodyLimit`:
+
+```rust
+async fn import(&self, _: Ctx, mut request: ImportParts) -> Result<ImportResponse, Self::Error> {
+    while let Some(mut part) = request.body.next_part().await? {
+        match part.name.as_str() {
+            "title" => title = Some(part.text(1024).await?),   // at most 1024 bytes
+            "file" => while let Some(chunk) = part.chunk().await? {
+                bucket.write(&chunk).await?;
+            },
+            _ => {}   // skipped: the next `next_part` reads past it
+        }
+    }
+    // ...
+}
+```
+
+Each part has its `name`, `filename` and `content_type`; `chunk()` gives its data as it arrives, `bytes(limit)` and `text(limit)` all of it. crabspec checks the `Content-Type` (`415` otherwise) and the framing; a framing error is a `400` (`?` keeps the status), and the parts' contents aren't checked against the schema: they're the handler's. The generated client sends such an operation's body as any multipart body, typed.
+
 **XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name and namespaces don't matter when reading, and `prefix`/`namespace` are written), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
 
 Responses whose spec lists XML are written in XML the same way, root element named after the schema's `xml.name` (or the model): always when XML is all the spec lists, and when the request's `Accept` prefers XML when it lists JSON too. They are checked like JSON responses under `rt::ValidateResponses`. A document with a `<!DOCTYPE` is refused, so external entities and entity expansion can't be used against the server.

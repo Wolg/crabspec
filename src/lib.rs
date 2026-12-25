@@ -501,9 +501,11 @@ const RUNTIME_UPLOADS_DISK: &str = include_str!("runtime/uploads_disk.rs");
 
 /// Whether an operation saves its multipart files to disk (`x-crabspec-upload: disk`).
 fn uses_disk_uploads(api: &ir::Api) -> bool {
-    api.operations
-        .iter()
-        .any(|op| op.body.as_ref().is_some_and(ir::RequestBody::saves_to_disk))
+    api.operations.iter().any(|op| {
+        op.body
+            .as_ref()
+            .is_some_and(|b| b.saves_to_disk() || b.streams())
+    })
 }
 
 /// The server's writer of server-sent events (`rt::sse`).
@@ -1381,12 +1383,34 @@ components:
         );
         assert_eq!(
             disk(&spec(
-                "      x-crabspec-upload: stream\n",
+                "      x-crabspec-upload: chunked\n",
                 "",
                 "multipart/form-data"
             ))
             .1,
             vec!["/paths/~1u/post/x-crabspec-upload".to_string()]
+        );
+        // `stream`: only a required body that is multipart alone.
+        let streams = |yaml: &str| {
+            let api = super::lower(&super::spec::load(yaml).unwrap());
+            (
+                api.operations[0].body.as_ref().unwrap().streams(),
+                api.warnings.iter().any(|d| d.code == "upload-mode"),
+            )
+        };
+        let stream = "      x-crabspec-upload: stream\n";
+        assert_eq!(
+            streams(&spec(stream, "", "multipart/form-data")),
+            (false, true),
+            "an optional body isn't streamed"
+        );
+        assert_eq!(
+            streams(&spec(
+                stream,
+                "        required: true\n",
+                "multipart/form-data"
+            )),
+            (true, false)
         );
     }
 

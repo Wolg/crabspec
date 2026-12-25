@@ -10,7 +10,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use crate::emit_models::doc_attr;
-use crate::emit_server::{ctx_ty, request_name, response_name, tag_modules};
+use crate::emit_server::{ctx_ty, response_name, server_request_name, tag_modules};
 use crate::ir::{Api, KeyLocation, Operation, SchemeKind};
 use crate::naming::ident;
 
@@ -128,7 +128,7 @@ pub fn files(api: &Api, options: &ScaffoldOptions) -> anyhow::Result<Vec<Scaffol
         let trait_name = ident(group);
         let methods = ops.iter().map(|op| {
             let method = crate::shape::method_ident(op);
-            let request = request_name(op);
+            let request = server_request_name(op);
             let ctx = ctx_ty(op, quote!(Self::Principal));
             let response = response_name(op);
             let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);

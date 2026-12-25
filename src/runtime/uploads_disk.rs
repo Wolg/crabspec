@@ -439,3 +439,221 @@ impl Upload {
         .await
     }
 }
+
+// ------------------------------------------------------------------------------ streamed parts
+
+/// The multipart body of an operation marked `x-crabspec-upload: stream`, read part by part
+/// as it arrives (after authentication, within axum's `DefaultBodyLimit`): pass a file to
+/// object storage without holding it in memory or on disk. crabspec checks the
+/// `Content-Type` and the framing; the parts' contents are the handler's to check.
+///
+/// ```ignore
+/// while let Some(mut part) = request.body.next_part().await? {
+///     match part.name.as_str() {
+///         "title" => title = Some(part.text(1024).await?),
+///         "file" => while let Some(chunk) = part.chunk().await? { upload.write(&chunk).await? },
+///         _ => {}
+///     }
+/// }
+/// ```
+pub struct MultipartStream {
+    reader: BodyReader,
+    delimiter: Vec<u8>,
+    next: Vec<u8>,
+    state: StreamState,
+    parts: usize,
+}
+
+#[derive(PartialEq)]
+enum StreamState {
+    Start,
+    Between,
+    InPart,
+    Done,
+}
+
+/// One part of a [`MultipartStream`]: its name, file name and `Content-Type`, and its data
+/// read with [`StreamPart::chunk`].
+pub struct StreamPart<'a> {
+    stream: &'a mut MultipartStream,
+    /// The part's name (the form field).
+    pub name: String,
+    /// The file name, for a file.
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+}
+
+impl MultipartStream {
+    #[doc(hidden)]
+    pub fn new(parts: &axum::http::request::Parts, body: Body) -> Result<Self, Problem> {
+        use axum::RequestExt;
+        let content_type = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let media = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        if media != "multipart/form-data" {
+            let got = if media.is_empty() { "none".to_string() } else { format!("`{media}`") };
+            return Err(Problem::new(ProblemKind::UnsupportedMediaType, StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("expected a request body of type `multipart/form-data`, got {got}")));
+        }
+        let Some(boundary) = media_param(content_type, "boundary").filter(|b| b.len() <= 200) else {
+            return Err(Problem::new(ProblemKind::MalformedBody, StatusCode::BAD_REQUEST, "multipart request body without a valid `boundary`"));
+        };
+        let body = axum::http::Request::from_parts(parts.clone(), body).into_limited_body();
+        Ok(MultipartStream {
+            reader: BodyReader { body, buf: Vec::new(), at: 0, pending: Bytes::new(), eof: false },
+            delimiter: format!("--{boundary}").into_bytes(),
+            next: format!("\r\n--{boundary}").into_bytes(),
+            state: StreamState::Start,
+            parts: 0,
+        })
+    }
+
+    /// The next part, the rest of the current one skipped; `None` after the last.
+    pub async fn next_part(&mut self) -> Result<Option<StreamPart<'_>>, Problem> {
+        let bad = |detail: &str| form_malformed("multipart", detail);
+        while self.state == StreamState::InPart {
+            self.read_chunk().await?;
+        }
+        let r = &mut self.reader;
+        if self.state == StreamState::Start {
+            r.want(self.delimiter.len()).await?;
+            if r.rest().starts_with(&self.delimiter) {
+                r.at += self.delimiter.len();
+            } else {
+                loop {
+                    if let Some(i) = find(r.rest(), &self.next, 0) {
+                        r.at += i + self.next.len();
+                        break;
+                    }
+                    r.at += r.rest().len().saturating_sub(self.next.len() - 1);
+                    if !r.fill().await? {
+                        return Err(bad("no boundary found"));
+                    }
+                }
+            }
+            self.state = StreamState::Between;
+        }
+        if self.state == StreamState::Done {
+            return Ok(None);
+        }
+        r.want(2).await?;
+        if r.rest().starts_with(b"--") {
+            self.state = StreamState::Done;
+            // The epilogue is read (and dropped), so the body limit applies to it.
+            loop {
+                r.buf.clear();
+                r.at = 0;
+                if !r.fill().await? {
+                    return Ok(None);
+                }
+            }
+        }
+        loop {
+            let padding = r.rest().iter().take_while(|b| **b == b' ' || **b == b'\t').count();
+            r.at += padding;
+            if !r.rest().is_empty() || !r.fill().await? {
+                break;
+            }
+        }
+        r.want(2).await?;
+        if !r.rest().starts_with(b"\r\n") {
+            return Err(bad("a boundary isn't followed by a line break"));
+        }
+        r.at += 2;
+        if self.parts >= MAX_FORM_FIELDS {
+            return Err(form_malformed("multipart", format!("more than {MAX_FORM_FIELDS} parts")));
+        }
+        self.parts += 1;
+        r.want(2).await?;
+        let head_len = if r.rest().starts_with(b"\r\n") {
+            0
+        } else {
+            let mut searched = 0;
+            loop {
+                if let Some(i) = find(r.rest(), b"\r\n\r\n", searched) {
+                    break i + 2;
+                }
+                searched = r.rest().len().saturating_sub(3);
+                if r.rest().len() > MAX_PART_HEAD + 4 {
+                    return Err(bad("a part's headers are too long"));
+                }
+                if !r.fill().await? {
+                    return Err(bad("a part's headers don't end"));
+                }
+            }
+        };
+        if head_len > MAX_PART_HEAD {
+            return Err(bad("a part's headers are too long"));
+        }
+        let (name, filename, content_type) = part_head(&r.rest()[..head_len]).map_err(|e| form_malformed("multipart", e))?;
+        r.at += head_len + 2;
+        let name = name.ok_or_else(|| bad("a part has no name"))?;
+        self.state = StreamState::InPart;
+        Ok(Some(StreamPart { stream: self, name, filename, content_type }))
+    }
+
+    /// The next piece of the current part's data; `None` at its end.
+    async fn read_chunk(&mut self) -> Result<Option<Bytes>, Problem> {
+        if self.state != StreamState::InPart {
+            return Ok(None);
+        }
+        let r = &mut self.reader;
+        loop {
+            let rest = r.rest();
+            match find(rest, &self.next, 0) {
+                Some(0) => {
+                    r.at += self.next.len();
+                    self.state = StreamState::Between;
+                    return Ok(None);
+                }
+                Some(i) => {
+                    let data = Bytes::copy_from_slice(&rest[..i]);
+                    r.at += i;
+                    return Ok(Some(data));
+                }
+                None => {
+                    // All but what could be the start of the delimiter.
+                    let safe = rest.len().saturating_sub(self.next.len() - 1);
+                    if safe > 0 {
+                        let data = Bytes::copy_from_slice(&rest[..safe]);
+                        r.at += safe;
+                        return Ok(Some(data));
+                    }
+                    if !r.fill().await? {
+                        return Err(form_malformed("multipart", "the body ends inside a part"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl StreamPart<'_> {
+    /// The next piece of the part's data, as it arrives; `None` at its end.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, Problem> {
+        self.stream.read_chunk().await
+    }
+
+    /// The whole part, at most `limit` bytes (`413` beyond).
+    pub async fn bytes(&mut self, limit: usize) -> Result<Bytes, Problem> {
+        let mut out = Vec::new();
+        while let Some(chunk) = self.chunk().await? {
+            if out.len() + chunk.len() > limit {
+                return Err(Problem::new(ProblemKind::BodyTooLarge, StatusCode::PAYLOAD_TOO_LARGE, format!("multipart part `{}` is larger than {limit} bytes", self.name)));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(Bytes::from(out))
+    }
+
+    /// The whole part as UTF-8 text, at most `limit` bytes.
+    pub async fn text(&mut self, limit: usize) -> Result<String, Problem> {
+        let bytes = self.bytes(limit).await?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| form_malformed("multipart", format!("part `{}` isn't UTF-8", self.name)))
+    }
+}
+
+/// A stream's rejection (`?` on [`MultipartStream`]) keeps its status (`400`, `413`).
+impl From<Problem> for Error {
+    fn from(problem: Problem) -> Self {
+        Error::new(problem.status, problem.title)
+    }
+}

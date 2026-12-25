@@ -118,6 +118,23 @@ paths:
               schema: {type: string}
         "404":
           description: No such topic.
+  /stream-uploads:
+    post:
+      operationId: streamUpload
+      x-crabspec-upload: stream
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadForm"
+      responses:
+        "200":
+          description: What arrived, read part by part.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
   /ticks:
     get:
       operationId: ticks

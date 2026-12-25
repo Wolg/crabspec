@@ -15,7 +15,7 @@ use crate::ir::{Api, BodyKind, Field, ModelKind, Models, Operation, ParamLocatio
 use crate::naming::{ident, snake};
 use crate::shape::{
     FieldShape, constructor_name, constructor_takes_status, field_shape, method_ident,
-    request_name, response_name,
+    response_name,
 };
 
 pub(super) fn app_dependency(name: &str, module: &str) -> AppDependency {
@@ -425,7 +425,7 @@ fn function(
     let model_name = table.model;
     let field = ident(&snake(model_name));
     let method = method_ident(op);
-    let request = request_name(op);
+    let request = crate::emit_server::server_request_name(op);
     let response = response_name(op);
     let group = ident(&op.group);
     let ok = success(op)?;
@@ -640,6 +640,9 @@ fn not_found(
 /// The request body's model and fields: a required JSON object of a flat struct model.
 fn request_body<'a>(op: &'a Operation, models: &'a Models) -> Result<&'a [Field], String> {
     match &op.body {
+        Some(body) if body.streams() => {
+            Err("the request body is streamed (`x-crabspec-upload: stream`)".into())
+        }
         Some(body) if body.required => match &body.kind {
             BodyKind::Json(Ty::Named(name)) => flat_struct(name, models),
             _ => Err("the request body must be a JSON object model (unsupported shape)".into()),

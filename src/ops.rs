@@ -739,6 +739,7 @@ fn lower_body(
         required,
         constraints,
         disk_uploads: false,
+        stream_uploads: false,
     };
     // `x-crabspec-upload` on the request body, else on the operation.
     let (upload, upload_ptr) = match (
@@ -751,14 +752,15 @@ fn lower_body(
     };
     match upload.map(|v| v.as_str()) {
         None | Some(Some("memory")) => {}
-        Some(Some("disk")) => {
-            body.disk_uploads = true;
-            if !body.saves_to_disk() {
+        Some(Some(mode @ ("disk" | "stream"))) => {
+            body.disk_uploads = mode == "disk";
+            body.stream_uploads = mode == "stream";
+            if !body.saves_to_disk() && !body.streams() {
                 l.warnings.push(
                     crate::diagnostics::Diagnostic::new(
                         "upload-mode",
                         crate::diagnostics::Impact::Other,
-                        format!("{type_prefix}: `{UPLOAD_EXTENSION}: disk` applies to a `multipart/form-data` body of properties, which this operation doesn't have; it is ignored"),
+                        format!("{type_prefix}: `{UPLOAD_EXTENSION}: {mode}` applies to a `multipart/form-data` body of properties ({}), which this operation doesn't have; it is ignored", if mode == "stream" { "required, and the only media type" } else { "beside other media types or not" }),
                     )
                     .at(upload_ptr.as_str()),
                 );
@@ -768,7 +770,7 @@ fn lower_body(
             crate::diagnostics::Diagnostic::new(
                 "upload-mode",
                 crate::diagnostics::Impact::Other,
-                format!("{type_prefix}: `{UPLOAD_EXTENSION}` is `disk` or `memory`; another value is ignored"),
+                format!("{type_prefix}: `{UPLOAD_EXTENSION}` is `memory`, `disk` or `stream`; another value is ignored"),
             )
             .at(upload_ptr.as_str()),
         ),
