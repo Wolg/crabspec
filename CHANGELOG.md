@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.0 — 2026-12-26
+
+This is a minor release: servers enforce rules they dropped, so they reject input they accepted.
+
+### Fixed
+- A one-member `anyOf`/`oneOf` of an inline schema, beside `items` or `additionalProperties` of its own, applies both (as `allOf` would) instead of the member's only. A lone `$ref` member is still reported (`keyword-collision`).
+
 ## 0.14.0 — 2026-12-25
 
 This is a minor release: servers reject input that the newly enforced keywords forbid.

@@ -596,15 +596,17 @@ fn collisions(
         if rest.len() != 1 {
             continue;
         }
-        // With a `null` member, the member is hoisted and both apply (`spec::strip_null`).
-        if rest.len() != members.len() {
+        // With a `null` member it is hoisted, and inline it is read as `allOf`: both apply
+        // (`spec::strip_null`). Only a lone `$ref` member keeps its own.
+        if rest.len() != members.len() || rest[0].1.get("$ref").is_none() {
             continue;
         }
         let (i, member) = rest[0];
-        // A `$ref` member is followed where it is used, not hoisted.
-        if member.get("$ref").is_some() {
+        // The lone `$ref` member's own keywords, against the schema around it.
+        let Some(member) = local(member) else {
             continue;
-        }
+        };
+        let member = &member;
         for keyword in ["items", "additionalProperties"] {
             if let (Some(outer), Some(inner)) = (map.get(keyword), member.get(keyword))
                 && outer != inner
