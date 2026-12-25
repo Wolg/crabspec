@@ -781,7 +781,7 @@ impl<'a> Lowerer<'a> {
                     .flatten()
             })
             .unwrap_or(Value::Null);
-        let items = resolved(schema).get("items").map(&resolved);
+        let items = resolved(schema).get("items").map(resolved);
         XmlInfo {
             name: str_field(&own, "name").map(str::to_string),
             prefix: str_field(&own, "prefix").map(str::to_string),
