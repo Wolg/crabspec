@@ -599,6 +599,8 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     } else {
         ""
     };
+    // The client streams files from disk when the API sends files.
+    let client_files = client && uses_files(&api);
     let sse = uses_sse(&api) && !options.client_only;
     let sse_server = if sse { RUNTIME_SSE_SERVER } else { "" };
     let disk = uses_disk_uploads(&api) && !options.client_only;
@@ -639,7 +641,15 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
                     ""
                 };
                 let xml_runtime = if xml { emit_client::RUNTIME_XML } else { "" };
-                format!("\n{}{forms_runtime}{xml_runtime}", emit_client::RUNTIME)
+                let stream_runtime = if client_files {
+                    emit_client::RUNTIME_STREAM
+                } else {
+                    emit_client::RUNTIME_STREAM_BUFFERED
+                };
+                format!(
+                    "\n{}{forms_runtime}{xml_runtime}{stream_runtime}",
+                    emit_client::RUNTIME
+                )
             } else {
                 String::new()
             };
@@ -690,6 +700,22 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
             "the server's multipart bodies saved to disk (`x-crabspec-upload: disk`)"
         };
         required.push(Dependency::new("http-body", "http-body = \"1\"", reason));
+    }
+    if client_files && !(sse || disk) {
+        required.push(Dependency::new(
+            "http-body",
+            "http-body = \"1\"",
+            "the client's files sent from disk (`Upload::from_path`)",
+        ));
+    }
+    if client_files && !disk {
+        let mut tokio = Dependency::new(
+            "tokio",
+            "tokio = { version = \"1\", features = [\"fs\", \"io-util\"] }",
+            "the client's files sent from disk (`Upload::from_path`)",
+        );
+        tokio.features.extend(["fs", "io-util"]);
+        required.push(tokio);
     }
     if disk {
         let reason = "the server's multipart bodies saved to disk (`x-crabspec-upload: disk`)";

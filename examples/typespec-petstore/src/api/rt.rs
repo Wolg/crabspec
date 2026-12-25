@@ -3458,6 +3458,19 @@ impl Upload {
         Upload { filename: None, content_type: None, bytes: bytes.into(), file: None }
     }
 
+    /// A file of yours to send, read from disk as it is sent rather than into memory; its
+    /// name is the file's (change it with [`Upload::with_filename`]). The file must not
+    /// change size until the request is sent.
+    pub fn from_path(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
+        let path = path.as_ref();
+        let metadata = std::fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{} is not a file", path.display())));
+        }
+        let file = UploadFile(std::sync::Arc::new(UploadFileInner { path: path.to_path_buf(), len: metadata.len(), digest: None, owned: false }));
+        Ok(Upload { filename: path.file_name().map(|n| n.to_string_lossy().into_owned()), content_type: None, bytes: Default::default(), file: Some(file) })
+    }
+
     /// The size of the file in bytes, in memory or on disk.
     pub fn len(&self) -> u64 {
         match &self.file {
@@ -3494,8 +3507,12 @@ pub struct UploadFile(std::sync::Arc<UploadFileInner>);
 struct UploadFileInner {
     path: std::path::PathBuf,
     len: u64,
-    /// The data's hash under [`upload_hasher`], so equal files compare and hash alike.
-    digest: u64,
+    /// The data's hash under [`upload_hasher`], so equal files compare and hash alike; `None`
+    /// for a file of yours ([`Upload::from_path`]), which is never read to hash it.
+    digest: Option<u64>,
+    /// A temporary file the server saved, deleted with its last handle; a file of yours
+    /// isn't.
+    owned: bool,
 }
 
 /// The hasher of files saved to disk: keyed once per process, so a client can't choose two
@@ -3509,7 +3526,7 @@ pub fn upload_hasher() -> std::collections::hash_map::DefaultHasher {
 
 impl Drop for UploadFileInner {
     fn drop(&mut self) {
-        if !self.path.as_os_str().is_empty() {
+        if self.owned && !self.path.as_os_str().is_empty() {
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -3518,7 +3535,13 @@ impl Drop for UploadFileInner {
 impl UploadFile {
     #[doc(hidden)]
     pub fn new(path: std::path::PathBuf, len: u64, digest: u64) -> Self {
-        UploadFile(std::sync::Arc::new(UploadFileInner { path, len, digest }))
+        UploadFile(std::sync::Arc::new(UploadFileInner { path, len, digest: Some(digest), owned: true }))
+    }
+
+    /// Whether this is a temporary file the server saved (deleted with its last handle),
+    /// rather than a file of yours ([`Upload::from_path`]).
+    pub fn is_temporary(&self) -> bool {
+        self.0.owned
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -3536,6 +3559,9 @@ impl UploadFile {
     /// The path, if this is the last handle to the file: the file then outlives it.
     #[doc(hidden)]
     pub fn into_kept_path(self) -> Result<std::path::PathBuf, Self> {
+        if !self.0.owned {
+            return Err(self);
+        }
         match std::sync::Arc::try_unwrap(self.0) {
             Ok(mut inner) => Ok(std::mem::take(&mut inner.path)),
             Err(shared) => Err(UploadFile(shared)),
@@ -3553,7 +3579,13 @@ impl std::fmt::Debug for UploadFile {
 /// same size and the same 64-bit hash, keyed per process so a client can't choose a collision.
 impl PartialEq for UploadFile {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || (self.0.len == other.0.len && self.0.digest == other.0.digest)
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+            || match (self.0.digest, other.0.digest) {
+                (Some(a), Some(b)) => self.0.len == other.0.len && a == b,
+                // Files of yours: the same file.
+                (None, None) => self.0.path == other.0.path,
+                _ => false,
+            }
     }
 }
 
@@ -3561,7 +3593,10 @@ impl Eq for UploadFile {}
 
 impl std::hash::Hash for UploadFile {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        (self.0.len, self.0.digest).hash(state);
+        match self.0.digest {
+            Some(digest) => (self.0.len, digest).hash(state),
+            None => self.0.path.hash(state),
+        }
     }
 }
 
@@ -3571,7 +3606,13 @@ impl Upload {
     #[doc(hidden)]
     pub fn unique_key(&self) -> String {
         let digest = match &self.file {
-            Some(file) => file.0.digest,
+            Some(file) if file.0.digest.is_some() => file.0.digest.unwrap_or_default(),
+            Some(file) => {
+                use std::hash::Hasher;
+                let mut hasher = upload_hasher();
+                hasher.write(file.0.path.as_os_str().as_encoded_bytes());
+                hasher.finish()
+            }
             None => {
                 use std::hash::Hasher;
                 let mut hasher = upload_hasher();

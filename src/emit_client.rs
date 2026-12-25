@@ -24,6 +24,11 @@ pub const RUNTIME_FORMS: &str = include_str!("runtime/client_forms.rs");
 /// The client's XML encoding and decoding, for APIs with XML bodies.
 pub const RUNTIME_XML: &str = include_str!("runtime/client_xml.rs");
 
+/// How the reqwest transport sends files from disk: streamed when the API has files, and
+/// otherwise (when a stream body holds only bytes) at once.
+pub const RUNTIME_STREAM: &str = include_str!("runtime/client_stream.rs");
+pub const RUNTIME_STREAM_BUFFERED: &str = include_str!("runtime/client_stream_buffered.rs");
+
 /// `(file name, tokens)`: `mod.rs` first (the runtime is appended to it by the caller), then
 /// one file per tag.
 ///
@@ -252,17 +257,33 @@ pub fn client_files(api: &Api, client_only: bool) -> Vec<(String, TokenStream)> 
 
                 /// Sends `call` and reads its response as server-sent events.
                 async fn open(&self, call: Call) -> Result<EventStream, ClientError> {
-                    let mut request = call.build(&self.base_url)?;
-                    request.extensions_mut().insert(ResponseLimit(self.max_response_size));
-                    let response = self.transport.open(request).await?;
+                    let limit = ResponseLimit(self.max_response_size);
+                    let response = match call.into_request(&self.base_url)? {
+                        Outgoing::Whole(mut request) => {
+                            request.extensions_mut().insert(limit);
+                            self.transport.open(request).await?
+                        }
+                        Outgoing::Stream(mut request) => {
+                            request.extensions_mut().insert(limit);
+                            self.transport.open_stream(request).await?
+                        }
+                    };
                     open_events(response, self.max_response_size).await
                 }
 
                 async fn send(&self, call: Call) -> Result<http::Response<Bytes>, ClientError> {
-                    let mut request = call.build(&self.base_url)?;
                     let limit = self.max_response_size;
-                    request.extensions_mut().insert(ResponseLimit(limit));
-                    let response = self.transport.send(request).await?;
+                    // Files from disk (`Upload::from_path`) are streamed.
+                    let response = match call.into_request(&self.base_url)? {
+                        Outgoing::Whole(mut request) => {
+                            request.extensions_mut().insert(ResponseLimit(limit));
+                            self.transport.send(request).await?
+                        }
+                        Outgoing::Stream(mut request) => {
+                            request.extensions_mut().insert(ResponseLimit(limit));
+                            self.transport.send_stream(request).await?
+                        }
+                    };
                     if response.body().len() > limit {
                         return Err(ClientError::ResponseTooLarge { status: response.status(), limit });
                     }

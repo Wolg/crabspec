@@ -16,6 +16,95 @@ pub trait Transport: Send + Sync {
         let response = self.send(request);
         async move { Ok(response.await?.map(ByteStream::whole)) }
     }
+
+    /// Sends a request whose body includes files read from disk ([`super::rt::Upload::from_path`]).
+    /// By default the files are read into memory and the request goes through
+    /// [`Transport::send`]; [`ReqwestTransport`] streams them.
+    fn send_stream(&self, request: http::Request<StreamBody>) -> impl Future<Output = Result<http::Response<Bytes>, ClientError>> + Send {
+        async move {
+            let (parts, body) = request.into_parts();
+            let body = body.read_all()?;
+            self.send(http::Request::from_parts(parts, body)).await
+        }
+    }
+
+    /// [`Transport::open`] for a request with files from disk. By default they are read into
+    /// memory and the request goes through [`Transport::open`]; [`ReqwestTransport`] streams
+    /// them.
+    fn open_stream(&self, request: http::Request<StreamBody>) -> impl Future<Output = Result<http::Response<ByteStream>, ClientError>> + Send {
+        async move {
+            let (parts, body) = request.into_parts();
+            let body = body.read_all()?;
+            self.open(http::Request::from_parts(parts, body)).await
+        }
+    }
+}
+
+/// A request body that includes files on disk, sent as they are read: from
+/// [`Transport::send_stream`].
+#[derive(Debug, Default)]
+pub struct StreamBody {
+    segments: Vec<Segment>,
+}
+
+#[derive(Debug)]
+enum Segment {
+    Bytes(Bytes),
+    File { path: std::path::PathBuf, len: u64 },
+}
+
+impl StreamBody {
+    fn push(&mut self, bytes: impl Into<Bytes>) {
+        let bytes = bytes.into();
+        if !bytes.is_empty() {
+            self.segments.push(Segment::Bytes(bytes));
+        }
+    }
+
+    fn push_file(&mut self, path: &std::path::Path, len: u64) {
+        self.segments.push(Segment::File { path: path.to_path_buf(), len });
+    }
+
+    fn has_files(&self) -> bool {
+        self.segments.iter().any(|s| matches!(s, Segment::File { .. }))
+    }
+
+    /// The body's length in bytes.
+    pub fn len(&self) -> u64 {
+        self.segments.iter().map(|s| match s {
+            Segment::Bytes(b) => b.len() as u64,
+            Segment::File { len, .. } => *len,
+        }).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The whole body in memory, the files read (blocking).
+    pub fn read_all(self) -> Result<Bytes, ClientError> {
+        let mut out = Vec::new();
+        for segment in self.segments {
+            match segment {
+                Segment::Bytes(bytes) => out.extend_from_slice(&bytes),
+                Segment::File { path, len } => {
+                    let data = std::fs::read(&path).map_err(|e| ClientError::Request(format!("reading {}: {e}", path.display())))?;
+                    if data.len() as u64 != len {
+                        return Err(ClientError::Request(format!("{} changed size after the request was built", path.display())));
+                    }
+                    out.extend_from_slice(&data);
+                }
+            }
+        }
+        Ok(Bytes::from(out))
+    }
+}
+
+/// A request ready to send: whole, or with files to stream.
+#[doc(hidden)]
+pub enum Outgoing {
+    Whole(http::Request<Bytes>),
+    Stream(http::Request<StreamBody>),
 }
 
 /// A response body read as it arrives: from [`Transport::open`].
@@ -295,6 +384,33 @@ pub struct ReqwestTransport(pub reqwest::Client);
 impl Transport for ReqwestTransport {
     async fn open(&self, request: http::Request<Bytes>) -> Result<http::Response<ByteStream>, ClientError> {
         let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
+        self.open_request(request).await
+    }
+
+    async fn open_stream(&self, request: http::Request<StreamBody>) -> Result<http::Response<ByteStream>, ClientError> {
+        let (parts, body) = request.into_parts();
+        let request = reqwest::Request::try_from(http::Request::from_parts(parts, reqwest_body(body)?)).map_err(ClientError::transport)?;
+        self.open_request(request).await
+    }
+
+    async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
+        let limit = request.extensions().get::<ResponseLimit>().map_or(DEFAULT_MAX_RESPONSE_SIZE, |l| l.0);
+        let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
+        self.execute(request, limit).await
+    }
+
+    /// Streams the files from disk as the request is sent.
+    async fn send_stream(&self, request: http::Request<StreamBody>) -> Result<http::Response<Bytes>, ClientError> {
+        let limit = request.extensions().get::<ResponseLimit>().map_or(DEFAULT_MAX_RESPONSE_SIZE, |l| l.0);
+        let (parts, body) = request.into_parts();
+        let request = reqwest::Request::try_from(http::Request::from_parts(parts, reqwest_body(body)?)).map_err(ClientError::transport)?;
+        self.execute(request, limit).await
+    }
+}
+
+impl ReqwestTransport {
+    /// Sends a request and hands its response's body over as it arrives.
+    async fn open_request(&self, request: reqwest::Request) -> Result<http::Response<ByteStream>, ClientError> {
         let response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
         let mut out = http::Response::new(());
         *out.status_mut() = response.status();
@@ -302,9 +418,8 @@ impl Transport for ReqwestTransport {
         Ok(out.map(|()| ByteStream::chunks(ReqwestChunks(response))))
     }
 
-    async fn send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>, ClientError> {
-        let limit = request.extensions().get::<ResponseLimit>().map_or(DEFAULT_MAX_RESPONSE_SIZE, |l| l.0);
-        let request = reqwest::Request::try_from(request).map_err(ClientError::transport)?;
+    /// Sends a request, reading the response's body up to `limit` bytes.
+    async fn execute(&self, request: reqwest::Request, limit: usize) -> Result<http::Response<Bytes>, ClientError> {
         // reqwest's errors carry the URL, which may hold a query API key: dropped.
         let mut response = self.0.execute(request).await.map_err(|e| ClientError::transport(e.without_url()))?;
         let status = response.status();
@@ -429,11 +544,13 @@ pub struct Call {
     headers: HeaderMap,
     cookies: Vec<String>,
     body: Bytes,
+    /// A body with files on disk, instead of `body`.
+    stream: Option<StreamBody>,
 }
 
 impl Call {
     pub fn new(method: Method, path: &str) -> Self {
-        Call { method, path: path.to_string(), query: Vec::new(), headers: HeaderMap::new(), cookies: Vec::new(), body: Bytes::new() }
+        Call { method, path: path.to_string(), query: Vec::new(), headers: HeaderMap::new(), cookies: Vec::new(), body: Bytes::new(), stream: None }
     }
 
     /// Fills in `{name}`, percent-encoded. Arrays are comma-separated.
@@ -541,7 +658,19 @@ impl Call {
     }
 
     /// The request for `base_url` (no trailing `/`).
+    /// The request, streaming the files it sends from disk when it has any.
+    #[doc(hidden)]
+    pub fn into_request(mut self, base_url: &str) -> Result<Outgoing, ClientError> {
+        match self.stream.take() {
+            Some(stream) => Ok(Outgoing::Stream(self.build(base_url)?.map(|_| stream))),
+            None => self.build(base_url).map(Outgoing::Whole),
+        }
+    }
+
     pub fn build(mut self, base_url: &str) -> Result<http::Request<Bytes>, ClientError> {
+        if let Some(stream) = self.stream.take() {
+            self.body = stream.read_all()?;
+        }
         let mut uri = format!("{base_url}{}", self.path);
         for (i, (key, value)) in self.query.iter().enumerate() {
             uri.push(if i == 0 { '?' } else { '&' });
