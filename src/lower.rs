@@ -1856,7 +1856,7 @@ pub fn checkable_prefix_items(schema: &Value) -> Option<Vec<Constraints>> {
         return None;
     }
     let items = schema.get("items").filter(|i| i.get("$ref").is_none())?;
-    if !constraints(items).is_empty() {
+    if !rule_free(items) {
         return None;
     }
     prefix

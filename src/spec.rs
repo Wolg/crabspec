@@ -332,10 +332,47 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         }
         // `null` that two `oneOf` members accept matches both, so `oneOf` rejects it.
         nullable = outer_nullable || (null_matches > 0 && (key == "anyOf" || null_matches == 1));
-        if rest.len() == members.len() && null_matches == 0 {
+        // A union of one inline member beside keywords of its own (`items`,
+        // `additionalProperties`) is that member and those keywords: hoisted too, so both
+        // apply. (A lone `$ref` member, or one with nothing beside it, stays as it is.)
+        let lone = members.len() == 1
+            && rest.len() == 1
+            && rest[0].get("$ref").is_none()
+            && ["items", "additionalProperties"]
+                .iter()
+                .any(|k| obj.contains_key(*k));
+        if rest.len() == members.len() && null_matches == 0 && !lone {
             continue;
         }
         out.remove(key);
+        // The lone member and the schema around it both apply: read as `allOf`, which
+        // merges every rule (bounds, `not`, conditions), rather than hoisted.
+        if lone && null_matches == 0 {
+            let mut member = rest.pop().expect("one member");
+            // Their element schemas combine where the element rules are read.
+            for key in ["items", "additionalProperties"] {
+                if let (Some(outer), Some(inner)) = (
+                    out.get(key).cloned(),
+                    member.as_object_mut().and_then(|m| m.remove(key)),
+                ) {
+                    let both = match (&outer, &inner) {
+                        (Value::Bool(false), _) | (_, Value::Bool(false)) => Value::Bool(false),
+                        (Value::Bool(true), _) => inner,
+                        (_, Value::Bool(true)) => outer,
+                        _ if outer == inner => outer,
+                        _ => serde_json::json!({ "allOf": [outer, inner] }),
+                    };
+                    out.insert(key.into(), both);
+                }
+            }
+            match out.get_mut("allOf") {
+                Some(Value::Array(all)) => all.push(member),
+                _ => {
+                    out.insert("allOf".into(), Value::Array(vec![member]));
+                }
+            }
+            continue;
+        }
         if rest.len() == 1 {
             // Hoist the single remaining member, keeping the outer schema's annotations.
             if let Value::Object(inner) = rest.pop().unwrap() {
