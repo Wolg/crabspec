@@ -755,6 +755,23 @@ fn not_rejects_what_its_schema_accepts() {
 }
 
 #[test]
+fn if_prefix_items_and_pattern_properties_are_checked() {
+    assert!(body::<KeywordRules>(r#"{"code": "xab", "pair": [1, 9, 100], "labels": {"x-a": "abc", "y": "long text"}}"#).is_ok());
+    assert!(body::<KeywordRules>(r#"{"code": "ab", "pair": [5]}"#).is_ok());
+    // `if` matched, `then` broken; not matched, `else` broken.
+    assert_eq!(rejected::<KeywordRules>(r#"{"code": "xa"}"#).1, "body.code");
+    assert_eq!(rejected::<KeywordRules>(r#"{"code": "abc"}"#).1, "body.code");
+    assert_eq!(rejected::<KeywordRules>(r#"{"pair": [0]}"#).1, "body.pair[0]");
+    assert_eq!(rejected::<KeywordRules>(r#"{"pair": [1, 10]}"#).1, "body.pair[1]");
+    assert_eq!(rejected::<KeywordRules>(r#"{"labels": {"x-a": "abcd"}}"#).1, "body.labels.x-a");
+    // `then` alone, `else` alone.
+    assert!(body::<KeywordRules>(r#"{"short": "ab", "long": "bbbbbb"}"#).is_ok());
+    assert!(body::<KeywordRules>(r#"{"short": "a", "long": "abc"}"#).is_ok());
+    assert_eq!(rejected::<KeywordRules>(r#"{"short": "A"}"#).1, "body.short");
+    assert_eq!(rejected::<KeywordRules>(r#"{"long": "bcd"}"#).1, "body.long");
+}
+
+#[test]
 fn contains_counts_the_matching_items() {
     assert!(body::<ContainsRules>(r#"{"codes": ["a", "xb"], "scores": [1, 10, 20]}"#).is_ok());
     assert!(body::<ContainsRules>(r#"{"scores": [10, 11, 12]}"#).is_ok());

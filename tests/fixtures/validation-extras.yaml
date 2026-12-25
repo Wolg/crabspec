@@ -322,6 +322,31 @@ components:
           additionalProperties: {type: integer}
           propertyNames: {type: string, maxLength: 5, pattern: "^[a-z]+$"}
     # not: values that pass the `not` schema's checks are rejected.
+    KeywordRules:
+      type: object
+      properties:
+        code:
+          type: string
+          if: {pattern: '^x'}
+          then: {minLength: 3}
+          else: {maxLength: 2}
+        short:
+          type: string
+          if: {maxLength: 1}
+          then: {pattern: '^[a-z]$'}
+        long:
+          type: string
+          if: {minLength: 5}
+          else: {pattern: '^a'}
+        pair:
+          type: array
+          items: {type: integer}
+          prefixItems: [{minimum: 1}, {maximum: 9}]
+        labels:
+          type: object
+          additionalProperties: {type: string}
+          patternProperties:
+            '^x-': {maxLength: 3}
     ContainsRules:
       type: object
       properties:

@@ -227,6 +227,21 @@ fn patterns_module(api: &Api) -> TokenStream {
         for rule in &c.contains {
             collect(&rule.constraints, seen);
         }
+        for rules in &c.prefix {
+            collect(rules, seen);
+        }
+        for condition in &c.conditions {
+            for rules in std::iter::once(&condition.when)
+                .chain(&condition.then)
+                .chain(&condition.otherwise)
+            {
+                collect(rules, seen);
+            }
+        }
+        for (key, rules) in &c.pattern_values {
+            collect(key, seen);
+            collect(rules, seen);
+        }
     }
     let mut seen = std::collections::BTreeSet::new();
     for c in all_constraints(api) {
@@ -1013,13 +1028,20 @@ pub fn constraint_checks(
     patterns: &TokenStream,
 ) -> TokenStream {
     // A nullable value's `not` applies to the value inside, checked by the recursion.
-    if (c.not.is_empty() && c.contains.is_empty()) || matches!(resolve(ty, models), Ty::Nullable(_))
-    {
+    let rules = !c.not.is_empty()
+        || !c.contains.is_empty()
+        || !c.prefix.is_empty()
+        || !c.conditions.is_empty()
+        || !c.pattern_values.is_empty();
+    if !rules || matches!(resolve(ty, models), Ty::Nullable(_)) {
         return value_checks(ty, c, models, errors, patterns);
     }
     let rest = Constraints {
         not: Vec::new(),
         contains: Vec::new(),
+        prefix: Vec::new(),
+        conditions: Vec::new(),
+        pattern_values: Vec::new(),
         ..c.clone()
     };
     let checks = value_checks(ty, &rest, models, errors, patterns);
@@ -1085,7 +1107,84 @@ pub fn constraint_checks(
             }
         }
     });
-    quote!(#checks #(#nots)* #(#containses)*)
+    // `prefixItems`: the item at each position, when there is one.
+    let prefix = c.prefix.iter().enumerate().map(|(i, rules)| {
+        let Ty::Vec(item) = resolve(ty, models) else {
+            return quote!();
+        };
+        let checks = constraint_checks(item, rules, models, errors, patterns);
+        if checks.is_empty() {
+            return quote!();
+        }
+        let item = if i == 0 {
+            quote!(v.first())
+        } else {
+            quote!(v.get(#i))
+        };
+        quote! {
+            if let Some(v) = #item {
+                let p = rt::Path::Index(&p, #i);
+                #checks
+            }
+        }
+    });
+    // `if`/`then`/`else`: `then` for a value that passes `if`, `else` for others.
+    let conditions = c.conditions.iter().map(|condition| {
+        let when = constraint_checks(ty, &condition.when, models, &quote!(__if_errors), patterns);
+        let branch = |rules: &Option<Constraints>| {
+            rules
+                .as_ref()
+                .map(|r| constraint_checks(ty, r, models, errors, patterns))
+                .unwrap_or_default()
+        };
+        let (then, otherwise) = (branch(&condition.then), branch(&condition.otherwise));
+        if when.is_empty() {
+            return then;
+        }
+        // Only the branches that check something.
+        let branches = match (then.is_empty(), otherwise.is_empty()) {
+            (true, true) => return quote!(),
+            (false, true) => quote!(if __if.is_empty() { #then }),
+            (true, false) => quote!(if !__if.is_empty() { #otherwise }),
+            (false, false) => quote!(if __if.is_empty() { #then } else { #otherwise }),
+        };
+        quote! {
+            {
+                let mut __if: Vec<rt::ValidationError> = Vec::new();
+                {
+                    let __if_errors = &mut __if;
+                    #when
+                }
+                #branches
+            }
+        }
+    });
+    // `patternProperties`: the values whose key matches.
+    let pattern_values = c.pattern_values.iter().map(|(key, rules)| {
+        let Ty::Map(value) = resolve(ty, models) else {
+            return quote!();
+        };
+        let matches = string_checks(key, &quote!(__key_errors), patterns);
+        let checks = constraint_checks(value, rules, models, errors, patterns);
+        if checks.is_empty() {
+            return quote!();
+        }
+        quote! {
+            for (k, v) in v.iter() {
+                let p = rt::Path::Field(&p, k);
+                let mut __key: Vec<rt::ValidationError> = Vec::new();
+                {
+                    let __key_errors = &mut __key;
+                    let v = k.as_str();
+                    #matches
+                }
+                if __key.is_empty() {
+                    #checks
+                }
+            }
+        }
+    });
+    quote!(#checks #(#nots)* #(#containses)* #(#prefix)* #(#conditions)* #(#pattern_values)*)
 }
 
 /// `constraint_checks` without `not`.

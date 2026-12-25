@@ -396,6 +396,18 @@ fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -
         "dependentRequired" => !union && structure,
         // Lowering sees the schema with `null` stripped (`type: [string]` becomes `string`;
         // a nullable schema loses its `not`).
+        "if" | "then" | "else" => {
+            let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            crate::lower::checkable_condition(&stripped).is_some()
+        }
+        "prefixItems" => {
+            let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            crate::lower::checkable_prefix_items(&stripped).is_some()
+        }
+        "patternProperties" => {
+            let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            crate::lower::checkable_pattern_properties(&stripped).is_some()
+        }
         "contains" | "minContains" | "maxContains" => {
             // `null` isn't an array, so a nullable one is checked when present.
             let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
@@ -427,7 +439,11 @@ fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Ve
     collisions(doc, map, ptr, out);
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
-        let dropped = hoisted && matches!(key.as_str(), "not" | "propertyNames");
+        let dropped = hoisted
+            && matches!(
+                key.as_str(),
+                "not" | "propertyNames" | "if" | "then" | "else"
+            );
         if let Some((_, impact)) = UNSUPPORTED_KEYWORDS.iter().find(|(k, _)| k == key)
             && (dropped || !enforced_object_keyword(map, key))
         {
