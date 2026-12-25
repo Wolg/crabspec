@@ -585,7 +585,29 @@ fn collisions(
     };
     // (A lone `anyOf`/`oneOf` member, `$ref` or inline, is read as `allOf` with the schema
     // around it, and a member beside `null` is hoisted: both apply, see `spec::strip_null`.)
-    if let Some(Value::Array(members)) = map.get("allOf") {
+    // `allOf` members, and a lone `anyOf`/`oneOf` member (read as `allOf`, see
+    // `spec::strip_null`).
+    let mut members: Vec<Value> = map
+        .get("allOf")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut lone_at = None;
+    for union in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(union_members)) = map.get(union)
+            && union_members.len() == 1
+            && !crate::spec::is_null_schema(&union_members[0])
+        {
+            lone_at = Some((union, members.len()));
+            members.push(union_members[0].clone());
+        }
+    }
+    let member_ptr = |i: usize| match lone_at {
+        Some((union, at)) if i == at => format!("#{ptr}/{union}/0"),
+        _ => format!("#{ptr}/allOf/{i}"),
+    };
+    if !members.is_empty() {
+        let members = &members;
         // Arrays: item rules that aren't bounds (a type, `enum`, `const`, a format, a `$ref`)
         // aren't merged, so differing ones are reported.
         let typed = |v: &Value| {
@@ -607,7 +629,7 @@ fn collisions(
             .into_iter()
             .chain(members.iter().enumerate().filter_map(|(i, m)| {
                 Some((
-                    format!("#{ptr}/allOf/{i}/items"),
+                    format!("{}/items", member_ptr(i)),
                     local(m)?.get("items")?.clone(),
                 ))
             }))

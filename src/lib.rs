@@ -1487,7 +1487,7 @@ components:
         assert_eq!((values.min_length, values.max_length), (Some(1), Some(3)));
         assert!(codes(yaml).iter().all(|(c, _)| *c != "keyword-collision"));
         // Bounds intersect and the member's `not` stays.
-        let yaml = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Strs: {type: array, items: {type: string, maxLength: 2}}\n    List:\n      type: array\n      items: {type: string}\n      maxItems: 10\n      anyOf:\n        - {type: array, maxItems: 1, not: {maxItems: 0}}\n    ByRef:\n      type: array\n      items: {type: string}\n      anyOf:\n        - $ref: '#/components/schemas/Strs'\n";
+        let yaml = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Strs: {type: array, items: {type: string, maxLength: 2}}\n    List:\n      type: array\n      items: {type: string}\n      maxItems: 10\n      anyOf:\n        - {type: array, maxItems: 1, not: {maxItems: 0}}\n    ByRef:\n      type: array\n      items: {type: string, minLength: 1}\n      anyOf:\n        - $ref: '#/components/schemas/Strs'\n";
         let doc = super::spec::load(yaml).unwrap();
         let lowerer = super::lower::Lowerer::new(&doc);
         let (list, _) = super::spec::strip_null(&doc["components"]["schemas"]["List"]);
@@ -1496,15 +1496,25 @@ components:
         // A lone `$ref` member: both apply too.
         let (by_ref, _) = super::spec::strip_null(&doc["components"]["schemas"]["ByRef"]);
         let c = lowerer.full_constraints(&by_ref, &mut Vec::new());
+        let items = c.items.expect("item rules");
         assert_eq!(
-            c.items.and_then(|i| i.max_length),
-            Some(2),
-            "the `$ref`'s item rule applies"
+            (items.min_length, items.max_length),
+            (Some(1), Some(2)),
+            "both item rules apply"
         );
         assert!(
             codes(yaml)
                 .iter()
                 .all(|(code, _)| *code != "keyword-collision")
+        );
+        // Item types that disagree are reported.
+        let clash = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Ints: {type: array, items: {type: integer}}\n    Clash:\n      type: array\n      items: {type: string}\n      anyOf:\n        - $ref: '#/components/schemas/Ints'\n";
+        assert!(
+            codes(clash)
+                .iter()
+                .any(|(code, _)| *code == "keyword-collision"),
+            "{:?}",
+            codes(clash)
         );
     }
 
