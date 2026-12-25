@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — 2026-12-25
 
-This will be a minor release: `rt::Upload` gains a field, so code that builds one with a struct literal needs `file: None` (or `Upload::new`).
+This is a minor release: `rt::Upload` gains a field, so code that builds one with a struct literal needs `file: None` (or `Upload::new`).
 
 ### Added
 - `x-crabspec-upload: disk` on an operation (or its request body): its multipart body is read as it arrives, after authentication, and each file is saved to a temporary file instead of memory, so large uploads don't fill RAM. The handler gets the same `rt::Upload`, with `file` set (`path()`, `len()`) and empty `bytes`; `into_bytes().await` reads it and `persist(path).await` moves it. The temporary file is deleted with the last `Upload` holding it. Fields other than files stay in memory, at most 2 MiB; axum's `DefaultBodyLimit` still bounds the whole body. A value other than `disk` or `memory` (the default), or `disk` where there is no multipart body, is reported (`upload-mode`).
