@@ -419,6 +419,7 @@ fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) 
 /// and `propertyNames` aren't kept (see `spec::strip_null`), so they are reported.
 fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Vec<Diagnostic>) {
     let Value::Object(map) = schema else { return };
+    collisions(doc, map, ptr, out);
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
         let dropped = hoisted && matches!(key.as_str(), "not" | "propertyNames");
@@ -527,6 +528,93 @@ fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Ve
 struct Doc<'a> {
     doc: &'a Value,
     failures: &'a BTreeMap<String, String>,
+}
+
+/// `items` or `additionalProperties` defined twice where crabspec keeps one: by two `allOf`
+/// members, or by a nullable union's one member and the schema around it.
+fn collisions(
+    doc: &Doc,
+    map: &serde_json::Map<String, Value>,
+    ptr: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    let local = |v: &'_ Value| -> Option<Value> {
+        let mut v = v.clone();
+        for _ in 0..8 {
+            match v
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix('#'))
+            {
+                Some(pointer) => v = doc.doc.pointer(pointer)?.clone(),
+                None => return Some(v),
+            }
+        }
+        None
+    };
+    let is_null = |v: &Value| {
+        v.get("type").and_then(Value::as_str) == Some("null")
+            && v.as_object().is_some_and(|m| m.len() == 1)
+    };
+    let mut report = |keyword: &str, kept: String, dropped: String| {
+        out.push(
+            Diagnostic::new(
+                "keyword-collision",
+                Impact::IgnoredConstraint,
+                format!("#{ptr}: `{keyword}` is defined at {kept} and at {dropped}, differently; crabspec keeps one of them, so the other's rules are not enforced"),
+            )
+            .at(dropped.trim_start_matches('#').to_string()),
+        );
+    };
+    for union in ["anyOf", "oneOf"] {
+        let Some(Value::Array(members)) = map.get(union) else {
+            continue;
+        };
+        let rest: Vec<(usize, &Value)> = members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !is_null(m))
+            .collect();
+        if rest.len() != 1 {
+            continue;
+        }
+        let (i, member) = rest[0];
+        // A `$ref` member is followed where it is used, not hoisted.
+        if member.get("$ref").is_some() {
+            continue;
+        }
+        for keyword in ["items", "additionalProperties"] {
+            if let (Some(outer), Some(inner)) = (map.get(keyword), member.get(keyword))
+                && outer != inner
+            {
+                report(
+                    keyword,
+                    format!("#{ptr}/{keyword}"),
+                    format!("#{ptr}/{union}/{i}/{keyword}"),
+                );
+            }
+        }
+    }
+    if let Some(Value::Array(members)) = map.get("allOf") {
+        for keyword in ["items", "additionalProperties", "pattern"] {
+            let defined: Vec<(usize, Value)> = members
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| Some((i, local(m)?.get(keyword)?.clone())))
+                .collect();
+            if let Some((first, first_value)) = defined.first() {
+                for (i, value) in defined.iter().skip(1) {
+                    if value != first_value {
+                        report(
+                            keyword,
+                            format!("#{ptr}/allOf/{first}"),
+                            format!("#{ptr}/allOf/{i}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Reports a `$ref` (found at `ptr`, pointing to `reference`) that can't be followed.

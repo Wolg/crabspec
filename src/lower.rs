@@ -254,6 +254,99 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A schema whose `allOf` members (and itself) describe one non-object type, merged into
+    /// one schema: the type they agree on (`integer` with `number` is `integer`), the
+    /// stricter of each bound, `uniqueItems` if any member asks, and the first of anything
+    /// else (two different `pattern`s or `items` are reported by `diagnostics::scan`).
+    /// `None` when a member is an object, a union or can't be followed, or the types differ.
+    fn scalar_all_of(&self, s: &Value) -> Option<Value> {
+        let members = s.get("allOf")?.as_array()?;
+        let structural = [
+            "properties",
+            "additionalProperties",
+            "patternProperties",
+            "discriminator",
+            "allOf",
+            "anyOf",
+            "oneOf",
+        ];
+        let is_object = |v: &Value| v.get("type").and_then(Value::as_str) == Some("object");
+        let mut merged = s.as_object()?.clone();
+        merged.remove("allOf");
+        if structural.iter().any(|k| merged.contains_key(*k)) || is_object(s) {
+            return None;
+        }
+        let mut resolved = Vec::new();
+        for member in members {
+            let mut member = member;
+            for _ in 0..8 {
+                match get_ref(member).and_then(ref_pointer) {
+                    Some(target) => member = self.doc.pointer(target)?,
+                    None => break,
+                }
+            }
+            let object = member.as_object()?;
+            if object.contains_key("$ref")
+                || structural.iter().any(|k| object.contains_key(*k))
+                || is_object(member)
+            {
+                return None;
+            }
+            resolved.push(object);
+        }
+        let mut ty: Option<String> = None;
+        for t in std::iter::once(&merged)
+            .chain(resolved.iter().copied())
+            .filter_map(|o| o.get("type"))
+        {
+            let t = t.as_str()?;
+            ty = Some(match (ty.as_deref(), t) {
+                (None, t) => t.to_string(),
+                (Some(a), b) if a == b => b.to_string(),
+                (Some("integer"), "number") | (Some("number"), "integer") => "integer".to_string(),
+                _ => return None,
+            });
+        }
+        let ty = ty?;
+        let bound = |a: &Value, b: &Value, larger: bool| match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) if (y > x) == larger && x != y => b.clone(),
+            _ => a.clone(),
+        };
+        for object in resolved {
+            for (key, value) in object {
+                match key.as_str() {
+                    "type" => {}
+                    "minimum" | "minLength" | "minItems" | "exclusiveMinimum"
+                        if value.is_number() =>
+                    {
+                        let next = merged
+                            .get(key)
+                            .filter(|v| v.is_number())
+                            .map_or_else(|| value.clone(), |old| bound(old, value, true));
+                        merged.insert(key.clone(), next);
+                    }
+                    "maximum" | "maxLength" | "maxItems" | "exclusiveMaximum"
+                        if value.is_number() =>
+                    {
+                        let next = merged
+                            .get(key)
+                            .filter(|v| v.is_number())
+                            .map_or_else(|| value.clone(), |old| bound(old, value, false));
+                        merged.insert(key.clone(), next);
+                    }
+                    "uniqueItems" if value.as_bool() == Some(true) => {
+                        merged.insert(key.clone(), Value::Bool(true));
+                    }
+                    _ => {
+                        merged.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }
+        merged.insert("type".into(), Value::String(ty));
+        Some(Value::Object(merged))
+    }
+
     fn lower_kind(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
         // A component that is only a reference is an alias of its target.
         if let Some(target) = get_ref(s)
@@ -262,6 +355,11 @@ impl<'a> Lowerer<'a> {
         {
             let target = target.to_string();
             return ModelKind::Alias(Ty::Named(self.model_for(&target, dir)));
+        }
+        // `allOf` refining a value that isn't an object (a string `$ref` with a `maxLength`,
+        // an array with `maxItems`): one schema with every member's rules.
+        if let Some(merged) = self.scalar_all_of(s) {
+            return self.lower_kind(&merged, ptr, name, dir);
         }
         let tag = s
             .pointer("/discriminator/propertyName")
@@ -990,6 +1088,10 @@ impl<'a> Lowerer<'a> {
     /// those of its array items or map values. `visiting` holds the `$ref`s being followed,
     /// so recursive schemas end instead of looping; any depth of plain nesting is followed.
     pub fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
+        // An `allOf` refining a non-object value: its members' rules, merged.
+        if let Some(merged) = self.scalar_all_of(s) {
+            return self.full_constraints(&merged, visiting);
+        }
         let mut c = constraints(s);
         // `allOf: [{$ref, ...}]`: the member's own keywords (`items`, ...) apply too, with its
         // `$ref`'s.

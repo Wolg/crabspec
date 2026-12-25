@@ -140,6 +140,14 @@ pub const CODES: &[CodeInfo] = &[
         example: "head:\n  responses:\n    '200': {description: exists}",
     },
     CodeInfo {
+        code: "keyword-collision",
+        impacts: &[Impact::IgnoredConstraint],
+        title: "`items`, `additionalProperties` or `pattern` defined twice",
+        cause: "Two `allOf` members, or a single `anyOf`/`oneOf` member and the schema around it, define `items` or `additionalProperties` (or, in `allOf`, `pattern`) differently. crabspec keeps one and doesn't merge them, so the other's rules are not enforced.",
+        fix: "Define it once, with every rule: `items: {type: string, maxLength: 2, pattern: '^x'}`.",
+        example: "allOf:\n  - {type: array, items: {maxLength: 2}}\n  - {type: array, items: {pattern: '^x'}}",
+    },
+    CodeInfo {
         code: "media-type-ignored",
         impacts: &[Impact::RejectsValidInput, Impact::IgnoredConstraint],
         title: "A request body media type that isn't accepted",

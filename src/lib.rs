@@ -1231,6 +1231,61 @@ components:
         );
     }
 
+    /// `allOf` refining a string, a number or an array is that type, with every member's
+    /// rules; members that collide are reported.
+    #[test]
+    fn scalar_all_of_merges_into_one_type() {
+        let yaml = r#"
+openapi: 3.0.3
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Name: {type: string, minLength: 1, maxLength: 50}
+    Short:
+      allOf:
+        - $ref: '#/components/schemas/Name'
+        - maxLength: 10
+    Count:
+      allOf: [{type: integer, minimum: 0}, {type: number, minimum: 1, maximum: 9}]
+    Tags:
+      allOf:
+        - {type: array, items: {type: string}, uniqueItems: true}
+        - {maxItems: 3, items: {type: string, maxLength: 2}}
+    Mixed:
+      allOf: [{type: string}, {type: integer}]
+"#;
+        let api = super::lower(&super::spec::load(yaml).unwrap());
+        let alias = |name: &str| match &api.models[name].kind {
+            ModelKind::Alias(ty) => Some(ty.clone()),
+            _ => None,
+        };
+        assert_eq!(alias("Short"), Some(Ty::String));
+        assert_eq!(alias("Count"), Some(Ty::I64));
+        assert!(matches!(alias("Tags"), Some(Ty::Vec(_))));
+        assert_eq!(alias("Mixed"), None, "types that disagree aren't merged");
+        let doc = super::spec::load(yaml).unwrap();
+        let lowerer = super::lower::Lowerer::new(&doc);
+        let c = |name: &str| {
+            lowerer.full_constraints(&doc["components"]["schemas"][name], &mut Vec::new())
+        };
+        let short = c("Short");
+        assert_eq!((short.min_length, short.max_length), (Some(1), Some(10)));
+        let count = c("Count");
+        assert_eq!((count.minimum, count.maximum), (Some(1.0), Some(9.0)));
+        let tags = c("Tags");
+        assert_eq!((tags.max_items, tags.unique_items), (Some(3), true));
+        let codes = codes(yaml);
+        assert_eq!(
+            codes
+                .iter()
+                .filter(|(c, _)| *c == "keyword-collision")
+                .count(),
+            1,
+            "{codes:?}"
+        );
+    }
+
     /// `x-crabspec-upload` is read from the request body or the operation, and reported where
     /// it doesn't apply.
     #[test]
