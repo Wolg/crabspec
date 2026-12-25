@@ -560,6 +560,13 @@ async fn disk_uploads_save_files_to_temporary_files() {
         let (status, summary) = send(MULTIPART, Body::from_stream(futures_util::stream::iter(chunks)), "/disk-uploads").await;
         assert_eq!((status, &summary), (StatusCode::OK, &expected), "chunks of {size}");
         let path = DISK_PATH.lock().unwrap().take().expect("the file was on disk");
+        // The handler's `Upload` is dropped as the response goes out: wait for it.
+        for _ in 0..100 {
+            if !path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert!(!path.exists(), "the temporary file is deleted after the request");
     }
     // Validation, missing files and bad bodies answer as for a body in memory.

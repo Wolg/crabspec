@@ -1205,7 +1205,17 @@ impl<'a> Lowerer<'a> {
     pub fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
         // An `allOf` refining a non-object value: its own rules and every member's.
         if self.scalar_all_of(s).is_some() {
-            let mut c = constraints(s);
+            // Its own rules, element rules included (`items: {minLength: 2}` beside the
+            // `allOf`), then every member's.
+            let own = match s {
+                Value::Object(map) => {
+                    let mut map = map.clone();
+                    map.remove("allOf");
+                    Value::Object(map)
+                }
+                other => other.clone(),
+            };
+            let mut c = self.full_constraints(&own, visiting);
             // A member without a type (`{maxItems: 3, items: ...}`) is read as the type the
             // others give, so its `items` count.
             let members: Vec<Value> = s["allOf"]

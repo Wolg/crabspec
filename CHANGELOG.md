@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1 — 2026-12-26
+
+### Fixed
+- A lone `$ref` union member read as `allOf` (0.16.0) kept the outer schema's own item rules too (`items: {minLength: 1}` beside it); and item types that disagree between them are reported (`keyword-collision`).
+
 ## 0.16.0 — 2026-12-26
 
 This is a minor release: servers enforce rules they dropped.
