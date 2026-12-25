@@ -746,6 +746,39 @@ async fn reqwest_streams_events_from_a_stream_that_stays_open() {
     tokio::time::timeout(std::time::Duration::from_secs(10), closed).await.expect("the sender sees the client go");
 }
 
+#[tokio::test]
+async fn the_client_streams_files_from_disk() {
+    let path = std::env::temp_dir().join(format!("crabspec-send-{}.txt", std::process::id()));
+    std::fs::write(&path, "from disk\r\n--x").unwrap();
+    let form = |file: Upload| UploadForm {
+        title: "t".into(),
+        count: None,
+        file,
+        attachments: Some(vec![Upload::from_path(&path).unwrap().with_filename("a"), Upload::new(b"mem".to_vec()).with_filename("b")]),
+        meta: None,
+        pairs: None,
+    };
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    // In process: the default `send_stream` reads the files into memory.
+    let UploadResponse::Ok(summary) = client().default().upload(UploadRequest { body: form(Upload::from_path(&path).unwrap()) }).await.unwrap();
+    assert_eq!((summary.text.as_deref(), summary.filename.as_deref()), (Some("from disk\r\n--x"), Some(name.as_str())));
+    assert_eq!(summary.attachments, Some(vec!["a=from disk\r\n--x".to_string(), "b=mem".to_string()]));
+    // Over TCP, reqwest streams them, here to the server that saves them to disk.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router(Arc::new(App))).await.unwrap() });
+    let tcp = Client::new(format!("http://{address}"));
+    let DiskUploadResponse::Ok(summary) = tcp.default().disk_upload(DiskUploadRequest { body: form(Upload::from_path(&path).unwrap()) }).await.unwrap();
+    assert_eq!(summary.text.as_deref(), Some("from disk\r\n--x"));
+    assert_eq!(summary.attachments, Some(vec!["a=from disk\r\n--x".to_string(), "b=mem".to_string()]));
+    // A file that changed size since `from_path` is refused, and files of yours stay.
+    let stale = form(Upload::from_path(&path).unwrap());
+    std::fs::write(&path, "x").unwrap();
+    assert!(tcp.default().disk_upload(DiskUploadRequest { body: stale }).await.is_err());
+    assert!(path.exists());
+    std::fs::remove_file(&path).unwrap();
+}
+
 #[test]
 fn a_file_outside_multipart_is_text() {
     let json = serde_json::to_string(&Upload::new(b"hi".to_vec()).with_filename("x")).unwrap();

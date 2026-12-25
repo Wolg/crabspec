@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The client sends files from disk without holding them in memory: `rt::Upload::from_path(path)?` in a multipart body is streamed by `ReqwestTransport` as the request is sent, with a `Content-Length`. Transports of your own get the request through the new `Transport::send_stream`, whose default reads the files into memory and calls `send`, so existing transports keep working. A server's `Upload` saved to disk (`x-crabspec-upload: disk`) can be sent on the same way. A crate whose API has files gets `tokio` (`fs`, `io-util`) and `http-body` with the client.
+- `rt::UploadFile::is_temporary`. A file of yours (`from_path`) is never deleted or moved: `persist` copies it.
+
 ## 0.9.1 — 2026-12-25
 
 ### Added

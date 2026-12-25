@@ -26,6 +26,8 @@ impl Call {
         // The marker's 16 random hex digits.
         let boundary = format!("crabspec{}", &super::rt::new_upload_marker()[15..31]);
         let mut body = Vec::new();
+        // Files on disk are streamed: the bytes so far, then the file, in `stream`.
+        let mut stream = StreamBody::default();
         for (name, value) in &fields {
             let items: Vec<&serde_json::Value> = match value {
                 serde_json::Value::Array(items) if items.iter().all(|i| !i.is_object() && !i.is_array()) => items.iter().collect(),
@@ -36,7 +38,6 @@ impl Call {
                 let (filename, content_type, data): (Option<&str>, Option<&str>, std::borrow::Cow<'_, [u8]>) = match (file, item) {
                     // `null` is an empty field, which the server reads as `null` where allowed.
                     (_, serde_json::Value::Null) => (None, None, std::borrow::Cow::Borrowed(&b""[..])),
-                    (Some(file), _) if file.file.is_some() => return Err(ClientError::Request(format!("`{name}`: a file saved to disk can't be sent; read it with `into_bytes` first"))),
                     (Some(file), _) => (Some(file.filename.as_deref().unwrap_or(name)), Some(file.content_type.as_deref().unwrap_or("application/octet-stream")), std::borrow::Cow::Borrowed(&file.bytes[..])),
                     (None, serde_json::Value::String(text)) => (None, None, std::borrow::Cow::Borrowed(text.as_bytes())),
                     (None, serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
@@ -57,12 +58,24 @@ impl Call {
                     body.extend_from_slice(format!("Content-Type: {content_type}\r\n").as_bytes());
                 }
                 body.extend_from_slice(b"\r\n");
-                body.extend_from_slice(&data);
+                match file.and_then(|f| f.file.as_ref()) {
+                    Some(on_disk) if !item.is_null() => {
+                        stream.push(std::mem::take(&mut body));
+                        stream.push_file(on_disk.path(), on_disk.len());
+                    }
+                    _ => body.extend_from_slice(&data),
+                }
                 body.extend_from_slice(b"\r\n");
             }
         }
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-        self.body = Bytes::from(body);
+        if stream.has_files() {
+            stream.push(body);
+            self.stream = Some(stream);
+            self.body = Bytes::new();
+        } else {
+            self.body = Bytes::from(body);
+        }
         let content_type = HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")).map_err(|e| ClientError::Request(e.to_string()))?;
         self.headers.insert(http::header::CONTENT_TYPE, content_type);
         Ok(())
