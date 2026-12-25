@@ -1,6 +1,6 @@
 # crabspec documentation
 
-crabspec turns an OpenAPI 3.0/3.1 document, or a TypeSpec design compiled to OpenAPI, into an Axum server. The spec is the contract: crabspec generates the routing, parsing, validation and typed responses, and you (or your coding agent) write one `async fn` per operation.
+crabspec turns an OpenAPI 3.0/3.1/3.2 document, or a TypeSpec design compiled to OpenAPI, into an Axum server. The spec is the contract: crabspec generates the routing, parsing, validation and typed responses, and you (or your coding agent) write one `async fn` per operation.
 
 ## Start here
 

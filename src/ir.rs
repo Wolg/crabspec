@@ -744,6 +744,9 @@ pub struct Response {
     pub xml: XmlInfo,
     pub headers: Vec<ResponseHeader>,
     pub doc: Option<String>,
+    /// For a `text/event-stream` body: the type of each event's data, from OpenAPI 3.2's
+    /// `itemSchema` when it says the data is JSON (`contentMediaType` and `contentSchema`).
+    pub event_data: Option<Ty>,
 }
 
 #[derive(Debug, Clone)]

@@ -152,6 +152,16 @@ fn lower_parts(
     failures: &std::collections::BTreeMap<String, String>,
     implicit_wires: &std::collections::BTreeMap<String, String>,
 ) -> ir::Api {
+    // OpenAPI 3.2's reusable media types, resolved now: after overlays, which may change them.
+    let resolved;
+    let doc = if doc.pointer("/components/mediaTypes").is_some() {
+        let mut copy = doc.clone();
+        spec::inline_media_types(&mut copy);
+        resolved = copy;
+        &resolved
+    } else {
+        doc
+    };
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.format_types = format_types;
     lowerer.implicit_wires = implicit_wires.clone();
@@ -1090,6 +1100,135 @@ mod tests {
             .into_iter()
             .map(|d| (d.code, d.pointer))
             .collect()
+    }
+
+    /// OpenAPI 3.2 is read: reusable media types resolve, `xml.nodeType` maps onto the 3.1
+    /// fields, and what crabspec doesn't support is reported.
+    #[test]
+    fn openapi_32_is_read_and_its_additions_reported() {
+        let yaml = r#"
+openapi: 3.2.0
+$self: https://example.com/api.yaml
+info: {title: t, version: '1'}
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      responses:
+        '200': {description: ok, content: {application/json: {$ref: '#/components/mediaTypes/Pets'}}}
+    query:
+      operationId: searchPets
+      responses: {'200': {description: ok}}
+    additionalOperations:
+      LINK:
+        responses: {'200': {description: ok}}
+  x-meta: {query: {}}
+  /search: {$ref: '#/components/pathItems/Search'}
+  /ticks:
+    get:
+      operationId: ticks
+      x-note: {discriminator: {defaultMapping: '#/x'}}
+      responses:
+        default: {description: any, content: {application/json: {$ref: '#/components/mediaTypes/Loop'}}}
+        '200':
+          description: ok
+          content:
+            text/event-stream:
+              itemSchema:
+                properties:
+                  data: {type: string, contentMediaType: application/json, contentSchema: {type: [integer, 'null']}}
+components:
+  pathItems:
+    Search:
+      query:
+        responses: {'200': {description: ok}}
+  mediaTypes:
+    Pets:
+      schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}
+    Loop:
+      schema: {type: object, properties: {itemEncoding: {type: string}, style: {type: string}}}
+      encoding:
+        itemEncoding:
+          headers:
+            X-Self: {content: {application/json: {$ref: '#/components/mediaTypes/Loop'}}}
+  schemas:
+    Pet:
+      type: object
+      properties:
+        id: {type: integer, xml: {nodeType: attribute}}
+        kind: {type: string}
+      discriminator: {propertyName: kind, defaultMapping: '#/components/schemas/Pet'}
+"#;
+        let api = super::lower(&super::spec::load(yaml).unwrap());
+        let op = &api.operations[0];
+        assert_eq!(
+            api.operations.len(),
+            2,
+            "QUERY and additionalOperations are skipped"
+        );
+        let ticks = &api.operations[1];
+        let stream = ticks
+            .responses
+            .iter()
+            .find(|r| r.event_data.is_some())
+            .expect("typed events");
+        assert!(
+            matches!(stream.event_data, Some(Ty::Nullable(_))),
+            "{:?}",
+            stream.event_data
+        );
+        let default = ticks
+            .responses
+            .iter()
+            .find(|r| r.status == Status::Default)
+            .unwrap();
+        assert!(
+            matches!(&default.body, Some(BodyKind::Json(_))),
+            "a default response's media type resolves: {:?}",
+            default.body
+        );
+        assert!(
+            matches!(&op.responses[0].body, Some(BodyKind::Json(Ty::Vec(_)))),
+            "{:?}",
+            op.responses[0].body
+        );
+        let pointers: Vec<String> = api
+            .warnings
+            .iter()
+            .filter(|d| d.code == "openapi-32-unsupported")
+            .map(|d| d.pointer.clone().unwrap_or_default())
+            .collect();
+        // Extensions and properties named like fields aren't read as fields.
+        assert!(
+            !pointers.iter().any(|p| p.contains("x-note")
+                || p.contains("x-meta")
+                || p.contains("/properties/")),
+            "{pointers:?}"
+        );
+        for expected in [
+            "/$self",
+            "/paths/~1pets/query",
+            "/paths/~1pets/additionalOperations/LINK",
+            "/paths/~1search/query",
+            "/components/schemas/Pet/discriminator/defaultMapping",
+        ] {
+            assert!(
+                pointers.iter().any(|c| c == expected),
+                "{expected} in {pointers:?}"
+            );
+        }
+        let yes = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    S: {type: object, required: [n, 'y'], properties: {n: {type: integer}, y: {type: integer}}}\n";
+        assert_eq!(
+            codes(yes)
+                .iter()
+                .filter(|(c, _)| *c == "required-not-string")
+                .count(),
+            1
+        );
+        assert!(
+            super::spec::load("openapi: 3.10.0\ninfo: {title: t, version: '1'}\npaths: {}\n")
+                .is_err()
+        );
     }
 
     /// `x-crabspec-upload` is read from the request body or the operation, and reported where

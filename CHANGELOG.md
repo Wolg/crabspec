@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0 — 2026-12-25
+
+This is a minor release: an event stream whose `itemSchema` types its data now gives the client `TypedEvents<T>` instead of `EventStream`, and `--strict` fails on a `required` entry that isn't a string (`required-not-string`).
+
+### Added
+- OpenAPI 3.2 documents are read, as 3.1 plus:
+  - Reusable media types (`components.mediaTypes`) resolve, within the spec file.
+  - `xml.nodeType: attribute`/`element` act as `attribute`/`wrapped`.
+  - An event stream's `itemSchema` types the client's events: `<operation>_events` returns `TypedEvents<T>` when the events' `data` is JSON with a `contentSchema`.
+  - What crabspec doesn't read yet is reported (`openapi-32-unsupported`): the `QUERY` method and `additionalOperations` (not generated), `discriminator.defaultMapping`, `xml.nodeType` `text`/`cdata`/`none`, `prefixEncoding`/`itemEncoding`, `style: cookie`, and `$self`.
+- `required-not-string`: a `required` entry that isn't a string is reported. YAML reads an unquoted `n`, `y`, `on` or `off` as a boolean, so `required: [n]` requires nothing.
+
+### Fixed
+- An OpenAPI version such as `3.10.0` is refused rather than read as 3.1.
+
 ## 0.9.2 — 2026-12-25
 
 ### Added

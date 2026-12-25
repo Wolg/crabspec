@@ -32,13 +32,106 @@ pub fn prepare(value: &mut Value) -> Result<()> {
         .get("openapi")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !(version.starts_with("3.0") || version.starts_with("3.1")) {
+    let mut parts = version.split('.');
+    let supported = parts.next() == Some("3") && matches!(parts.next(), Some("0" | "1" | "2"));
+    if !supported {
         bail!(
-            "unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0 and 3.1, and Swagger 2.0"
+            "unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0, 3.1 and 3.2, and Swagger 2.0"
         );
     }
     normalize(value);
     Ok(())
+}
+
+/// OpenAPI 3.2's reusable Media Type Objects: a `content` entry that is a
+/// `$ref: '#/components/mediaTypes/...'` is replaced by what it points to, so everything
+/// else reads media types as in 3.1.
+pub(crate) fn inline_media_types(doc: &mut Value) {
+    let Some(Value::Object(media_types)) = doc.pointer("/components/mediaTypes").cloned() else {
+        return;
+    };
+    /// The name a `content` entry's `$ref` points to.
+    fn target(value: &Value) -> Option<String> {
+        let name = value
+            .get("$ref")?
+            .as_str()?
+            .strip_prefix("#/components/mediaTypes/")?;
+        Some(name.replace("~1", "/").replace("~0", "~"))
+    }
+    /// `active`: the media types being expanded, so one that refers to itself (through an
+    /// encoding's headers) stops rather than recursing.
+    /// `named`: the object's keys are names (responses, schemas...), not fields.
+    fn walk(
+        value: &mut Value,
+        media_types: &serde_json::Map<String, Value>,
+        active: &mut Vec<String>,
+        named: bool,
+    ) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    if named {
+                        walk(child, media_types, active, false);
+                        continue;
+                    }
+                    match key.as_str() {
+                        // Values, not structure.
+                        "example" | "examples" | "const" | "enum" => {}
+                        "content" if child.is_object() => {
+                            for media in child
+                                .as_object_mut()
+                                .into_iter()
+                                .flat_map(|m| m.values_mut())
+                            {
+                                let mut pushed = 0;
+                                while let Some(name) = target(media) {
+                                    if active.contains(&name) || pushed > 8 {
+                                        break;
+                                    }
+                                    let Some(found) = media_types.get(&name) else {
+                                        break;
+                                    };
+                                    *media = found.clone();
+                                    active.push(name);
+                                    pushed += 1;
+                                }
+                                walk(media, media_types, active, false);
+                                active.truncate(active.len() - pushed);
+                            }
+                        }
+                        _ => {
+                            let names = matches!(
+                                key.as_str(),
+                                "paths"
+                                    | "properties"
+                                    | "patternProperties"
+                                    | "$defs"
+                                    | "definitions"
+                                    | "schemas"
+                                    | "responses"
+                                    | "parameters"
+                                    | "requestBodies"
+                                    | "headers"
+                                    | "encoding"
+                                    | "mediaTypes"
+                                    | "pathItems"
+                                    | "callbacks"
+                                    | "webhooks"
+                                    | "links"
+                                    | "securitySchemes"
+                            );
+                            walk(child, media_types, active, names)
+                        }
+                    }
+                }
+            }
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|v| walk(v, media_types, active, false)),
+            _ => {}
+        }
+    }
+    walk(doc, &media_types, &mut Vec::new(), false);
 }
 
 /// Rewrites equivalent spellings into the one the rest of crabspec reads.
