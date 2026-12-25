@@ -65,12 +65,14 @@ jobs:
           php artisan serve --port=8000 > /tmp/laravel.log 2>&1 &
           for i in $(seq 1 30); do curl -s localhost:8000/up > /dev/null && break; sleep 1; done
           cd ../tests/hurl
-          hurl --test --jobs 1 --error-format long --variable host=http://localhost:8000 --variable uid=$(date +%s) --report-junit /tmp/laravel-junit.xml *.hurl 2>&1 | tee /tmp/laravel-hurl.txt || true
+          hurl --test --jobs 1 --error-format long --variable host=http://localhost:8000 --variable uid=$(date +%s) --report-junit /tmp/laravel-junit.xml *.hurl 2>&1 | tee /tmp/laravel-hurl.txt; exit ${PIPESTATUS[0]}
       - uses: dtolnay/rust-toolchain@stable
+        if: success() || failure()
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: examples/realworld/rust
       - name: RealWorld suite against the Rust port
+        if: success() || failure()
         run: |
           # Its own database, from the Laravel app's migrations, and the same JWT secret.
           PGPASSWORD=secret psql -h 127.0.0.1 -U laravel -d realworld -c 'CREATE DATABASE realworld_rust'
@@ -82,7 +84,7 @@ jobs:
           ADDR=127.0.0.1:8001 ./target/release/realworld > /tmp/rust.log 2>&1 &
           for i in $(seq 1 30); do curl -s localhost:8001/api/tags > /dev/null && break; sleep 1; done
           cd ../tests/hurl
-          hurl --test --jobs 1 --error-format long --variable host=http://localhost:8001 --variable uid=$(date +%s) --report-junit /tmp/rust-junit.xml *.hurl 2>&1 | tee /tmp/rust-hurl.txt
+          hurl --test --jobs 1 --error-format long --variable host=http://localhost:8001 --variable uid=$(date +%s) --report-junit /tmp/rust-junit.xml *.hurl 2>&1 | tee /tmp/rust-hurl.txt; exit ${PIPESTATUS[0]}
       - name: Summary
         if: always()
         run: |

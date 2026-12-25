@@ -4,7 +4,7 @@ A Laravel API already has a contract: its routes, its FormRequest rules and its 
 
 ## 1. Get the spec
 
-- **[Scramble](https://scramble.dedoc.co)** reads your routes, FormRequests and resources: `php artisan scramble:export --path=openapi.json`. [`examples/paymenter`](../examples/paymenter) is a real Laravel app ported from Scramble's output.
+- **[Scramble](https://scramble.dedoc.co)** reads your routes, FormRequests and resources: `php artisan scramble:export --path=openapi.json`. [`examples/paymenter`](../examples/paymenter) is a real Laravel app ported from Scramble's output. [`examples/realworld`](../examples/realworld) is a whole Laravel API ported to Rust: CI runs the RealWorld test suite against both apps, and both pass it.
 - **[L5-Swagger](https://github.com/DarkaOnLine/L5-Swagger)** builds it from annotations: `php artisan l5-swagger:generate`.
 - Or write it by hand, or in [TypeSpec](getting-started.md).
 
