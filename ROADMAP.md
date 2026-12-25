@@ -5,9 +5,8 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 ## Next
 
 - **Streaming uploads to the handler**: a multipart file handed over as a stream, to pass it to object storage without a temporary file.
-- **Typed event data**: OpenAPI 3.2's `itemSchema` for `text/event-stream`, so `rt::sse` and the client's `<method>_events` carry the spec's type.
 - **Schema keywords still reported, not enforced**: `prefixItems`, `contains`, `patternProperties`, `if`/`then`/`else`, and `not`/`propertyNames` beyond the checked forms, in order of how often the [corpus](corpus/STATS.md) uses them.
-- **Colliding keywords**: merge (rather than drop) the `additionalProperties`/`items` that `allOf` members, or a nullable union and its member, both define.
+- **Colliding keywords**: merge (rather than keep one of, as reported by `keyword-collision`) the `items`, `additionalProperties` or `pattern` that `allOf` members, or a union and its member, both define.
 - **A benchmark on Linux**, on dedicated hardware, against tuned hand-written Axum and OpenAPI Generator's `rust-axum`, replacing the laptop numbers.
 
 ## Later

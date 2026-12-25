@@ -419,6 +419,7 @@ fn walk_schema(doc: &Doc, schema: &Value, ptr: &str, out: &mut Vec<Diagnostic>) 
 /// and `propertyNames` aren't kept (see `spec::strip_null`), so they are reported.
 fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Vec<Diagnostic>) {
     let Value::Object(map) = schema else { return };
+    collisions(doc, map, ptr, out);
     for (key, child) in map {
         let child_ptr = format!("{ptr}/{}", escape(key));
         let dropped = hoisted && matches!(key.as_str(), "not" | "propertyNames");
@@ -527,6 +528,154 @@ fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Ve
 struct Doc<'a> {
     doc: &'a Value,
     failures: &'a BTreeMap<String, String>,
+}
+
+/// `items` or `additionalProperties` defined twice where crabspec keeps one: by two `allOf`
+/// members, or by a nullable union's one member and the schema around it.
+fn collisions(
+    doc: &Doc,
+    map: &serde_json::Map<String, Value>,
+    ptr: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    let local = |v: &'_ Value| -> Option<Value> {
+        let mut v = v.clone();
+        for _ in 0..8 {
+            match v
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix('#'))
+            {
+                Some(pointer) => v = doc.doc.pointer(pointer)?.clone(),
+                None => return Some(v),
+            }
+        }
+        None
+    };
+    let is_null = crate::spec::is_null_schema;
+    let mut report = |keyword: &str, kept: String, dropped: String| {
+        out.push(
+            Diagnostic::new(
+                "keyword-collision",
+                Impact::IgnoredConstraint,
+                format!("#{ptr}: `{keyword}` is defined at {kept} and at {dropped}, differently; crabspec keeps one of them, so the other's rules are not enforced"),
+            )
+            .at(dropped.trim_start_matches('#').to_string()),
+        );
+    };
+    for union in ["anyOf", "oneOf"] {
+        let Some(Value::Array(members)) = map.get(union) else {
+            continue;
+        };
+        let rest: Vec<(usize, &Value)> = members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !is_null(m))
+            .collect();
+        if rest.len() != 1 {
+            continue;
+        }
+        let (i, member) = rest[0];
+        // A `$ref` member is followed where it is used, not hoisted.
+        if member.get("$ref").is_some() {
+            continue;
+        }
+        for keyword in ["items", "additionalProperties"] {
+            if let (Some(outer), Some(inner)) = (map.get(keyword), member.get(keyword))
+                && outer != inner
+            {
+                report(
+                    keyword,
+                    format!("#{ptr}/{keyword}"),
+                    format!("#{ptr}/{union}/{i}/{keyword}"),
+                );
+            }
+        }
+    }
+    if let Some(Value::Array(members)) = map.get("allOf") {
+        // Arrays: item rules that aren't bounds (a type, `enum`, `const`, a format, a `$ref`)
+        // aren't merged, so differing ones are reported.
+        let typed = |v: &Value| {
+            [
+                "type",
+                "enum",
+                "const",
+                "format",
+                "$ref",
+                "properties",
+                "items",
+            ]
+            .iter()
+            .any(|k| v.get(*k).is_some())
+        };
+        let items: Vec<(String, Value)> = map
+            .get("items")
+            .map(|v| (format!("#{ptr}/items"), v.clone()))
+            .into_iter()
+            .chain(members.iter().enumerate().filter_map(|(i, m)| {
+                Some((
+                    format!("#{ptr}/allOf/{i}/items"),
+                    local(m)?.get("items")?.clone(),
+                ))
+            }))
+            .collect();
+        if let Some((first, first_value)) = items.first() {
+            for (at, value) in items.iter().skip(1) {
+                if value != first_value
+                    && typed(value)
+                    && typed(first_value)
+                    && strip_bounds(value) != strip_bounds(first_value)
+                {
+                    report("items", first.clone(), at.clone());
+                }
+            }
+        }
+        // Objects: their `additionalProperties`, from the schema itself or its members.
+        // (A string, number or array refined by `allOf` merges its members' rules.)
+        let keyword = "additionalProperties";
+        let mut defined: Vec<(String, Value)> = map
+            .get(keyword)
+            .map(|v| (format!("#{ptr}/{keyword}"), v.clone()))
+            .into_iter()
+            .collect();
+        defined.extend(members.iter().enumerate().filter_map(|(i, m)| {
+            Some((
+                format!("#{ptr}/allOf/{i}/{keyword}"),
+                local(m)?.get(keyword)?.clone(),
+            ))
+        }));
+        if let Some((first, first_value)) = defined.first() {
+            for (at, value) in defined.iter().skip(1) {
+                if value != first_value {
+                    report(keyword, first.clone(), at.clone());
+                }
+            }
+        }
+    }
+}
+
+/// A schema without the bounds that merge (lengths, counts, numbers, patterns).
+fn strip_bounds(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Value::Object(map) = &mut schema {
+        for key in [
+            "minLength",
+            "maxLength",
+            "pattern",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "multipleOf",
+            "minItems",
+            "maxItems",
+            "uniqueItems",
+            "description",
+        ] {
+            map.remove(key);
+        }
+    }
+    schema
 }
 
 /// Reports a `$ref` (found at `ptr`, pointing to `reference`) that can't be followed.
