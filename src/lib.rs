@@ -256,6 +256,27 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
             check(&mut rule.constraints, &format!("{place} contains"), dropped);
             rule.constraints == before
         });
+        for (i, rules) in c.prefix.iter_mut().enumerate() {
+            check(rules, &format!("{place}[{i}]"), dropped);
+        }
+        // An `if` (or a key pattern) losing a rule would match other values: drop it whole.
+        c.conditions.retain_mut(|condition| {
+            let before = condition.clone();
+            check(&mut condition.when, &format!("{place} if"), dropped);
+            if let Some(then) = &mut condition.then {
+                check(then, &format!("{place} then"), dropped);
+            }
+            if let Some(otherwise) = &mut condition.otherwise {
+                check(otherwise, &format!("{place} else"), dropped);
+            }
+            condition.when == before.when
+        });
+        c.pattern_values.retain_mut(|(key, rules)| {
+            let before = key.clone();
+            check(key, &format!("{place} patternProperties key"), dropped);
+            check(rules, &format!("{place} patternProperties"), dropped);
+            *key == before
+        });
         if let Some(items) = &mut c.items {
             check(items, &format!("{place}[]"), dropped);
         }
@@ -390,6 +411,25 @@ fn drop_unchecked_nots(api: &mut ir::Api) {
             c.contains.clear();
             out.push(format!("`contains` in {place}"));
         }
+        if !c.prefix.is_empty() && !countable {
+            c.prefix.clear();
+            out.push(format!("`prefixItems` in {place}"));
+        }
+        if !c.conditions.is_empty() && !checked(ty, models) {
+            c.conditions.clear();
+            out.push(format!("`if`/`then`/`else` in {place}"));
+        }
+        fn map_of_checked(ty: &Ty, models: &ir::Models) -> bool {
+            match emit_models::resolve(ty, models) {
+                Ty::Map(value) => checked(value, models),
+                Ty::Nullable(inner) => map_of_checked(inner, models),
+                _ => false,
+            }
+        }
+        if !c.pattern_values.is_empty() && !map_of_checked(ty, models) {
+            c.pattern_values.clear();
+            out.push(format!("`patternProperties` in {place}"));
+        }
         match emit_models::resolve(ty, models) {
             Ty::Nullable(inner) => fix(inner, c, models, place, out),
             Ty::Vec(inner) | Ty::Map(inner) => {
@@ -414,6 +454,18 @@ fn drop_unchecked_nots(api: &mut ir::Api) {
             c.contains.clear();
             out.push(format!("`contains` in {place}"));
         }
+        for (keyword, any) in [
+            ("prefixItems", !c.prefix.is_empty()),
+            ("if`/`then`/`else", !c.conditions.is_empty()),
+            ("patternProperties", !c.pattern_values.is_empty()),
+        ] {
+            if any {
+                out.push(format!("`{keyword}` in {place}"));
+            }
+        }
+        c.prefix.clear();
+        c.conditions.clear();
+        c.pattern_values.clear();
         if c.keys.take().is_some() {
             out.push(format!("`propertyNames` in {place}"));
         }
@@ -595,6 +647,13 @@ fn uses_patterns(api: &ir::Api) -> bool {
             || c.keys.as_deref().is_some_and(any)
             || c.not.iter().any(|rule| any(&rule.constraints))
             || c.contains.iter().any(|rule| any(&rule.constraints))
+            || c.prefix.iter().any(any)
+            || c.conditions.iter().any(|r| {
+                any(&r.when)
+                    || r.then.as_ref().is_some_and(any)
+                    || r.otherwise.as_ref().is_some_and(any)
+            })
+            || c.pattern_values.iter().any(|(k, v)| any(k) || any(v))
     }
     emit_models::all_constraints(api).into_iter().any(any)
 }

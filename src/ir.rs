@@ -233,6 +233,22 @@ pub struct Constraints {
     /// `contains` (with `minContains`/`maxContains`) on an array, made only of keywords
     /// crabspec checks: how many items must pass its checks.
     pub contains: Vec<ContainsRule>,
+    /// `prefixItems`: rules for the item at each position (an item past the array's end is
+    /// absent, not checked).
+    pub prefix: Vec<Constraints>,
+    /// `if`/`then`/`else`: a value that passes `when` must pass `then`, others `otherwise`.
+    pub conditions: Vec<Condition>,
+    /// `patternProperties` on a map: values whose key matches the first rules' pattern must
+    /// pass the second.
+    pub pattern_values: Vec<(Constraints, Constraints)>,
+}
+
+/// `if`/`then`/`else`, each made of keywords crabspec checks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Condition {
+    pub when: Constraints,
+    pub then: Option<Constraints>,
+    pub otherwise: Option<Constraints>,
 }
 
 /// An array's `contains`: items that pass `constraints` are counted, and the count must be
@@ -450,6 +466,22 @@ impl Constraints {
         for rule in other.contains {
             if !self.contains.contains(&rule) {
                 self.contains.push(rule);
+            }
+        }
+        for (i, rules) in other.prefix.into_iter().enumerate() {
+            match self.prefix.get_mut(i) {
+                Some(mine) => mine.merge(rules),
+                None => self.prefix.push(rules),
+            }
+        }
+        for rule in other.conditions {
+            if !self.conditions.contains(&rule) {
+                self.conditions.push(rule);
+            }
+        }
+        for rule in other.pattern_values {
+            if !self.pattern_values.contains(&rule) {
+                self.pattern_values.push(rule);
             }
         }
         self.keys = match (self.keys.take(), other.keys) {

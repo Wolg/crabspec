@@ -1683,9 +1683,17 @@ fn read_by_constraints(key: &str, value: &Value) -> bool {
 
 /// Clears `not` and `keys` (`propertyNames`) at every depth; whether there were any.
 fn strip_rules(c: &mut Constraints) -> bool {
-    let mut any = !c.not.is_empty() || c.keys.is_some() || !c.contains.is_empty();
+    let mut any = !c.not.is_empty()
+        || c.keys.is_some()
+        || !c.contains.is_empty()
+        || !c.prefix.is_empty()
+        || !c.conditions.is_empty()
+        || !c.pattern_values.is_empty();
     c.not.clear();
     c.contains.clear();
+    c.prefix.clear();
+    c.conditions.clear();
+    c.pattern_values.clear();
     c.keys = None;
     if let Some(items) = c.items.as_deref_mut() {
         any |= strip_rules(items);
@@ -1748,6 +1756,9 @@ const NOT_KEYWORDS: &[&str] = &[
 /// array's items are a plain string, integer or array (as for `not`), and `contains` uses
 /// only the keywords `not` may.
 pub fn checkable_contains(schema: &Value) -> Option<ContainsRule> {
+    // As lowering sees it: `null` stripped (`type: [string, "null"]` is `string`).
+    let stripped = strip_null(schema).0;
+    let schema = &stripped;
     // (`null` isn't an array: a nullable one is checked when present.)
     if schema.get("type").and_then(Value::as_str) != Some("array") {
         return None;
@@ -1779,6 +1790,114 @@ pub fn checkable_contains(schema: &Value) -> Option<ContainsRule> {
         max,
         shown: serde_json::to_string(&shown).unwrap_or_default(),
     })
+}
+
+/// Whether a schema has no rules at any depth of its items or values (it only types them).
+fn rule_free(schema: &Value) -> bool {
+    constraints(schema).is_empty()
+        && ["items", "additionalProperties"].iter().all(|k| {
+            schema
+                .get(*k)
+                .is_none_or(|e| !e.is_object() || rule_free(e))
+        })
+        && [
+            "not",
+            "contains",
+            "prefixItems",
+            "patternProperties",
+            "if",
+            "propertyNames",
+            "$ref",
+        ]
+        .iter()
+        .all(|k| schema.get(*k).is_none())
+}
+
+/// The schema without `nullable`: `null` is skipped by the checks below (an absent value).
+fn without_null(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Value::Object(map) = &mut schema {
+        map.remove("nullable");
+    }
+    schema
+}
+
+/// `if`/`then`/`else` on a plain string, integer or array, each made of the keywords `not`
+/// may use (a `then` or `else` alone may be absent).
+pub fn checkable_condition(schema: &Value) -> Option<Condition> {
+    // As lowering sees it: `null` stripped (`type: [string, "null"]` is `string`).
+    let stripped = strip_null(schema).0;
+    let schema = &stripped;
+    let base = without_null(schema);
+    let when = schema.get("if")?;
+    let (then, otherwise) = (schema.get("then"), schema.get("else"));
+    if !checkable_not_for(&base, when)
+        || then.is_some_and(|t| !checkable_not_for(&base, t))
+        || otherwise.is_some_and(|e| !checkable_not_for(&base, e))
+    {
+        return None;
+    }
+    Some(Condition {
+        when: constraints(when),
+        then: then.map(constraints),
+        otherwise: otherwise.map(constraints),
+    })
+}
+
+/// `prefixItems` on an array whose `items` is a plain string, integer or array with no rules
+/// of its own (which, beside `prefixItems`, cover only the items after the prefix), each
+/// position made of the keywords `not` may use.
+pub fn checkable_prefix_items(schema: &Value) -> Option<Vec<Constraints>> {
+    // As lowering sees it: `null` stripped (`type: [string, "null"]` is `string`).
+    let stripped = strip_null(schema).0;
+    let schema = &stripped;
+    let prefix = schema.get("prefixItems")?.as_array()?;
+    if schema.get("type").and_then(Value::as_str) != Some("array") {
+        return None;
+    }
+    let items = schema.get("items").filter(|i| i.get("$ref").is_none())?;
+    if !constraints(items).is_empty() {
+        return None;
+    }
+    prefix
+        .iter()
+        .map(|p| checkable_not_for(items, p).then(|| constraints(p)))
+        .collect()
+}
+
+/// `patternProperties` on a map (no `properties`) whose `additionalProperties` is a plain
+/// string, integer or array with no rules of its own (which cover only the keys that match
+/// no pattern), each pattern's schema made of the keywords `not` may use.
+pub fn checkable_pattern_properties(schema: &Value) -> Option<Vec<(Constraints, Constraints)>> {
+    // As lowering sees it: `null` stripped (`type: [string, "null"]` is `string`).
+    let stripped = strip_null(schema).0;
+    let schema = &stripped;
+    let Value::Object(patterns) = schema.get("patternProperties")? else {
+        return None;
+    };
+    if schema.get("properties").is_some() {
+        return None;
+    }
+    let values = schema
+        .get("additionalProperties")
+        .filter(|v| v.is_object() && v.get("$ref").is_none())?;
+    if !rule_free(values) {
+        return None;
+    }
+    patterns
+        .iter()
+        .map(|(pattern, rules)| {
+            checkable_not_for(values, rules).then(|| {
+                (
+                    Constraints {
+                        patterns: vec![pattern.clone()],
+                        ..Default::default()
+                    },
+                    constraints(rules),
+                )
+            })
+        })
+        .collect()
 }
 
 pub fn checkable_not(schema: &Value) -> Option<&Value> {
@@ -1911,6 +2030,9 @@ pub fn constraints(s: &Value) -> Constraints {
         keys: None,
         not: Vec::new(),
         contains: Vec::new(),
+        prefix: Vec::new(),
+        conditions: Vec::new(),
+        pattern_values: Vec::new(),
     };
     if let Some(names) = checkable_property_names_on(s) {
         let keys = constraints(names);
@@ -1930,6 +2052,15 @@ pub fn constraints(s: &Value) -> Constraints {
     }
     if let Some(rule) = checkable_contains(s) {
         c.contains.push(rule);
+    }
+    if let Some(prefix) = checkable_prefix_items(s) {
+        c.prefix = prefix;
+    }
+    if let Some(condition) = checkable_condition(s) {
+        c.conditions.push(condition);
+    }
+    if let Some(patterns) = checkable_pattern_properties(s) {
+        c.pattern_values = patterns;
     }
     if str_field(s, "type").is_none_or(|t| t == "string") {
         c.patterns = str_field(s, "pattern")

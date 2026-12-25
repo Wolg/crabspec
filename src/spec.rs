@@ -343,7 +343,9 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
                     // A member's `not` and `propertyNames` aren't hoisted: merged into the
                     // outer schema they could meet its own or its `format`, so they aren't
                     // checked, and `diagnostics::scan` reports them.
-                    if k == "not" || k == "propertyNames" {
+                    // (Nor its `if`/`then`/`else`: they belong together, and the outer
+                    // schema may have a branch of its own.)
+                    if matches!(k.as_str(), "not" | "propertyNames" | "if" | "then" | "else") {
                         continue;
                     }
                     // `items` or `additionalProperties` on both: both apply. `true` adds

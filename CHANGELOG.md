@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 — 2026-12-25
+
+This is a minor release: servers reject input that the newly enforced keywords forbid.
+
+### Added
+- `if`/`then`/`else`, `prefixItems` and `patternProperties` are enforced in their constraint-only forms, as `not` and `contains` are: each made of bounds, lengths, `pattern`, `multipleOf` or item counts on a plain string, integer or array. `prefixItems` needs `items` without rules of its own, and `patternProperties` a typed map whose `additionalProperties` has none, since those cover only the other items and keys. Other forms are still reported.
+
 ## 0.13.0 — 2026-12-25
 
 This is a minor release: servers reject arrays that the newly enforced `contains` forbids.

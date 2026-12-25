@@ -4,7 +4,7 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 
 ## Next
 
-- **Schema keywords still reported, not enforced**: `prefixItems`, `patternProperties`, `if`/`then`/`else`, and `contains`/`not`/`propertyNames` beyond the checked forms. In the 2,529-spec corpus none of them is used as a schema keyword (the matches are descriptions, `x-` extensions and properties with those names), so they wait for a spec that needs them: [open an issue](https://github.com/Wolg/crabspec/issues) with it.
+- **Schema keywords beyond the checked forms**: `if`/`then`/`else`, `prefixItems`, `contains`, `patternProperties`, `not` and `propertyNames` with schemas other than bounds, lengths, patterns and counts on plain values, and `dependentSchemas`. None appears in the 2,529-spec corpus; [open an issue](https://github.com/Wolg/crabspec/issues) with a spec that needs one.
 - **One-member unions**: `anyOf: [X]` beside its own `items`/`additionalProperties` read as `allOf` (both apply), rather than the member's only (reported as `keyword-collision`).
 - **A benchmark on Linux**, on dedicated hardware, against tuned hand-written Axum and OpenAPI Generator's `rust-axum`, replacing the laptop numbers.
 
