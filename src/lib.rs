@@ -1518,6 +1518,61 @@ components:
         );
     }
 
+    /// The audit's cases: rules a nullable union's member and its schema both define,
+    /// an outer type that rejects `null`, an `enum` without `null`, `allOf` items in any
+    /// order.
+    #[test]
+    fn unions_and_all_of_keep_every_rule() {
+        let yaml = r#"
+openapi: 3.1.0
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Stricter: {minLength: 1, anyOf: [{type: string, minLength: 5}, {type: 'null'}]}
+    NotNull: {type: string, anyOf: [{type: string}, {type: 'null'}]}
+    EnumNoNull: {allOf: [{type: [string, 'null']}, {enum: [a, b]}]}
+    Ordered:
+      allOf: [{type: array, items: {minLength: 2}}, {type: array, items: {type: string}}]
+"#;
+        let doc = super::spec::load(yaml).unwrap();
+        let mut lowerer = super::lower::Lowerer::new(&doc);
+        let schema = |name: &str| doc["components"]["schemas"][name].clone();
+        let (_, _, c) = lowerer.ty_of(
+            &schema("Stricter"),
+            "/components/schemas/Stricter",
+            "Stricter",
+            super::lower::Dir::Read,
+        );
+        assert_eq!(c.min_length, Some(5), "the member's stricter bound: {c:?}");
+        let (_, nullable, _) = lowerer.ty_of(
+            &schema("NotNull"),
+            "/components/schemas/NotNull",
+            "NotNull",
+            super::lower::Dir::Read,
+        );
+        assert!(!nullable, "`type: string` rejects null");
+        let (_, nullable, _) = lowerer.ty_of(
+            &schema("EnumNoNull"),
+            "/components/schemas/EnumNoNull",
+            "EnumNoNull",
+            super::lower::Dir::Read,
+        );
+        assert!(!nullable, "the enum doesn't list null");
+        let api = super::lower(&doc);
+        let ModelKind::Alias(Ty::Vec(item)) = &api.models["Ordered"].kind else {
+            panic!("{:?}", api.models["Ordered"].kind)
+        };
+        let item = match &**item {
+            Ty::Named(name) => match &api.models[name].kind {
+                ModelKind::Alias(ty) => ty.clone(),
+                other => panic!("{other:?}"),
+            },
+            ty => ty.clone(),
+        };
+        assert_eq!(item, Ty::String, "every member's items: strings");
+    }
+
     /// `x-crabspec-upload` is read from the request body or the operation, and reported where
     /// it doesn't apply.
     #[test]

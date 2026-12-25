@@ -319,6 +319,13 @@ impl<'a> Lowerer<'a> {
         let mut ty: Option<String> = None;
         let mut nullable = true;
         for schema in &schemas {
+            // An `enum` or `const` allows `null` only if it lists it.
+            let listed_null = match (schema.get("enum"), schema.get("const")) {
+                (_, Some(c)) => Some(c.is_null()),
+                (Some(Value::Array(e)), None) => Some(e.iter().any(Value::is_null)),
+                _ => None,
+            };
+            nullable &= listed_null.unwrap_or(true);
             let (types, null) = match schema.get("type") {
                 None => (Vec::new(), true),
                 Some(Value::String(t)) => (
@@ -410,7 +417,23 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .any(|k| s.contains_key(*k))
         });
-        for key in ["format", "items", "description", "readOnly", "writeOnly"] {
+        // Every member's `items` apply: one `allOf` of the different ones.
+        let mut items: Vec<Value> = Vec::new();
+        for item in schemas.iter().filter_map(|s| s.get("items")) {
+            if !items.contains(item) {
+                items.push(item.clone());
+            }
+        }
+        match items.len() {
+            0 => {}
+            1 => {
+                merged.insert("items".into(), items.remove(0));
+            }
+            _ => {
+                merged.insert("items".into(), serde_json::json!({ "allOf": items }));
+            }
+        }
+        for key in ["format", "description", "readOnly", "writeOnly"] {
             if key == "format" && text_rules {
                 continue;
             }
@@ -1207,10 +1230,21 @@ impl<'a> Lowerer<'a> {
         if self.scalar_all_of(s).is_some() {
             // Its own rules, element rules included (`items: {minLength: 2}` beside the
             // `allOf`), then every member's.
+            let agreed = s.get("type").cloned().or_else(|| {
+                s["allOf"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find_map(|m| followed_type(self, m))
+            });
             let own = match s {
                 Value::Object(map) => {
                     let mut map = map.clone();
                     map.remove("allOf");
+                    // Typed as the members are, so its `items` are read as element rules.
+                    if let Some(agreed) = agreed {
+                        map.entry("type").or_insert(agreed);
+                    }
                     Value::Object(map)
                 }
                 other => other.clone(),

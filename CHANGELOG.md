@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.17.0 — 2026-12-26
+
+This is a minor release: servers enforce rules they dropped, so they reject input they accepted.
+
+### Fixed
+- A nullable union's member and the schema around it that both define a rule (`minLength` here and there) now both apply, instead of the outer one only.
+- An outer `type` that doesn't list `null` rejects it, even beside a union with a `null` member.
+- In a string, number or array `allOf`, a member's `enum` or `const` without `null` rejects `null`; and every member's `items` apply, whatever their order.
+- The outer schema's own item rules beside a lone `$ref` union member apply without an outer `type` too.
+- A multipart closing boundary must end its line (`--b--garbage` is a `400`), as every other boundary does, in memory, on disk and streamed.
+
 ## 0.16.1 — 2026-12-26
 
 ### Fixed

@@ -338,7 +338,13 @@ fn multipart_parts(bytes: &Bytes, boundary: &str) -> Result<Vec<(String, FormIte
     let mut parts = Vec::new();
     loop {
         if bytes[at..].starts_with(b"--") {
-            return Ok(parts);
+            // The closing delimiter ends its line: padding, then a line break or the end.
+            let tail = &bytes[at + 2..];
+            let after = &tail[tail.iter().take_while(|b| **b == b' ' || **b == b'\t').count()..];
+            if after.is_empty() || after.starts_with(b"\r\n") {
+                return Ok(parts);
+            }
+            return Err("a closing boundary isn't followed by a line break".into());
         }
         // Transport padding, then a line break.
         while bytes.get(at).is_some_and(|b| *b == b' ' || *b == b'\t') {

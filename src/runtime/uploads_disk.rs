@@ -275,6 +275,24 @@ impl Sink {
     }
 }
 
+/// After a closing delimiter's `--`: transport padding, then a line break or the body's end,
+/// as `multipart_parts` requires.
+async fn closing_line(r: &mut BodyReader) -> Result<(), Problem> {
+    loop {
+        let padding = r.rest().iter().take_while(|b| **b == b' ' || **b == b'\t').count();
+        r.at += padding;
+        if !r.rest().is_empty() || !r.fill().await? {
+            break;
+        }
+    }
+    r.want(2).await?;
+    if r.rest().is_empty() || r.rest().starts_with(b"\r\n") {
+        Ok(())
+    } else {
+        Err(form_malformed("multipart", "a closing boundary isn't followed by a line break"))
+    }
+}
+
 /// The parts of a multipart body read as it arrives, as `multipart_parts` reads a whole one.
 async fn spool_parts(r: &mut BodyReader, boundary: &str, shape: &'static FormShape) -> Result<Vec<(String, FormItem)>, Problem> {
     let bad = |detail: &str| form_malformed("multipart", detail);
@@ -302,6 +320,8 @@ async fn spool_parts(r: &mut BodyReader, boundary: &str, shape: &'static FormSha
     loop {
         r.want(2).await?;
         if r.rest().starts_with(b"--") {
+            r.at += 2;
+            closing_line(r).await?;
             return Ok(parts);
         }
         // Transport padding, then a line break.
@@ -536,6 +556,8 @@ impl MultipartStream {
         }
         r.want(2).await?;
         if r.rest().starts_with(b"--") {
+            r.at += 2;
+            closing_line(r).await?;
             self.state = StreamState::Done;
             // The epilogue is read (and dropped), so the body limit applies to it.
             loop {
