@@ -281,7 +281,11 @@ impl<'a> Lowerer<'a> {
         }
         let mut first_ref = None;
         let mut schemas: Vec<&serde_json::Map<String, Value>> = vec![outer];
-        for member in members {
+        // Members that are themselves only an `allOf` (a `$ref` to one, a nested one) count
+        // as their members.
+        let mut queue: Vec<&Value> = members.iter().rev().collect();
+        let mut expanded = 0;
+        while let Some(member) = queue.pop() {
             let mut resolved = member;
             for _ in 0..8 {
                 match get_ref(resolved).and_then(ref_pointer) {
@@ -295,6 +299,17 @@ impl<'a> Lowerer<'a> {
                 }
             }
             let object = resolved.as_object()?;
+            if let Some(Value::Array(inner)) = object.get("allOf")
+                && expanded < 64
+                && !structural
+                    .iter()
+                    .any(|k| *k != "allOf" && object.contains_key(*k))
+            {
+                expanded += 1;
+                schemas.push(object);
+                queue.extend(inner.iter().rev());
+                continue;
+            }
             if object.contains_key("$ref") || structural.iter().any(|k| object.contains_key(*k)) {
                 return None;
             }
@@ -1089,8 +1104,28 @@ impl<'a> Lowerer<'a> {
             }
         }
         match s.get("additionalProperties") {
+            // (A member's `false` beside another's typed values leaves the extra keys to the
+            // map: composition by `allOf` extends, as `closed_structs_know_their_extra_keys`
+            // documents.)
             Some(ap) if ap.is_object() => {
-                *out.additional = Some((ap.clone(), format!("{ptr}/additionalProperties")));
+                // Every member's value schema applies: one flat `allOf` of them, at this
+                // object's own pointer (so two objects refining one base don't share it).
+                let at = format!("{ptr}/additionalProperties");
+                *out.additional = Some(match out.additional.take() {
+                    Some((earlier, _)) if earlier != *ap => {
+                        let mut all = match earlier.get("allOf") {
+                            Some(Value::Array(members))
+                                if earlier.as_object().is_some_and(|m| m.len() == 1) =>
+                            {
+                                members.clone()
+                            }
+                            _ => vec![earlier],
+                        };
+                        all.push(ap.clone());
+                        (serde_json::json!({ "allOf": all }), at)
+                    }
+                    _ => (ap.clone(), at),
+                });
             }
             Some(Value::Bool(false)) => *out.closed = true,
             _ => {}
@@ -1761,10 +1796,7 @@ fn checkable_not_for(schema: &Value, not: &Value) -> bool {
     });
     // A numeric `exclusiveMinimum` replaces `minimum` in `constraints` instead of combining
     // with it: fine for a constraint (the looser bound is kept), wrong under `not`.
-    let numeric = |k: &str| not.get(k).is_some_and(Value::is_number);
-    let both_bounds = (not.contains_key("minimum") && numeric("exclusiveMinimum"))
-        || (not.contains_key("maximum") && numeric("exclusiveMaximum"));
-    plain && !shaped && keywords && any && !both_bounds && exact
+    plain && !shaped && keywords && any && exact
 }
 
 /// A schema's `propertyNames`, when crabspec checks it: the schema (with `null` stripped)
@@ -1864,15 +1896,23 @@ pub fn constraints(s: &Value) -> Constraints {
             .into_iter()
             .collect();
     }
+    // OpenAPI 3.1's numeric `exclusiveMinimum` beside a `minimum`: the stricter of the two
+    // (`minimum: 10, exclusiveMinimum: 5` still needs 10).
     if let Some(v) = num("exclusiveMinimum") {
-        c.minimum = Some(v);
-        c.exact_minimum = exact("exclusiveMinimum");
-        c.exclusive_minimum = true;
+        c.merge(Constraints {
+            minimum: Some(v),
+            exact_minimum: exact("exclusiveMinimum"),
+            exclusive_minimum: true,
+            ..Default::default()
+        });
     }
     if let Some(v) = num("exclusiveMaximum") {
-        c.maximum = Some(v);
-        c.exact_maximum = exact("exclusiveMaximum");
-        c.exclusive_maximum = true;
+        c.merge(Constraints {
+            maximum: Some(v),
+            exact_maximum: exact("exclusiveMaximum"),
+            exclusive_maximum: true,
+            ..Default::default()
+        });
     }
     // Sized integer formats imply their range (TypeSpec's uint8, int16, ...), since they are
     // stored in a wider Rust integer.

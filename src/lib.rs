@@ -1265,6 +1265,12 @@ components:
       items: {allOf: [{$ref: '#/components/schemas/Node'}]}
     Loose:
       allOf: [{type: object, additionalProperties: {type: string}}, {additionalProperties: {type: integer}}]
+    Bounded: {type: integer, minimum: 10, exclusiveMinimum: 5, maximum: 20, exclusiveMaximum: 20}
+    ThreeWay:
+      allOf:
+        - {type: object, additionalProperties: {type: string}}
+        - {additionalProperties: {minLength: 2}}
+        - {additionalProperties: {maxLength: 8}}
     Num: {type: number}
     Whole:
       allOf: [{$ref: '#/components/schemas/Num'}, {type: integer}]
@@ -1331,7 +1337,7 @@ components:
                 .iter()
                 .filter(|(c, _)| *c == "keyword-collision")
                 .count(),
-            2,
+            1,
             "{codes:?}"
         );
         let ModelKind::Struct { fields, .. } = &api.models["UsesMaybe"].kind else {
@@ -1341,6 +1347,47 @@ components:
             fields.iter().any(|f| f.nullable),
             "a `$ref` to it allows null: {fields:?}"
         );
+        // `minimum: 10` is stricter than `exclusiveMinimum: 5`; at 20 the exclusive one is.
+        let bounded = c("Bounded");
+        assert_eq!(
+            (
+                bounded.minimum,
+                bounded.exclusive_minimum,
+                bounded.maximum,
+                bounded.exclusive_maximum
+            ),
+            (Some(10.0), false, Some(20.0), true)
+        );
+        // An object's `allOf` members' `additionalProperties` both apply.
+        let ModelKind::Struct { additional, .. } = &api.models["Loose"].kind else {
+            panic!("{:?}", api.models["Loose"].kind)
+        };
+        assert!(additional.is_some(), "{additional:?}");
+        // Three members' value schemas: one string with both bounds.
+        let ModelKind::Struct {
+            additional,
+            additional_constraints,
+            ..
+        } = &api.models["ThreeWay"].kind
+        else {
+            panic!()
+        };
+        let Some(Ty::Named(value)) = additional else {
+            panic!("{additional:?}")
+        };
+        assert!(matches!(
+            &api.models[value].kind,
+            ModelKind::Alias(Ty::String)
+        ));
+        assert_eq!(
+            (
+                additional_constraints.min_length,
+                additional_constraints.max_length
+            ),
+            (Some(2), Some(8))
+        );
+        // A `not` with both kinds of bound is checked now.
+        assert!(super::lower::checkable_not(&serde_json::json!({"type": "integer", "not": {"minimum": 10, "exclusiveMinimum": 5}})).is_some());
     }
 
     /// `x-crabspec-upload` is read from the request body or the operation, and reported where

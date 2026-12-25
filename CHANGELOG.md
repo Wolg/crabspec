@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 — 2026-12-25
+
+This is a minor release: servers enforce rules they dropped before, so they reject input they accepted.
+
+### Fixed
+- An object's `allOf` members that each define `additionalProperties` now both apply (their `allOf`), instead of the last one; likewise `items` or `additionalProperties` on a nullable union's member and the schema around it.
+- OpenAPI 3.1's numeric `exclusiveMinimum` (or `exclusiveMaximum`) beside a `minimum` (`maximum`) keeps the stricter of the two, instead of replacing it: `minimum: 10, exclusiveMinimum: 5` still needs 10.
+
 ## 0.11.1 — 2026-12-25
 
 ### Added

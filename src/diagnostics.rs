@@ -575,6 +575,10 @@ fn collisions(
         if rest.len() != 1 {
             continue;
         }
+        // With a `null` member, the member is hoisted and both apply (`spec::strip_null`).
+        if rest.len() != members.len() {
+            continue;
+        }
         let (i, member) = rest[0];
         // A `$ref` member is followed where it is used, not hoisted.
         if member.get("$ref").is_some() {
@@ -627,27 +631,6 @@ fn collisions(
                     && strip_bounds(value) != strip_bounds(first_value)
                 {
                     report("items", first.clone(), at.clone());
-                }
-            }
-        }
-        // Objects: their `additionalProperties`, from the schema itself or its members.
-        // (A string, number or array refined by `allOf` merges its members' rules.)
-        let keyword = "additionalProperties";
-        let mut defined: Vec<(String, Value)> = map
-            .get(keyword)
-            .map(|v| (format!("#{ptr}/{keyword}"), v.clone()))
-            .into_iter()
-            .collect();
-        defined.extend(members.iter().enumerate().filter_map(|(i, m)| {
-            Some((
-                format!("#{ptr}/allOf/{i}/{keyword}"),
-                local(m)?.get(keyword)?.clone(),
-            ))
-        }));
-        if let Some((first, first_value)) = defined.first() {
-            for (at, value) in defined.iter().skip(1) {
-                if value != first_value {
-                    report(keyword, first.clone(), at.clone());
                 }
             }
         }
