@@ -322,6 +322,19 @@ components:
           additionalProperties: {type: integer}
           propertyNames: {type: string, maxLength: 5, pattern: "^[a-z]+$"}
     # not: values that pass the `not` schema's checks are rejected.
+    ContainsRules:
+      type: object
+      properties:
+        codes:
+          type: array
+          items: {type: string}
+          contains: {pattern: '^x'}
+        scores:
+          type: array
+          items: {type: integer}
+          contains: {minimum: 10}
+          minContains: 2
+          maxContains: 3
     NotRules:
       type: object
       properties:
