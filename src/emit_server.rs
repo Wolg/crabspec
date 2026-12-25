@@ -380,6 +380,9 @@ fn response_variant(r: &Response, raw_body: &TokenStream) -> TokenStream {
             )
         }
     }
+    if matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media)) {
+        doc.push_str(" Server-sent events: build the body with `rt::sse`.");
+    }
     let doc = doc_attr(&Some(doc));
     let fixed = matches!(r.status, Status::Code(_));
     if fixed && r.headers.is_empty() {

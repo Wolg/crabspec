@@ -484,6 +484,27 @@ fn uses_xml(api: &ir::Api) -> bool {
     })
 }
 
+/// The server's writer of server-sent events (`rt::sse`).
+const RUNTIME_SSE_SERVER: &str = include_str!("runtime/sse_server.rs");
+
+/// Whether a response is `text/event-stream`.
+fn uses_sse(api: &ir::Api) -> bool {
+    api.operations
+        .iter()
+        .flat_map(|op| &op.responses)
+        .any(|r| matches!(&r.body, Some(ir::BodyKind::Raw(media)) if is_event_stream(media)))
+}
+
+/// Whether a media type is `text/event-stream`.
+pub(crate) fn is_event_stream(media: &str) -> bool {
+    media
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("text/event-stream")
+}
+
 /// Whether a body is accepted as a form or as multipart.
 fn uses_forms(api: &ir::Api) -> bool {
     api.operations
@@ -566,11 +587,13 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     } else {
         ""
     };
+    let sse = uses_sse(&api) && !options.client_only;
+    let sse_server = if sse { RUNTIME_SSE_SERVER } else { "" };
     let runtime = if options.client_only {
         format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}{xml_runtime}")
     } else {
         format!(
-            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}"
+            "{RUNTIME_DOC}\n{RUNTIME}\n{RUNTIME_SERVER}\n{RUNTIME_FORMATS}{upload}{xml_runtime}{forms_server}{sse_server}"
         )
     };
     let mut files = vec![("rt.rs".to_string(), runtime)];
@@ -645,7 +668,14 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let needs_regex = uses_patterns(&api);
     let (agents_md, claude_md) = agents::files(&api, options);
     let mut warnings = api.warnings;
-    let required = required_dependencies(needs_regex, options, &dependencies, &format_arg);
+    let mut required = required_dependencies(needs_regex, options, &dependencies, &format_arg);
+    if sse {
+        required.push(Dependency::new(
+            "http-body",
+            "http-body = \"1\"",
+            "the server's `text/event-stream` responses (`rt::sse`)",
+        ));
+    }
     if options.module_only {
         files.push(("mod.rs".to_string(), format!("{HEADER}{mod_body}")));
         // Without a Cargo.toml to compare with, every dependency is named; the CLI keeps only

@@ -134,24 +134,27 @@ impl DefaultApi for App {
     }
 
     async fn events(&self, _: Ctx, request: EventsRequest) -> Result<EventsResponse, rt::Error> {
-        use axum::response::IntoResponse;
-        use axum::response::sse::{Event, Sse};
-        use futures_util::StreamExt;
         let topic = request.topic.unwrap_or_default();
         if topic == "missing" {
             return Ok(EventsResponse::not_found());
         }
-        let events = vec![
-            Ok::<_, std::convert::Infallible>(Event::default().event("greeting").data(format!("hello {topic}"))),
-            Ok(Event::default().id("2").data("{\"n\": 1}")),
-        ];
-        // `forever` keeps the stream open: only a client that streams sees the events.
-        let stream = futures_util::stream::iter(events);
-        let body = if topic == "forever" {
-            Sse::new(stream.chain(futures_util::stream::pending())).into_response().into_body()
-        } else {
-            Sse::new(stream).into_response().into_body()
-        };
+        // One event of room: the second waits until the client reads the first.
+        let (events, body) = rt::sse(1);
+        tokio::spawn(async move {
+            events.send(rt::SseEvent::new(format!("hello {topic}")).event("greeting").unwrap()).await.unwrap();
+            events.comment("keep-alive").await.unwrap();
+            events.send(rt::SseEvent::json(&serde_json::json!({"n": 1})).unwrap().id("2").unwrap()).await.unwrap();
+            if topic == "lines" {
+                events.send(rt::SseEvent::new("a\r\nb\rc\n").retry(std::time::Duration::from_millis(1500))).await.unwrap();
+            }
+            // `forever` keeps the stream open: only a client that streams sees the events.
+            if topic == "forever" {
+                while events.comment("").await.is_ok() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
         Ok(EventsResponse::ok(body))
     }
 
@@ -195,6 +198,10 @@ async fn send(content_type: &str, body: impl Into<Body>, path: &str) -> (StatusC
 }
 
 const FORM: &str = "application/x-www-form-urlencoded";
+
+
+/// Set once the `forever` stream's sender sees the client gone.
+static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tokio::test]
 async fn a_form_is_typed_like_json() {
@@ -552,6 +559,15 @@ async fn server_sent_events_arrive_one_by_one() {
     struct N { n: i64 }
     assert_eq!(second.json::<N>().unwrap().n, 1);
     assert!(events.next_event().await.unwrap().is_none());
+    // Line breaks in data become `data:` lines, joined with `\n` again.
+    let mut events = client().default().events_events(EventsRequest { topic: Some("lines".into()) }).await.unwrap();
+    events.next_event().await.unwrap().unwrap();
+    events.next_event().await.unwrap().unwrap();
+    let third = events.next_event().await.unwrap().unwrap();
+    assert_eq!((third.data.as_str(), third.retry), ("a\nb\nc\n", Some(1500)));
+    // Fields that would break the stream are refused.
+    assert!(rt::SseEvent::new("x").event("a\nb").is_err());
+    assert!(rt::SseEvent::new("x").id("a\0").is_err());
     // Another status is an error with its body.
     let missing = client().default().events_events(EventsRequest { topic: Some("missing".into()) }).await;
     assert!(matches!(missing, Err(ClientError::UnexpectedStatus { status, .. }) if status == 404));
@@ -570,7 +586,15 @@ async fn reqwest_streams_events_from_a_stream_that_stays_open() {
         (first.data, second.data)
     };
     let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("events arrive before the stream ends");
-    assert_eq!((first.as_str(), second.as_str()), ("hello forever", "{\"n\": 1}"));
+    assert_eq!((first.as_str(), second.as_str()), ("hello forever", "{\"n\":1}"));
+    // The sender sees the client go.
+    drop(events);
+    let closed = async {
+        while !CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), closed).await.expect("the sender sees the client go");
 }
 
 #[test]

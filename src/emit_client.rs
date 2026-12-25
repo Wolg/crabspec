@@ -454,7 +454,7 @@ fn operation(
         .responses
         .iter()
         .any(|r| {
-            matches!(&r.body, Some(BodyKind::Raw(media)) if media.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/event-stream"))
+            matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media))
                 && matches!(r.status, Status::Code(200..=299) | Status::Range(2))
         })
         .then(|| {
