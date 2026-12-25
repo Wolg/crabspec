@@ -98,8 +98,9 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
     for (group, ops) in &groups {
         let types = ops.iter().map(|op| {
             let types = op_types(op, &quote!(Body));
+            let stream = stream_request(op);
             let into_response = into_response(op, &api.models);
-            quote!(#types #into_response)
+            quote!(#types #stream #into_response)
         });
         let group_trait = group_trait(group, ops);
         let handlers = ops
@@ -123,6 +124,41 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
         ));
     }
     files
+}
+
+/// The request type the server's handler takes: the shared request, or for an operation
+/// marked `x-crabspec-upload: stream`, `<Op>Parts` with the body as a stream.
+pub(crate) fn server_request_name(op: &Operation) -> proc_macro2::Ident {
+    if op.body.as_ref().is_some_and(|b| b.streams()) {
+        format_ident!("{}Parts", op.type_prefix)
+    } else {
+        request_name(op)
+    }
+}
+
+/// `<Op>Parts`: the parameters, and the multipart body as `rt::MultipartStream`.
+pub(crate) fn stream_request(op: &Operation) -> Option<TokenStream> {
+    op.body.as_ref().filter(|b| b.streams())?;
+    let name = server_request_name(op);
+    let fields = op.params.iter().map(|p| {
+        let field = ident(&p.ident);
+        let ty = param_ty(p);
+        let doc = doc_attr(&p.doc);
+        quote!(#doc pub #field: #ty,)
+    });
+    let doc = format!(
+        " Input of `{} {}`, its multipart body read as it arrives (`x-crabspec-upload: stream`).",
+        op.http_method.to_uppercase(),
+        op.path
+    );
+    Some(quote! {
+        #[doc = #doc]
+        pub struct #name {
+            #(#fields)*
+            /// The parts, in the order the client sent them.
+            pub body: rt::MultipartStream,
+        }
+    })
 }
 
 /// The `ctx` argument's type: the caller is `principal` when authentication is required,
@@ -624,7 +660,7 @@ fn group_trait(group: &str, ops: &[&Operation]) -> TokenStream {
     let secured = ops.iter().any(|op| op.security.is_some());
     let methods = ops.iter().map(|op| {
         let method = method_ident(op);
-        let request = request_name(op);
+        let request = server_request_name(op);
         let ctx = ctx_ty(op, quote!(Self::Principal));
         let response = response_name(op);
         let mut doc = format!("`{} {}`", op.http_method.to_uppercase(), op.path);
@@ -782,7 +818,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     // functions apart: an operation named `buildFoo` can't collide with `foo`'s builder.
     let handler = format_ident!("handle_{}", snake(&op.type_prefix));
     let build = format_ident!("build_{}", snake(&op.type_prefix));
-    let request = request_name(op);
+    let request = server_request_name(op);
     let group = ident(&op.group);
     let method = method_ident(op);
 
@@ -849,7 +885,15 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     // `x-crabspec-upload: disk`: a multipart body is read as it arrives, its files saved to
     // temporary files.
     let disk = op.body.as_ref().filter(|b| b.saves_to_disk());
+    let stream = op.body.as_ref().is_some_and(|b| b.streams());
     let read_body = uses_body.then(|| match disk.map(|b| &b.kind) {
+        // `x-crabspec-upload: stream`: the handler reads the parts.
+        _ if stream => quote! {
+            let body = match rt::MultipartStream::new(&parts, body) {
+                Ok(body) => body,
+                Err(problem) => return rt::reject(problems, problem),
+            };
+        },
         Some(BodyKind::Json(ty)) => {
             let (statics, root) = form_shapes(ty, models);
             quote! {
@@ -871,7 +915,9 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     });
     if uses_body {
         build_args.push(quote!(body));
-        if disk.is_some() {
+        if stream {
+            build_params.push(quote!(__body: rt::MultipartStream));
+        } else if disk.is_some() {
             build_params.push(quote!(__body: rt::SpooledBody));
         } else {
             build_params.push(quote!(__body: Bytes));
@@ -929,6 +975,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         }
     });
     let body_parse = op.body.as_ref().map(|b| match &b.kind {
+        _ if b.streams() => quote!(let body = __body;),
         // Accepted as a form or multipart too: decoded per `Content-Type`, then checked as one.
         BodyKind::Json(ty) if !b.media.json_only() => {
             let (checks, plan) = root_checks(ty, &b.constraints, models).unwrap_or((quote!(), None));

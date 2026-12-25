@@ -158,6 +158,30 @@ impl DefaultApi for App {
         Ok(EventsResponse::ok(body))
     }
 
+    async fn stream_upload(&self, _: Ctx, mut request: StreamUploadParts) -> Result<StreamUploadResponse, rt::Error> {
+        let (mut title, mut filename, mut text, mut attachments) = (None, None, None, Vec::new());
+        while let Some(mut part) = request.body.next_part().await? {
+            match part.name.as_str() {
+                "title" => title = Some(part.text(100).await?),
+                "file" => {
+                    filename = part.filename.clone();
+                    let mut data = Vec::new();
+                    while let Some(chunk) = part.chunk().await? {
+                        data.extend_from_slice(&chunk);
+                    }
+                    text = Some(String::from_utf8(data).unwrap());
+                }
+                "attachments" => {
+                    let name = part.filename.clone().unwrap_or_default();
+                    attachments.push(format!("{name}={}", part.text(100).await?));
+                }
+                // The rest is skipped: `next_part` reads past it.
+                _ => {}
+            }
+        }
+        Ok(StreamUploadResponse::ok(UploadSummary { title, count: None, filename, content_type: None, text, attachments: Some(attachments), meta_name: None }))
+    }
+
     async fn ticks(&self, _: Ctx, _: TicksRequest) -> Result<TicksResponse, rt::Error> {
         let (events, body) = rt::sse(4);
         tokio::spawn(async move {
@@ -581,6 +605,44 @@ async fn disk_uploads_save_files_to_temporary_files() {
     // A JSON body is read whole, as usual.
     let (status, _) = send("application/json", r#"{"title": "t", "file": "inline"}"#, "/disk-uploads").await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn stream_uploads_hand_the_parts_to_the_handler() {
+    let body = concat!(
+        "preamble\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"title\"\r\n\r\n",
+        "My \"files\"\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"count\"\r\n\r\n",
+        "2\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"file\"; filename=\"a;b.txt\"\r\n",
+        "Content-Type: text/plain\r\n\r\n",
+        "hello\r\n--not a boundary\r\n",
+        "------b0undary\r\n",
+        "Content-Disposition: form-data; name=\"attachments\"; filename=\"x\"\r\n\r\n",
+        "1\r\n",
+        "------b0undary--\r\n",
+    );
+    for size in [1, 5, body.len()] {
+        let chunks: Vec<Result<axum::body::Bytes, std::io::Error>> = body.as_bytes().chunks(size).map(|c| Ok(axum::body::Bytes::copy_from_slice(c))).collect();
+        let (status, summary) = send(MULTIPART, Body::from_stream(futures_util::stream::iter(chunks)), "/stream-uploads").await;
+        assert_eq!(status, StatusCode::OK, "{summary}");
+        assert_eq!(
+            summary,
+            serde_json::json!({"title": "My \"files\"", "filename": "a;b.txt", "text": "hello\r\n--not a boundary", "attachments": ["x=1"]}),
+            "chunks of {size}"
+        );
+    }
+    // Another type is a 415 before the handler; a broken body is the handler's `?`, a 400.
+    assert_eq!(send("application/json", "{}", "/stream-uploads").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(send("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\ncut", "/stream-uploads").await.0, StatusCode::BAD_REQUEST);
+    // The client sends it as any multipart body.
+    let form = UploadForm { title: "t".into(), count: None, file: Upload::new(b"via client".to_vec()).with_filename("c"), attachments: None, meta: None, pairs: None };
+    let StreamUploadResponse::Ok(summary) = client().default().stream_upload(StreamUploadRequest { body: form }).await.unwrap();
+    assert_eq!((summary.title.as_deref(), summary.text.as_deref()), (Some("t"), Some("via client")));
 }
 
 #[tokio::test]

@@ -703,12 +703,28 @@ pub struct RequestBody {
     /// `x-crabspec-upload: disk`: the server saves a multipart body's files to temporary
     /// files as they arrive, instead of reading the body into memory.
     pub disk_uploads: bool,
+    /// `x-crabspec-upload: stream`: the handler reads the multipart body's parts itself, as
+    /// they arrive (`rt::MultipartStream`).
+    pub stream_uploads: bool,
 }
 
 impl RequestBody {
     /// Whether the server reads this body with its files saved to disk.
     pub fn saves_to_disk(&self) -> bool {
         self.disk_uploads && self.media.multipart && matches!(self.kind, BodyKind::Json(_))
+    }
+
+    /// Whether the server hands this body to the handler as a stream of parts.
+    /// Only a required body that is multipart alone: a client sending JSON or a form, or no
+    /// body, couldn't be handed a stream of parts.
+    pub fn streams(&self) -> bool {
+        self.stream_uploads
+            && self.required
+            && self.media.multipart
+            && !self.media.json
+            && !self.media.form
+            && !self.media.xml
+            && matches!(self.kind, BodyKind::Json(_))
     }
 }
 

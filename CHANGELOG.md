@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1 — 2026-12-25
+
+### Added
+- `x-crabspec-upload: stream`: the handler reads a multipart body part by part as it arrives, to pass a file on without memory or a temporary file. It takes `<Op>Parts` with `body: rt::MultipartStream` (`next_part()`, each part's `name`, `filename`, `content_type`, `chunk()`, `bytes(limit)`, `text(limit)`). crabspec checks the `Content-Type` and the framing; the client sends the body typed, as before.
+- `rt::Error` from `rt::Problem` (`?` on a stream keeps the `400` or `413`).
+
 ## 0.11.0 — 2026-12-25
 
 This is a minor release: an `allOf` refining a non-object type changes type, from an empty struct to that type.

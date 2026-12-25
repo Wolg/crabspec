@@ -4,8 +4,7 @@ What comes next, and what 1.0 means. Priorities follow what adopters hit: a spec
 
 ## Next
 
-- **Streaming uploads to the handler**: a multipart file handed over as a stream, to pass it to object storage without a temporary file.
-- **Schema keywords still reported, not enforced**: `prefixItems`, `contains`, `patternProperties`, `if`/`then`/`else`, and `not`/`propertyNames` beyond the checked forms, in order of how often the [corpus](corpus/STATS.md) uses them.
+- **Schema keywords still reported, not enforced**: `prefixItems`, `contains`, `patternProperties`, `if`/`then`/`else`, and `not`/`propertyNames` beyond the checked forms. In the 2,529-spec corpus none of them is used as a schema keyword (the matches are descriptions, `x-` extensions and properties with those names), so they wait for a spec that needs them: [open an issue](https://github.com/Wolg/crabspec/issues) with it.
 - **Colliding keywords**: merge (rather than keep one of, as reported by `keyword-collision`) the `items`, `additionalProperties` or `pattern` that `allOf` members, or a union and its member, both define.
 - **A benchmark on Linux**, on dedicated hardware, against tuned hand-written Axum and OpenAPI Generator's `rust-axum`, replacing the laptop numbers.
 
