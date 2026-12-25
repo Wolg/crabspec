@@ -183,8 +183,17 @@ fn openapi_32(doc: &Value, out: &mut Vec<Diagnostic>) {
         );
     }
     if let Some(Value::Object(paths)) = doc.get("paths") {
-        for (path, item) in paths {
+        for (path, item) in paths.iter().filter(|(p, _)| !p.starts_with("x-")) {
             let item_ptr = format!("/paths/{}", escape(path));
+            // A path item may be a `$ref` to `components/pathItems`.
+            let item = match item
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix('#'))
+            {
+                Some(pointer) => doc.pointer(pointer).unwrap_or(item),
+                None => item,
+            };
             if item.get("query").is_some() {
                 note(
                     out,
@@ -217,7 +226,10 @@ fn openapi_32(doc: &Value, out: &mut Vec<Diagnostic>) {
                 for (key, child) in map {
                     let child_ptr = format!("{ptr}/{}", escape(key));
                     if named {
-                        walk(child, &child_ptr, false, out);
+                        // A named map's extensions are values.
+                        if !key.starts_with("x-") {
+                            walk(child, &child_ptr, false, out);
+                        }
                         continue;
                     }
                     match key.as_str() {

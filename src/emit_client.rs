@@ -484,11 +484,16 @@ fn operation(
             let typed: Vec<&Ty> = op
                 .responses
                 .iter()
-                .filter(|r| matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media)) && matches!(r.status, Status::Code(200..=299) | Status::Range(2)))
+                // `default` may cover a 2xx too.
+                .filter(|r| matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media)) && matches!(r.status, Status::Code(200..=299) | Status::Range(2) | Status::Default))
                 .map(|r| r.event_data.as_ref())
                 .collect::<Option<Vec<&Ty>>>()
                 .unwrap_or_default();
-            let data = typed.first().filter(|first| typed.iter().all(|t| t == *first)).map(|t| ty_tokens(t, &models_prefix()));
+            // Typed formats (`--format-types`) read through `rt::Wire`: those events stay untyped.
+            let data = typed
+                .first()
+                .filter(|first| typed.iter().all(|t| t == *first) && wire_tokens(first, models).is_none())
+                .map(|t| ty_tokens(t, &models_prefix()));
             let (returns, wrap) = match &data {
                 Some(data) => (quote!(TypedEvents<#data>), quote!(.map(TypedEvents::new))),
                 None => (quote!(EventStream), quote!()),

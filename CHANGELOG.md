@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-25
+
+This is a minor release: an event stream whose `itemSchema` types its data now gives the client `TypedEvents<T>` instead of `EventStream`, and `--strict` fails on a `required` entry that isn't a string (`required-not-string`).
 
 ### Added
 - OpenAPI 3.2 documents are read, as 3.1 plus:

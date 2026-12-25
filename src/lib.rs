@@ -152,6 +152,16 @@ fn lower_parts(
     failures: &std::collections::BTreeMap<String, String>,
     implicit_wires: &std::collections::BTreeMap<String, String>,
 ) -> ir::Api {
+    // OpenAPI 3.2's reusable media types, resolved now: after overlays, which may change them.
+    let resolved;
+    let doc = if doc.pointer("/components/mediaTypes").is_some() {
+        let mut copy = doc.clone();
+        spec::inline_media_types(&mut copy);
+        resolved = copy;
+        &resolved
+    } else {
+        doc
+    };
     let mut lowerer = lower::Lowerer::new(doc);
     lowerer.format_types = format_types;
     lowerer.implicit_wires = implicit_wires.clone();
@@ -1112,6 +1122,8 @@ paths:
     additionalOperations:
       LINK:
         responses: {'200': {description: ok}}
+  x-meta: {query: {}}
+  /search: {$ref: '#/components/pathItems/Search'}
   /ticks:
     get:
       operationId: ticks
@@ -1126,6 +1138,10 @@ paths:
                 properties:
                   data: {type: string, contentMediaType: application/json, contentSchema: {type: [integer, 'null']}}
 components:
+  pathItems:
+    Search:
+      query:
+        responses: {'200': {description: ok}}
   mediaTypes:
     Pets:
       schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}
@@ -1184,15 +1200,16 @@ components:
             .collect();
         // Extensions and properties named like fields aren't read as fields.
         assert!(
-            !pointers
-                .iter()
-                .any(|p| p.contains("x-note") || p.contains("/properties/")),
+            !pointers.iter().any(|p| p.contains("x-note")
+                || p.contains("x-meta")
+                || p.contains("/properties/")),
             "{pointers:?}"
         );
         for expected in [
             "/$self",
             "/paths/~1pets/query",
             "/paths/~1pets/additionalOperations/LINK",
+            "/paths/~1search/query",
             "/components/schemas/Pet/discriminator/defaultMapping",
         ] {
             assert!(

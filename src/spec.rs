@@ -39,7 +39,6 @@ pub fn prepare(value: &mut Value) -> Result<()> {
             "unsupported OpenAPI version `{version}`: crabspec reads OpenAPI 3.0, 3.1 and 3.2, and Swagger 2.0"
         );
     }
-    inline_media_types(value);
     normalize(value);
     Ok(())
 }
@@ -47,7 +46,7 @@ pub fn prepare(value: &mut Value) -> Result<()> {
 /// OpenAPI 3.2's reusable Media Type Objects: a `content` entry that is a
 /// `$ref: '#/components/mediaTypes/...'` is replaced by what it points to, so everything
 /// else reads media types as in 3.1.
-fn inline_media_types(doc: &mut Value) {
+pub(crate) fn inline_media_types(doc: &mut Value) {
     let Some(Value::Object(media_types)) = doc.pointer("/components/mediaTypes").cloned() else {
         return;
     };
@@ -61,14 +60,20 @@ fn inline_media_types(doc: &mut Value) {
     }
     /// `active`: the media types being expanded, so one that refers to itself (through an
     /// encoding's headers) stops rather than recursing.
+    /// `named`: the object's keys are names (responses, schemas...), not fields.
     fn walk(
         value: &mut Value,
         media_types: &serde_json::Map<String, Value>,
         active: &mut Vec<String>,
+        named: bool,
     ) {
         match value {
             Value::Object(map) => {
                 for (key, child) in map.iter_mut() {
+                    if named {
+                        walk(child, media_types, active, false);
+                        continue;
+                    }
                     match key.as_str() {
                         // Values, not structure.
                         "example" | "examples" | "const" | "enum" => {}
@@ -90,19 +95,43 @@ fn inline_media_types(doc: &mut Value) {
                                     active.push(name);
                                     pushed += 1;
                                 }
-                                walk(media, media_types, active);
+                                walk(media, media_types, active, false);
                                 active.truncate(active.len() - pushed);
                             }
                         }
-                        _ => walk(child, media_types, active),
+                        _ => {
+                            let names = matches!(
+                                key.as_str(),
+                                "paths"
+                                    | "properties"
+                                    | "patternProperties"
+                                    | "$defs"
+                                    | "definitions"
+                                    | "schemas"
+                                    | "responses"
+                                    | "parameters"
+                                    | "requestBodies"
+                                    | "headers"
+                                    | "encoding"
+                                    | "mediaTypes"
+                                    | "pathItems"
+                                    | "callbacks"
+                                    | "webhooks"
+                                    | "links"
+                                    | "securitySchemes"
+                            );
+                            walk(child, media_types, active, names)
+                        }
                     }
                 }
             }
-            Value::Array(items) => items.iter_mut().for_each(|v| walk(v, media_types, active)),
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|v| walk(v, media_types, active, false)),
             _ => {}
         }
     }
-    walk(doc, &media_types, &mut Vec::new());
+    walk(doc, &media_types, &mut Vec::new(), false);
 }
 
 /// Rewrites equivalent spellings into the one the rest of crabspec reads.
