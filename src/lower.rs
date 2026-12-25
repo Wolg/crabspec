@@ -254,12 +254,14 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A schema whose `allOf` members (and itself) describe one non-object type, merged into
-    /// one schema: the type they agree on (`integer` with `number` is `integer`), the
-    /// stricter of each bound, `uniqueItems` if any member asks, and the first of anything
-    /// else (two different `pattern`s or `items` are reported by `diagnostics::scan`).
+    /// An `allOf` whose members (and the schema around them) describe one non-object type: a
+    /// string `$ref` refined by a `maxLength`, an integer and a `minimum`, an array and a
+    /// `maxItems`. Its rules are every member's, merged by `full_constraints`; its type is
+    /// the named type of its first `$ref` member, or else the type the members agree on
+    /// (`integer` with `number` is `integer`), `null` allowed only if every member allows it,
+    /// and only the `enum`/`const` values every member allows.
     /// `None` when a member is an object, a union or can't be followed, or the types differ.
-    fn scalar_all_of(&self, s: &Value) -> Option<Value> {
+    fn scalar_all_of(&self, s: &Value) -> Option<ScalarAllOf> {
         let members = s.get("allOf")?.as_array()?;
         let structural = [
             "properties",
@@ -270,81 +272,138 @@ impl<'a> Lowerer<'a> {
             "anyOf",
             "oneOf",
         ];
-        let is_object = |v: &Value| v.get("type").and_then(Value::as_str) == Some("object");
-        let mut merged = s.as_object()?.clone();
-        merged.remove("allOf");
-        if structural.iter().any(|k| merged.contains_key(*k)) || is_object(s) {
+        let outer = s.as_object()?;
+        if structural
+            .iter()
+            .any(|k| *k != "allOf" && outer.contains_key(*k))
+        {
             return None;
         }
-        let mut resolved = Vec::new();
+        let mut first_ref = None;
+        let mut schemas: Vec<&serde_json::Map<String, Value>> = vec![outer];
         for member in members {
-            let mut member = member;
+            let mut resolved = member;
             for _ in 0..8 {
-                match get_ref(member).and_then(ref_pointer) {
-                    Some(target) => member = self.doc.pointer(target)?,
+                match get_ref(resolved).and_then(ref_pointer) {
+                    Some(target) => {
+                        if first_ref.is_none() && std::ptr::eq(resolved, member) {
+                            first_ref = Some(target.to_string());
+                        }
+                        resolved = self.doc.pointer(target)?;
+                    }
                     None => break,
                 }
             }
-            let object = member.as_object()?;
-            if object.contains_key("$ref")
-                || structural.iter().any(|k| object.contains_key(*k))
-                || is_object(member)
-            {
+            let object = resolved.as_object()?;
+            if object.contains_key("$ref") || structural.iter().any(|k| object.contains_key(*k)) {
                 return None;
             }
-            resolved.push(object);
+            schemas.push(object);
         }
+        // Each schema's type without `null`, and whether it allows `null`.
         let mut ty: Option<String> = None;
-        for t in std::iter::once(&merged)
-            .chain(resolved.iter().copied())
-            .filter_map(|o| o.get("type"))
-        {
-            let t = t.as_str()?;
-            ty = Some(match (ty.as_deref(), t) {
-                (None, t) => t.to_string(),
-                (Some(a), b) if a == b => b.to_string(),
-                (Some("integer"), "number") | (Some("number"), "integer") => "integer".to_string(),
-                _ => return None,
-            });
-        }
-        let ty = ty?;
-        let bound = |a: &Value, b: &Value, larger: bool| match (a.as_f64(), b.as_f64()) {
-            (Some(x), Some(y)) if (y > x) == larger && x != y => b.clone(),
-            _ => a.clone(),
-        };
-        for object in resolved {
-            for (key, value) in object {
-                match key.as_str() {
-                    "type" => {}
-                    "minimum" | "minLength" | "minItems" | "exclusiveMinimum"
-                        if value.is_number() =>
-                    {
-                        let next = merged
-                            .get(key)
-                            .filter(|v| v.is_number())
-                            .map_or_else(|| value.clone(), |old| bound(old, value, true));
-                        merged.insert(key.clone(), next);
-                    }
-                    "maximum" | "maxLength" | "maxItems" | "exclusiveMaximum"
-                        if value.is_number() =>
-                    {
-                        let next = merged
-                            .get(key)
-                            .filter(|v| v.is_number())
-                            .map_or_else(|| value.clone(), |old| bound(old, value, false));
-                        merged.insert(key.clone(), next);
-                    }
-                    "uniqueItems" if value.as_bool() == Some(true) => {
-                        merged.insert(key.clone(), Value::Bool(true));
-                    }
-                    _ => {
-                        merged.entry(key.clone()).or_insert_with(|| value.clone());
-                    }
+        let mut nullable = true;
+        for schema in &schemas {
+            let (types, null) = match schema.get("type") {
+                None => (Vec::new(), true),
+                Some(Value::String(t)) => (
+                    vec![t.as_str()],
+                    t == "null" || schema.get("nullable").and_then(Value::as_bool) == Some(true),
+                ),
+                Some(Value::Array(ts)) => {
+                    let ts: Vec<&str> = ts.iter().filter_map(Value::as_str).collect();
+                    (
+                        ts.iter().copied().filter(|t| *t != "null").collect(),
+                        ts.contains(&"null"),
+                    )
                 }
+                _ => return None,
+            };
+            nullable &= null;
+            match types.as_slice() {
+                [] => {}
+                [t] => {
+                    if *t == "object" {
+                        return None;
+                    }
+                    ty = Some(match (ty.as_deref(), *t) {
+                        (None, t) => t.to_string(),
+                        (Some(a), b) if a == b => b.to_string(),
+                        (Some("integer"), "number") | (Some("number"), "integer") => {
+                            "integer".to_string()
+                        }
+                        _ => return None,
+                    });
+                }
+                _ => return None,
             }
         }
-        merged.insert("type".into(), Value::String(ty));
-        Some(Value::Object(merged))
+        let ty = ty?;
+        // The values every schema allows.
+        let mut values: Option<Vec<Value>> = None;
+        for schema in &schemas {
+            let allowed: Option<Vec<Value>> = match (schema.get("enum"), schema.get("const")) {
+                (Some(Value::Array(e)), Some(c)) => {
+                    Some(e.iter().filter(|v| *v == c).cloned().collect())
+                }
+                (_, Some(c)) => Some(vec![c.clone()]),
+                (Some(Value::Array(e)), None) => Some(e.clone()),
+                _ => None,
+            };
+            if let Some(allowed) = allowed {
+                values = Some(match values {
+                    None => allowed,
+                    Some(previous) => previous
+                        .into_iter()
+                        .filter(|v| allowed.contains(v))
+                        .collect(),
+                });
+            }
+        }
+        // No value fits every member: left to the struct path, which reports nothing fits
+        // poorly but doesn't widen it to any JSON.
+        if values.as_ref().is_some_and(Vec::is_empty) {
+            return None;
+        }
+        // The `$ref`'s named type, when it is the merged type (not `number` for `integer`).
+        if let (Some(target), None) = (&first_ref, &values)
+            && followed_type(self, &serde_json::json!({ "$ref": format!("#{target}") }))
+                .as_ref()
+                .and_then(Value::as_str)
+                == Some(ty.as_str())
+        {
+            return Some(ScalarAllOf::Ref(target.clone(), nullable));
+        }
+        let mut merged = serde_json::Map::new();
+        // `null` as a type, which every version reads.
+        let ty = Value::String(ty);
+        merged.insert(
+            "type".into(),
+            if nullable {
+                Value::Array(vec![ty, Value::String("null".into())])
+            } else {
+                ty
+            },
+        );
+        if let Some(values) = values {
+            merged.insert("enum".into(), Value::Array(values));
+        }
+        // A typed format (`--format-types`) would skip length and pattern rules: kept only
+        // without them.
+        let text_rules = schemas.iter().any(|s| {
+            ["minLength", "maxLength", "pattern"]
+                .iter()
+                .any(|k| s.contains_key(*k))
+        });
+        for key in ["format", "items", "description", "readOnly", "writeOnly"] {
+            if key == "format" && text_rules {
+                continue;
+            }
+            if let Some(value) = schemas.iter().find_map(|s| s.get(key)) {
+                merged.insert(key.into(), value.clone());
+            }
+        }
+        Some(ScalarAllOf::Inline(Value::Object(merged), nullable))
     }
 
     fn lower_kind(&mut self, s: &Value, ptr: &str, name: &str, dir: Dir) -> ModelKind {
@@ -358,8 +417,15 @@ impl<'a> Lowerer<'a> {
         }
         // `allOf` refining a value that isn't an object (a string `$ref` with a `maxLength`,
         // an array with `maxItems`): one schema with every member's rules.
-        if let Some(merged) = self.scalar_all_of(s) {
-            return self.lower_kind(&merged, ptr, name, dir);
+        match self.scalar_all_of(s) {
+            Some(ScalarAllOf::Ref(target, _)) => {
+                return ModelKind::Alias(Ty::Named(self.model_for(&target, dir)));
+            }
+            // Its `null` applies where it is used, as a component's does.
+            Some(ScalarAllOf::Inline(merged, _)) => {
+                return self.lower_kind(&strip_null(&merged).0, ptr, name, dir);
+            }
+            None => {}
         }
         let tag = s
             .pointer("/discriminator/propertyName")
@@ -909,6 +975,11 @@ impl<'a> Lowerer<'a> {
                 if depth < 8 && self.oneof_rejects_null_at(&original, depth + 1) {
                     return false;
                 }
+                if let Some(ScalarAllOf::Ref(_, null) | ScalarAllOf::Inline(_, null)) =
+                    self.scalar_all_of(&original)
+                {
+                    return null;
+                }
                 let (target, nullable) = strip_null(&original);
                 nullable || self.ref_nullable(&target, depth + 1)
             }
@@ -1038,6 +1109,12 @@ impl<'a> Lowerer<'a> {
         dir: Dir,
     ) -> (Ty, bool, Constraints) {
         let (s, mut nullable) = strip_null(schema);
+        // An `allOf` refining a value allows `null` only if every member does.
+        if let Some(ScalarAllOf::Ref(_, null) | ScalarAllOf::Inline(_, null)) =
+            self.scalar_all_of(schema)
+        {
+            nullable = null;
+        }
         let mut null_rejected = false;
         // `null` that two `oneOf` members accept, a `$ref`'d one included, matches both: the
         // `oneOf` rejects it.
@@ -1056,9 +1133,12 @@ impl<'a> Lowerer<'a> {
             // (Its constraints were merged in by `full_constraints`.)
             // (Unless a `oneOf` around it rejects `null`, matched by two of its members.)
             let target_schema = self.resolve(&target).clone();
-            nullable |= !null_rejected
-                && strip_null(&target_schema).1
-                && !self.oneof_rejects_null(&target_schema);
+            // (An `allOf` refining a value allows it only if every member does.)
+            let target_null = match self.scalar_all_of(&target_schema) {
+                Some(ScalarAllOf::Ref(_, null) | ScalarAllOf::Inline(_, null)) => null,
+                None => strip_null(&target_schema).1,
+            };
+            nullable |= !null_rejected && target_null && !self.oneof_rejects_null(&target_schema);
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,
@@ -1088,9 +1168,32 @@ impl<'a> Lowerer<'a> {
     /// those of its array items or map values. `visiting` holds the `$ref`s being followed,
     /// so recursive schemas end instead of looping; any depth of plain nesting is followed.
     pub fn full_constraints(&self, s: &Value, visiting: &mut Vec<String>) -> Constraints {
-        // An `allOf` refining a non-object value: its members' rules, merged.
-        if let Some(merged) = self.scalar_all_of(s) {
-            return self.full_constraints(&merged, visiting);
+        // An `allOf` refining a non-object value: its own rules and every member's.
+        if self.scalar_all_of(s).is_some() {
+            let mut c = constraints(s);
+            // A member without a type (`{maxItems: 3, items: ...}`) is read as the type the
+            // others give, so its `items` count.
+            let members: Vec<Value> = s["allOf"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
+            let ty = s
+                .get("type")
+                .cloned()
+                .or_else(|| members.iter().find_map(|m| followed_type(self, m)));
+            for member in &members {
+                let mut member = member.clone();
+                if let (Some(object), Some(ty)) = (member.as_object_mut(), &ty)
+                    && !object.contains_key("type")
+                    && !object.contains_key("$ref")
+                {
+                    object.insert("type".into(), ty.clone());
+                }
+                c.merge(self.full_constraints(&member, visiting));
+            }
+            return c;
         }
         let mut c = constraints(s);
         // `allOf: [{$ref, ...}]`: the member's own keywords (`items`, ...) apply too, with its
@@ -1793,4 +1896,27 @@ pub fn constraints(s: &Value) -> Constraints {
         });
     }
     c
+}
+
+/// What `Lowerer::scalar_all_of` makes of an `allOf` refining a non-object value.
+enum ScalarAllOf {
+    /// The named type of its first `$ref` member; whether every member allows `null`.
+    Ref(String, bool),
+    /// One schema of the type the members agree on; whether every member allows `null`.
+    Inline(Value, bool),
+}
+
+/// The `type` of a schema, its `$ref`s followed.
+fn followed_type(lowerer: &Lowerer<'_>, schema: &Value) -> Option<Value> {
+    let mut schema = schema;
+    for _ in 0..8 {
+        match get_ref(schema)
+            .and_then(ref_pointer)
+            .and_then(|t| lowerer.doc.pointer(t))
+        {
+            Some(next) => schema = next,
+            None => break,
+        }
+    }
+    schema.get("type").cloned()
 }

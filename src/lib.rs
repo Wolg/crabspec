@@ -1236,7 +1236,7 @@ components:
     #[test]
     fn scalar_all_of_merges_into_one_type() {
         let yaml = r#"
-openapi: 3.0.3
+openapi: 3.1.0
 info: {title: t, version: '1'}
 paths: {}
 components:
@@ -1247,24 +1247,62 @@ components:
         - $ref: '#/components/schemas/Name'
         - maxLength: 10
     Count:
-      allOf: [{type: integer, minimum: 0}, {type: number, minimum: 1, maximum: 9}]
+      allOf: [{type: integer, minimum: 0, exclusiveMinimum: 0, multipleOf: 2}, {type: number, minimum: 1, maximum: 9, multipleOf: 3}]
     Tags:
       allOf:
         - {type: array, items: {type: string}, uniqueItems: true}
         - {maxItems: 3, items: {type: string, maxLength: 2}}
+    Maybe:
+      allOf: [{type: [string, 'null']}, {maxLength: 5}]
+    Choice:
+      allOf: [{type: string, enum: [a, b, c]}, {enum: [b, c, d]}, {const: c}]
     Mixed:
       allOf: [{type: string}, {type: integer}]
+    Node:
+      type: array
+      items: {allOf: [{$ref: '#/components/schemas/Node'}]}
+    Loose:
+      allOf: [{type: object, additionalProperties: {type: string}}, {additionalProperties: {type: integer}}]
+    Num: {type: number}
+    Whole:
+      allOf: [{$ref: '#/components/schemas/Num'}, {type: integer}]
+    ItemsEnum:
+      allOf: [{type: array, items: {type: string}}, {items: {type: string, enum: [a]}}]
+    UsesMaybe:
+      type: object
+      properties:
+        m: {$ref: '#/components/schemas/Maybe'}
 "#;
-        let api = super::lower(&super::spec::load(yaml).unwrap());
+        let doc = super::spec::load(yaml).unwrap();
+        let api = super::lower(&doc);
         let alias = |name: &str| match &api.models[name].kind {
             ModelKind::Alias(ty) => Some(ty.clone()),
             _ => None,
         };
-        assert_eq!(alias("Short"), Some(Ty::String));
+        assert_eq!(alias("Short"), Some(Ty::Named("Name".into())));
         assert_eq!(alias("Count"), Some(Ty::I64));
         assert!(matches!(alias("Tags"), Some(Ty::Vec(_))));
+        assert_eq!(alias("Maybe"), Some(Ty::String));
+        let mut nullable_lowerer = super::lower::Lowerer::new(&doc);
+        let (_, nullable, _) = nullable_lowerer.ty_of(
+            &doc["components"]["schemas"]["Maybe"],
+            "/components/schemas/Maybe",
+            "Maybe",
+            super::lower::Dir::Read,
+        );
+        assert!(nullable, "every member allows null");
+        // Only `c` is in every member's values.
+        assert!(
+            matches!(&api.models["Choice"].kind, ModelKind::Const { .. }),
+            "{:?}",
+            api.models["Choice"].kind
+        );
         assert_eq!(alias("Mixed"), None, "types that disagree aren't merged");
-        let doc = super::spec::load(yaml).unwrap();
+        assert_eq!(
+            alias("Whole"),
+            Some(Ty::I64),
+            "an integer refining a number isn't the number's type"
+        );
         let lowerer = super::lower::Lowerer::new(&doc);
         let c = |name: &str| {
             lowerer.full_constraints(&doc["components"]["schemas"][name], &mut Vec::new())
@@ -1272,17 +1310,34 @@ components:
         let short = c("Short");
         assert_eq!((short.min_length, short.max_length), (Some(1), Some(10)));
         let count = c("Count");
-        assert_eq!((count.minimum, count.maximum), (Some(1.0), Some(9.0)));
+        assert_eq!(
+            (count.minimum, count.maximum, count.multiple_of.len()),
+            (Some(1.0), Some(9.0), 2)
+        );
         let tags = c("Tags");
-        assert_eq!((tags.max_items, tags.unique_items), (Some(3), true));
+        assert_eq!(
+            (
+                tags.max_items,
+                tags.unique_items,
+                tags.items.map(|i| i.max_length)
+            ),
+            (Some(3), true, Some(Some(2)))
+        );
         let codes = codes(yaml);
         assert_eq!(
             codes
                 .iter()
                 .filter(|(c, _)| *c == "keyword-collision")
                 .count(),
-            1,
+            2,
             "{codes:?}"
+        );
+        let ModelKind::Struct { fields, .. } = &api.models["UsesMaybe"].kind else {
+            panic!()
+        };
+        assert!(
+            fields.iter().any(|f| f.nullable),
+            "a `$ref` to it allows null: {fields:?}"
         );
     }
 

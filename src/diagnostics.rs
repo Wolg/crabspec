@@ -552,10 +552,7 @@ fn collisions(
         }
         None
     };
-    let is_null = |v: &Value| {
-        v.get("type").and_then(Value::as_str) == Some("null")
-            && v.as_object().is_some_and(|m| m.len() == 1)
-    };
+    let is_null = crate::spec::is_null_schema;
     let mut report = |keyword: &str, kept: String, dropped: String| {
         out.push(
             Diagnostic::new(
@@ -596,25 +593,89 @@ fn collisions(
         }
     }
     if let Some(Value::Array(members)) = map.get("allOf") {
-        for keyword in ["items", "additionalProperties", "pattern"] {
-            let defined: Vec<(usize, Value)> = members
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| Some((i, local(m)?.get(keyword)?.clone())))
-                .collect();
-            if let Some((first, first_value)) = defined.first() {
-                for (i, value) in defined.iter().skip(1) {
-                    if value != first_value {
-                        report(
-                            keyword,
-                            format!("#{ptr}/allOf/{first}"),
-                            format!("#{ptr}/allOf/{i}"),
-                        );
-                    }
+        // Arrays: item rules that aren't bounds (a type, `enum`, `const`, a format, a `$ref`)
+        // aren't merged, so differing ones are reported.
+        let typed = |v: &Value| {
+            [
+                "type",
+                "enum",
+                "const",
+                "format",
+                "$ref",
+                "properties",
+                "items",
+            ]
+            .iter()
+            .any(|k| v.get(*k).is_some())
+        };
+        let items: Vec<(String, Value)> = map
+            .get("items")
+            .map(|v| (format!("#{ptr}/items"), v.clone()))
+            .into_iter()
+            .chain(members.iter().enumerate().filter_map(|(i, m)| {
+                Some((
+                    format!("#{ptr}/allOf/{i}/items"),
+                    local(m)?.get("items")?.clone(),
+                ))
+            }))
+            .collect();
+        if let Some((first, first_value)) = items.first() {
+            for (at, value) in items.iter().skip(1) {
+                if value != first_value
+                    && typed(value)
+                    && typed(first_value)
+                    && strip_bounds(value) != strip_bounds(first_value)
+                {
+                    report("items", first.clone(), at.clone());
+                }
+            }
+        }
+        // Objects: their `additionalProperties`, from the schema itself or its members.
+        // (A string, number or array refined by `allOf` merges its members' rules.)
+        let keyword = "additionalProperties";
+        let mut defined: Vec<(String, Value)> = map
+            .get(keyword)
+            .map(|v| (format!("#{ptr}/{keyword}"), v.clone()))
+            .into_iter()
+            .collect();
+        defined.extend(members.iter().enumerate().filter_map(|(i, m)| {
+            Some((
+                format!("#{ptr}/allOf/{i}/{keyword}"),
+                local(m)?.get(keyword)?.clone(),
+            ))
+        }));
+        if let Some((first, first_value)) = defined.first() {
+            for (at, value) in defined.iter().skip(1) {
+                if value != first_value {
+                    report(keyword, first.clone(), at.clone());
                 }
             }
         }
     }
+}
+
+/// A schema without the bounds that merge (lengths, counts, numbers, patterns).
+fn strip_bounds(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Value::Object(map) = &mut schema {
+        for key in [
+            "minLength",
+            "maxLength",
+            "pattern",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "exclusiveMaximum",
+            "multipleOf",
+            "minItems",
+            "maxItems",
+            "uniqueItems",
+            "description",
+        ] {
+            map.remove(key);
+        }
+    }
+    schema
 }
 
 /// Reports a `$ref` (found at `ptr`, pointing to `reference`) that can't be followed.

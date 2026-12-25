@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-25
 
-This will be a minor release: an `allOf` refining a non-object type changes type, from an empty struct to that type.
+This is a minor release: an `allOf` refining a non-object type changes type, from an empty struct to that type.
 
 ### Fixed
-- An `allOf` that refines a string, a number or an array (`allOf: [{$ref: '#/components/schemas/Name'}, {maxLength: 10}]`, `allOf: [{type: integer}, {minimum: 1}]`) was generated as an empty struct, which rejected every value. It is now that type, with every member's rules: the type they agree on, and the stricter of each bound.
+- An `allOf` that refines a string, a number or an array (`allOf: [{$ref: '#/components/schemas/Name'}, {maxLength: 10}]`, `allOf: [{type: integer}, {minimum: 1}]`) was generated as an empty struct, which rejected every value. It is now that type with every member's rules: the named type of a `$ref` member (or else the type the members agree on, `null` only if all allow it, the `enum` values all allow), every member's bounds, patterns, `multipleOf`s and item rules.
 
 ### Added
-- `keyword-collision`: `items`, `additionalProperties` or `pattern` defined differently by two `allOf` members (or by a single `anyOf`/`oneOf` member and the schema around it) is reported, since crabspec keeps only one of them.
+- `keyword-collision`: `additionalProperties` defined differently by an object's `allOf` members (or the object itself), or `items`/`additionalProperties` by a single `anyOf`/`oneOf` member and the schema around it, is reported, since crabspec keeps only one of them.
 
 ## 0.10.0 — 2026-12-25
 
