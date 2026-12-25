@@ -52,7 +52,7 @@ jobs:
         run: php artisan scramble:export --path=../openapi.laravel.json
       - name: Install Hurl
         run: |
-          curl -sSL https://github.com/Orange-OpenSource/hurl/releases/download/7.0.0/hurl_7.0.0_amd64.deb -o /tmp/hurl.deb
+          curl -sSL https://github.com/Orange-OpenSource/hurl/releases/download/8.1.0/hurl_8.1.0_amd64.deb -o /tmp/hurl.deb
           sudo apt-get install -y /tmp/hurl.deb
       - name: RealWorld suite against Laravel
         run: |
