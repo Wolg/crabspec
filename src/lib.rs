@@ -250,6 +250,12 @@ fn drop_unsupported_constraints(api: &mut ir::Api) {
             check(&mut rule.constraints, &format!("{place} not"), dropped);
             rule.constraints == before
         });
+        // Dropping part of a `contains` would count more items: drop all of it.
+        c.contains.retain_mut(|rule| {
+            let before = rule.constraints.clone();
+            check(&mut rule.constraints, &format!("{place} contains"), dropped);
+            rule.constraints == before
+        });
         if let Some(items) = &mut c.items {
             check(items, &format!("{place}[]"), dropped);
         }
@@ -371,6 +377,19 @@ fn drop_unchecked_nots(api: &mut ir::Api) {
             c.keys = None;
             out.push(format!("`propertyNames` in {place}"));
         }
+        // `contains` counts a `Vec`'s items whose type `not` checks too.
+        fn countable(ty: &Ty, models: &ir::Models) -> bool {
+            match emit_models::resolve(ty, models) {
+                Ty::Vec(item) => checked(item, models),
+                Ty::Nullable(inner) => countable(inner, models),
+                _ => false,
+            }
+        }
+        let countable = countable(ty, models);
+        if !c.contains.is_empty() && !countable {
+            c.contains.clear();
+            out.push(format!("`contains` in {place}"));
+        }
         match emit_models::resolve(ty, models) {
             Ty::Nullable(inner) => fix(inner, c, models, place, out),
             Ty::Vec(inner) | Ty::Map(inner) => {
@@ -390,6 +409,10 @@ fn drop_unchecked_nots(api: &mut ir::Api) {
         if !c.not.is_empty() {
             c.not.clear();
             out.push(format!("`not` in {place}"));
+        }
+        if !c.contains.is_empty() {
+            c.contains.clear();
+            out.push(format!("`contains` in {place}"));
         }
         if c.keys.take().is_some() {
             out.push(format!("`propertyNames` in {place}"));
@@ -571,6 +594,7 @@ fn uses_patterns(api: &ir::Api) -> bool {
             || c.items.as_deref().is_some_and(any)
             || c.keys.as_deref().is_some_and(any)
             || c.not.iter().any(|rule| any(&rule.constraints))
+            || c.contains.iter().any(|rule| any(&rule.constraints))
     }
     emit_models::all_constraints(api).into_iter().any(any)
 }

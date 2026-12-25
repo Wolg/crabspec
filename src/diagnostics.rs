@@ -396,6 +396,11 @@ fn enforced_object_keyword(schema: &serde_json::Map<String, Value>, key: &str) -
         "dependentRequired" => !union && structure,
         // Lowering sees the schema with `null` stripped (`type: [string]` becomes `string`;
         // a nullable schema loses its `not`).
+        "contains" | "minContains" | "maxContains" => {
+            // `null` isn't an array, so a nullable one is checked when present.
+            let (stripped, _) = crate::spec::strip_null(&Value::Object(schema.clone()));
+            crate::lower::checkable_contains(&stripped).is_some()
+        }
         "not" => {
             // (A `not` there can be one hoisted from a `oneOf` member, not this one.)
             let (stripped, nullable) = crate::spec::strip_null(&Value::Object(schema.clone()));

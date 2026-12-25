@@ -230,6 +230,20 @@ pub struct Constraints {
     /// `not` schemas made only of keywords crabspec checks: a value that passes all of one's
     /// checks is rejected.
     pub not: Vec<NotRule>,
+    /// `contains` (with `minContains`/`maxContains`) on an array, made only of keywords
+    /// crabspec checks: how many items must pass its checks.
+    pub contains: Vec<ContainsRule>,
+}
+
+/// An array's `contains`: items that pass `constraints` are counted, and the count must be
+/// at least `min` (default 1) and at most `max`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainsRule {
+    pub constraints: Constraints,
+    pub min: u64,
+    pub max: Option<u64>,
+    /// The `contains` schema, for messages.
+    pub shown: String,
 }
 
 /// A `not` schema: its checks, and the schema as written, for the error message.
@@ -431,6 +445,11 @@ impl Constraints {
         for rule in other.not {
             if !self.not.contains(&rule) {
                 self.not.push(rule);
+            }
+        }
+        for rule in other.contains {
+            if !self.contains.contains(&rule) {
+                self.contains.push(rule);
             }
         }
         self.keys = match (self.keys.take(), other.keys) {

@@ -755,6 +755,21 @@ fn not_rejects_what_its_schema_accepts() {
 }
 
 #[test]
+fn contains_counts_the_matching_items() {
+    assert!(body::<ContainsRules>(r#"{"codes": ["a", "xb"], "scores": [1, 10, 20]}"#).is_ok());
+    assert!(body::<ContainsRules>(r#"{"scores": [10, 11, 12]}"#).is_ok());
+    let (_, path, message) = rejected::<ContainsRules>(r#"{"codes": ["a", "b"]}"#);
+    assert_eq!(path, "body.codes");
+    assert!(message.contains("at least 1"), "{message}");
+    assert_eq!(rejected::<ContainsRules>(r#"{"scores": [10, 1]}"#).1, "body.scores");
+    assert_eq!(rejected::<ContainsRules>(r#"{"scores": [10, 11, 12, 13]}"#).1, "body.scores");
+    // `minContains: 0`, nullable: at most one short item, `null` fine.
+    assert!(body::<ContainsRules>(r#"{"optional": null}"#).is_ok());
+    assert!(body::<ContainsRules>(r#"{"optional": ["long", "a"]}"#).is_ok());
+    assert_eq!(rejected::<ContainsRules>(r#"{"optional": ["a", "b"]}"#).1, "body.optional");
+}
+
+#[test]
 fn binary_text_with_a_length_is_checked() {
     assert!(body::<BinaryText>(r#"{"b": "abc"}"#).is_ok());
     assert_eq!(rejected::<BinaryText>(r#"{"b": "abcd"}"#).1, "body.b");

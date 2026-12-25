@@ -224,6 +224,9 @@ fn patterns_module(api: &Api) -> TokenStream {
         for rule in &c.not {
             collect(&rule.constraints, seen);
         }
+        for rule in &c.contains {
+            collect(&rule.constraints, seen);
+        }
     }
     let mut seen = std::collections::BTreeSet::new();
     for c in all_constraints(api) {
@@ -1010,11 +1013,13 @@ pub fn constraint_checks(
     patterns: &TokenStream,
 ) -> TokenStream {
     // A nullable value's `not` applies to the value inside, checked by the recursion.
-    if c.not.is_empty() || matches!(resolve(ty, models), Ty::Nullable(_)) {
+    if (c.not.is_empty() && c.contains.is_empty()) || matches!(resolve(ty, models), Ty::Nullable(_))
+    {
         return value_checks(ty, c, models, errors, patterns);
     }
     let rest = Constraints {
         not: Vec::new(),
+        contains: Vec::new(),
         ..c.clone()
     };
     let checks = value_checks(ty, &rest, models, errors, patterns);
@@ -1042,7 +1047,45 @@ pub fn constraint_checks(
             }
         }
     });
-    quote!(#checks #(#nots)*)
+    // `contains`: the items that pass its checks are counted.
+    let containses = c.contains.iter().map(|rule| {
+        let Ty::Vec(item) = resolve(ty, models) else {
+            return quote!();
+        };
+        let inner = quote!(__contains_errors);
+        let checks = constraint_checks(item, &rule.constraints, models, &inner, patterns);
+        let min = rule.min;
+        let max = match rule.max {
+            Some(max) => quote!(Some(#max)),
+            None => quote!(None::<u64>),
+        };
+        let shown = &rule.shown;
+        // `minContains: 0`: no lower bound to compare.
+        let below = if min == 0 { quote!(false) } else { quote!(__count < #min) };
+        let count = if checks.is_empty() {
+            quote!(v.len() as u64)
+        } else {
+            quote!(v.iter().filter(|__item| {
+                let v = *__item;
+                let mut __matched: Vec<rt::ValidationError> = Vec::new();
+                {
+                    let __contains_errors = &mut __matched;
+                    #checks
+                }
+                __matched.is_empty()
+            }).count() as u64)
+        };
+        quote! {
+            {
+                let __count: u64 = #count;
+                let __max: Option<u64> = #max;
+                if #below || __max.is_some_and(|m| __count > m) {
+                    #errors.push(rt::ValidationError::new(&p, rt::ErrorCode::Invalid, format!("must contain {} item(s) matching `{}`, found {__count}", match __max { Some(m) if m == #min => format!("exactly {m}"), Some(m) => format!("{}..={m}", #min), None => format!("at least {}", #min) }, #shown)));
+                }
+            }
+        }
+    });
+    quote!(#checks #(#nots)* #(#containses)*)
 }
 
 /// `constraint_checks` without `not`.

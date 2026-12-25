@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 — 2026-12-25
+
+This is a minor release: servers reject arrays that the newly enforced `contains` forbids.
+
+### Added
+- `contains` (with `minContains`/`maxContains`) on an array of plain strings, integers or arrays is enforced when its schema uses only bounds, lengths, `pattern`, `multipleOf` or item counts, as `not` is: the items that pass it are counted (`422` with the count otherwise). Other `contains` schemas are still reported.
+
 ## 0.12.0 — 2026-12-25
 
 This is a minor release: servers enforce rules they dropped before, so they reject input they accepted.

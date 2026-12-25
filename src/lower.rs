@@ -1386,7 +1386,7 @@ impl<'a> Lowerer<'a> {
             self.warn_once(crate::diagnostics::Diagnostic::new(
                 "unsupported-keyword",
                 crate::diagnostics::Impact::IgnoredConstraint,
-                "schema keywords `not` and `propertyNames` in the `items` or `additionalProperties` beside a `$ref` are not enforced (the `$ref`'d schema decides the type)",
+                "schema keywords `not`, `propertyNames` and `contains` in the `items` or `additionalProperties` beside a `$ref` are not enforced (the `$ref`'d schema decides the type)",
             ));
         }
         self.fix_tag_fields();
@@ -1683,8 +1683,9 @@ fn read_by_constraints(key: &str, value: &Value) -> bool {
 
 /// Clears `not` and `keys` (`propertyNames`) at every depth; whether there were any.
 fn strip_rules(c: &mut Constraints) -> bool {
-    let mut any = !c.not.is_empty() || c.keys.is_some();
+    let mut any = !c.not.is_empty() || c.keys.is_some() || !c.contains.is_empty();
     c.not.clear();
+    c.contains.clear();
     c.keys = None;
     if let Some(items) = c.items.as_deref_mut() {
         any |= strip_rules(items);
@@ -1697,7 +1698,10 @@ fn strip_rules(c: &mut Constraints) -> bool {
 fn rules_in_elements(s: &Value) -> bool {
     ["items", "additionalProperties"].iter().any(|k| {
         s.get(*k).is_some_and(|e| {
-            e.get("not").is_some() || e.get("propertyNames").is_some() || rules_in_elements(e)
+            e.get("not").is_some()
+                || e.get("propertyNames").is_some()
+                || e.get("contains").is_some()
+                || rules_in_elements(e)
         })
     })
 }
@@ -1740,6 +1744,43 @@ const NOT_KEYWORDS: &[&str] = &[
 /// A schema's `not`, when crabspec checks it: the schema itself is a plain `string` (without
 /// a `format`, which may make it another Rust type), `integer` or `array`, and the
 /// `not` uses only `NOT_KEYWORDS`, at least one of them.
+/// An array's `contains` (and `minContains`/`maxContains`), when crabspec checks it: the
+/// array's items are a plain string, integer or array (as for `not`), and `contains` uses
+/// only the keywords `not` may.
+pub fn checkable_contains(schema: &Value) -> Option<ContainsRule> {
+    // (`null` isn't an array: a nullable one is checked when present.)
+    if schema.get("type").and_then(Value::as_str) != Some("array") {
+        return None;
+    }
+    let contains = schema.get("contains")?;
+    let items = schema.get("items").filter(|i| i.get("$ref").is_none())?;
+    if !checkable_not_for(items, contains) {
+        return None;
+    }
+    // `2.0` is an integer too; a count that isn't one leaves the rule unchecked.
+    let count = |key: &str| -> Result<Option<u64>, ()> {
+        match schema.get(key) {
+            None => Ok(None),
+            Some(v) => match (v.as_u64(), v.as_f64()) {
+                (Some(n), _) => Ok(Some(n)),
+                (None, Some(f)) if f >= 0.0 && f.fract() == 0.0 && f < 9.0e15 => Ok(Some(f as u64)),
+                _ => Err(()),
+            },
+        }
+    };
+    let (min, max) = (count("minContains").ok()?, count("maxContains").ok()?);
+    let mut shown = contains.clone();
+    if let Value::Object(map) = &mut shown {
+        map.retain(|k, _| NOT_KEYWORDS.contains(&k.as_str()));
+    }
+    Some(ContainsRule {
+        constraints: constraints(contains),
+        min: min.unwrap_or(1),
+        max,
+        shown: serde_json::to_string(&shown).unwrap_or_default(),
+    })
+}
+
 pub fn checkable_not(schema: &Value) -> Option<&Value> {
     let not = schema.get("not")?;
     checkable_not_for(schema, not).then_some(not)
@@ -1869,6 +1910,7 @@ pub fn constraints(s: &Value) -> Constraints {
         items: None,
         keys: None,
         not: Vec::new(),
+        contains: Vec::new(),
     };
     if let Some(names) = checkable_property_names_on(s) {
         let keys = constraints(names);
@@ -1885,6 +1927,9 @@ pub fn constraints(s: &Value) -> Constraints {
             constraints: constraints(not),
             shown: serde_json::to_string(&shown).unwrap_or_default(),
         });
+    }
+    if let Some(rule) = checkable_contains(s) {
+        c.contains.push(rule);
     }
     if str_field(s, "type").is_none_or(|t| t == "string") {
         c.patterns = str_field(s, "pattern")
