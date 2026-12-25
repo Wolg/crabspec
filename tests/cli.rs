@@ -1699,3 +1699,72 @@ fn new_starts_a_crate_once() {
     assert_eq!(cargo.matches("tokio = ").count(), 1, "{cargo}");
     assert!(cargo.contains(r#"tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "io-util", "rt"] }"#), "{cargo}");
 }
+
+/// `--overlay` patches the spec before generating, is recorded in `crabspec.json`, and is
+/// applied again by manifest-driven regeneration and `--check`.
+#[test]
+fn overlays_patch_the_spec_and_are_recorded() {
+    let dir = scratch("overlay");
+    std::fs::copy(SPEC, dir.join("spec.yaml")).unwrap();
+    let overlay = "overlay: 1.0.0\ninfo: {title: patch, version: '1'}\nactions:\n  - target: \"$.paths['/health'].get\"\n    update:\n      parameters:\n        - {name: page_hint, in: query, schema: {type: integer}}\n  - target: \"$.paths['/nowhere']\"\n    update: {x-a: 1}\n";
+    std::fs::write(dir.join("fix.yaml"), overlay).unwrap();
+    let output = crabspec(
+        &dir,
+        &[
+            "generate",
+            "spec.yaml",
+            "-o",
+            "api",
+            "--module",
+            "--overlay",
+            "fix.yaml",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("overlay-target-unmatched")
+            || stderr(&output).contains("matches nothing"),
+        "{}",
+        stderr(&output)
+    );
+    let server = std::fs::read_to_string(dir.join("api/server/mod.rs")).unwrap()
+        + &std::fs::read_dir(dir.join("api/server"))
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect::<String>();
+    assert!(
+        server.contains("page_hint"),
+        "the overlay's parameter is generated"
+    );
+    let manifest = std::fs::read_to_string(dir.join("api/crabspec.json")).unwrap();
+    assert!(
+        manifest.contains("\"overlays\": [\n      \"../fix.yaml\"\n    ]"),
+        "{manifest}"
+    );
+
+    let agents = std::fs::read_to_string(dir.join("api/AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("--overlay"),
+        "the regeneration command keeps the overlay: {agents}"
+    );
+    // `operations` reads the patched spec too.
+    let ops = crabspec(&dir, &["operations", "api", "--format", "json"]);
+    assert!(ops.status.success(), "{}", stderr(&ops));
+
+    // The manifest replays it: up to date, until the overlay changes.
+    let check = crabspec(&dir, &["generate", "-o", "api", "--check"]);
+    assert!(check.status.success(), "{}", stderr(&check));
+    std::fs::write(
+        dir.join("fix.yaml"),
+        overlay.replace("page_hint", "page_size"),
+    )
+    .unwrap();
+    let stale = crabspec(&dir, &["generate", "-o", "api", "--check"]);
+    assert!(
+        !stale.status.success(),
+        "a changed overlay makes the output stale"
+    );
+    // An `--overlay` beside the manifest's options would contradict them.
+    let both = crabspec(&dir, &["generate", "-o", "api", "--overlay", "fix.yaml"]);
+    assert!(!both.status.success());
+}

@@ -1,6 +1,6 @@
 [package]
 name = "crabspec"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2024"
 description = "Generate Axum servers and reqwest clients from OpenAPI 3.0/3.1, Swagger 2.0 and TypeSpec: routing, typed requests and responses, validation"
 rust-version = "1.89"
@@ -35,6 +35,7 @@ quote = "1.0.47"
 regex = "1.13.2"
 serde-saphyr = "2.2.0"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json_path = "0.7"
 syn = { version = "3.0.10", features = ["full"] }
 
 [dev-dependencies]

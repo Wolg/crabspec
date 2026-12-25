@@ -172,6 +172,14 @@ pub const CODES: &[CodeInfo] = &[
         example: "Pet:\n  oneOf:\n    - $ref: '#/components/schemas/Cat'\n    - $ref: '#/components/schemas/Dog'\n  discriminator: {propertyName: kind}",
     },
     CodeInfo {
+        code: "overlay-target-unmatched",
+        impacts: OTHER,
+        title: "An overlay action whose target matches nothing",
+        cause: "The action's JSONPath selects no node of the spec, so it changes nothing: the spec may have moved on (a renamed path or schema), or the path is mistyped.",
+        fix: "Point `target` at a node the spec has (`$.paths['/articles'].get`), or remove the action.",
+        example: "overlay: 1.0.0\ninfo: {title: fixes, version: '1'}\nactions:\n  - target: \"$.paths['/articles'].get.parameters\"\n    update: {name: tag, in: query, schema: {type: string}}",
+    },
+    CodeInfo {
         code: "parameter-default-unused",
         impacts: OTHER,
         title: "A parameter's `default` is not used",

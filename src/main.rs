@@ -253,6 +253,12 @@ struct GenerateArgs {
     /// `reqwest`, `http` and `bytes` instead.
     #[arg(long, conflicts_with = "client")]
     client_only: bool,
+    /// An OpenAPI Overlay 1.0 file to apply to the spec before generating (repeatable, in
+    /// order): patches for a spec you can't edit, such as a vendor's or one Scramble
+    /// generates from a Laravel app. Recorded in `crabspec.json`, so regeneration and
+    /// `--check` apply it again.
+    #[arg(long, value_name = "FILE")]
+    overlay: Vec<PathBuf>,
     #[command(flatten)]
     select: SelectArgs,
     /// Fail (exit 3), writing nothing, if any diagnostic weakens the contract (an ignored
@@ -341,8 +347,19 @@ fn no_symlinks(base: &Path, out: &str) -> Res<()> {
 
 /// Loads a spec, following its `$ref`s to other local files, and says which files were read:
 /// `$ref`s can point anywhere on the machine, not only into the spec's directory.
-fn load_spec(path: &Path, format: Format, outcome: &mut Outcome) -> Res<crabspec::Spec> {
-    let spec = crabspec::Spec::load(path).or_invalid()?;
+fn load_spec(
+    path: &Path,
+    overlays: &[PathBuf],
+    format: Format,
+    outcome: &mut Outcome,
+) -> Res<crabspec::Spec> {
+    let mut spec = crabspec::Spec::load(path).or_invalid()?;
+    for overlay in overlays {
+        let text = std::fs::read_to_string(overlay)
+            .map_err(|e| invalid(format!("reading {}: {e}", overlay.display())))?;
+        spec.apply_overlay(&text, &paths::shown(overlay))
+            .or_invalid()?;
+    }
     let files = spec.files();
     if !files.is_empty() {
         if format == Format::Human {
@@ -417,7 +434,7 @@ fn handlers(
             )));
         }
     };
-    let mut spec = load_spec(&spec, format, &mut outcome)?;
+    let mut spec = load_spec(&spec, &[], format, &mut outcome)?;
     let left_out = select_spec(&mut spec, &select.selection())?;
     manifest.forget_operations(|id| left_out.contains(id));
     let outputs = crabspec::handlers_spec(&spec, &manifest).or_invalid()?;
@@ -540,6 +557,8 @@ struct Settings {
     client: bool,
     client_only: bool,
     selection: crabspec::Selection,
+    /// Overlay files, as paths to read.
+    overlays: Vec<PathBuf>,
 }
 
 /// Flags given with a `crabspec.json`-driven run must agree with it.
@@ -553,6 +572,15 @@ fn manifest_conflicts(args: &GenerateArgs, recorded: &Recorded) -> Res<()> {
     }
     if args.client_only && !recorded.client_only {
         conflicts.push("--client-only".into());
+    }
+    if !args.overlay.is_empty() {
+        conflicts.push(
+            args.overlay
+                .iter()
+                .map(|o| format!("--overlay {}", shell_quote(&paths::shown(o))))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
     }
     let selection = args.select.selection();
     if !selection.is_empty() && selection != recorded.selection() {
@@ -571,7 +599,18 @@ fn manifest_conflicts(args: &GenerateArgs, recorded: &Recorded) -> Res<()> {
     if conflicts.is_empty() {
         return Ok(());
     }
-    let recorded_flags = recorded.flags();
+    // The recorded overlays too, as paths from here, so following the advice keeps them.
+    let recorded_flags = recorded.flags()
+        + &recorded
+            .overlays
+            .iter()
+            .map(|o| {
+                format!(
+                    " --overlay {}",
+                    shell_quote(&paths::shown(&args.out.join(o)))
+                )
+            })
+            .collect::<String>();
     let records = if recorded_flags.is_empty() {
         " no options".to_string()
     } else {
@@ -606,9 +645,19 @@ fn default_crate_name(out: &Path) -> String {
 
 /// The commands written into the generated AGENTS.md: relative to the project root, never
 /// absolute.
-fn agents_commands(out: &Path, spec: &Path, flags: &str, selected: bool) -> Option<String> {
+fn agents_commands(
+    out: &Path,
+    spec: &Path,
+    flags: &str,
+    overlays: &[PathBuf],
+    selected: bool,
+) -> Option<String> {
     let anchor = Anchor::for_dir(out);
     let out_arg = anchor.arg(out)?;
+    let mut flags = flags.to_string();
+    for overlay in overlays {
+        flags.push_str(&format!(" --overlay {}", anchor.arg(overlay)?));
+    }
     let mut lines = vec![
         format!("# Run {}.", anchor.description),
         format!("crabspec check {out_arg}  # exits 1 if the code is stale"),
@@ -654,6 +703,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                 client: args.client,
                 client_only: args.client_only,
                 selection: args.select.selection(),
+                overlays: args.overlay.clone(),
             },
             false,
         ),
@@ -670,6 +720,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                     client: recorded.client,
                     client_only: recorded.client_only,
                     selection: recorded.selection(),
+                    overlays: recorded.overlays.iter().map(|o| out.join(o)).collect(),
                 },
                 true,
             )
@@ -688,7 +739,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         .as_deref()
         .map(cli::baseline::Baseline::read)
         .transpose()?;
-    let mut loaded = load_spec(&spec_path, format, &mut outcome)?;
+    let mut loaded = load_spec(&spec_path, &settings.overlays, format, &mut outcome)?;
     loaded
         .select(&settings.selection)
         .map_err(|e| usage(format!("{e:#}")))?;
@@ -716,16 +767,30 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         tags: settings.selection.tags.clone(),
         operations: settings.selection.operations.clone(),
         webhooks: settings.selection.webhooks,
+        overlays: settings
+            .overlays
+            .iter()
+            .map(|o| {
+                paths::relative(&paths::resolve(&out), &paths::resolve(o))
+                    .map(|r| paths::slash(&r))
+                    .ok_or_else(|| invalid(format!("{} and {} have no common root, so the overlay can't be recorded relative to the output", o.display(), out.display())))
+            })
+            .collect::<Res<Vec<_>>>()?,
     };
     // For `next` hints: relative to the working directory, never absolute.
     let regenerate = if from_manifest {
         format!("crabspec generate -o {}", shell_quote(&paths::shown(&out)))
     } else {
         format!(
-            "crabspec generate {} -o {}{}",
+            "crabspec generate {} -o {}{}{}",
             shell_quote(&paths::shown(&spec_path)),
             shell_quote(&paths::shown(&out)),
-            recorded.flags()
+            recorded.flags(),
+            settings
+                .overlays
+                .iter()
+                .map(|o| format!(" --overlay {}", shell_quote(&paths::shown(o))))
+                .collect::<String>()
         )
     };
     let output = crabspec::generate_spec(
@@ -737,6 +802,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
                 &out,
                 &spec_path,
                 &recorded.flags(),
+                &settings.overlays,
                 !settings.selection.is_empty(),
             ),
             format_types: settings.format_types,
@@ -997,7 +1063,9 @@ fn scaffold(
     outcome.mode = Some(mode(false, dry_run));
     let given = select.selection();
     // A generated directory: its spec, and the operations it was generated with.
-    let (spec_path, selection) = if spec.is_dir() {
+    let (spec_path, selection, overlays): (PathBuf, crabspec::Selection, Vec<PathBuf>) = if spec
+        .is_dir()
+    {
         let Some(recorded) = manifest::read(&spec).or_invalid()? else {
             return Err(invalid(format!(
                 "{} has no {}: pass the spec, or a directory `crabspec generate` wrote",
@@ -1016,11 +1084,15 @@ fn scaffold(
                 }
             )));
         }
-        (spec.join(&recorded.spec), recorded.selection())
+        (
+            spec.join(&recorded.spec),
+            recorded.selection(),
+            recorded.overlays.iter().map(|o| spec.join(o)).collect(),
+        )
     } else {
-        (spec.clone(), given)
+        (spec.clone(), given, Vec::new())
     };
-    let mut loaded = load_spec(&spec_path, format, &mut outcome)?;
+    let mut loaded = load_spec(&spec_path, &overlays, format, &mut outcome)?;
     // Operations a selection leaves out, for the handlers manifest.
     let left_out = select_spec(&mut loaded, &selection)?;
     let anchor = Anchor::for_dir(&out);
@@ -1194,7 +1266,7 @@ fn new_crate(
     // `Cargo.toml`, the real one (module mode) has nothing to report missing.
     let mut outcome = Outcome::new("new");
     outcome.mode = Some("write");
-    let mut loaded = load_spec(&spec, format, &mut outcome)?;
+    let mut loaded = load_spec(&spec, &[], format, &mut outcome)?;
     loaded
         .select(&select.selection())
         .map_err(|e| usage(format!("{e:#}")))?;
@@ -1253,6 +1325,7 @@ fn new_crate(
     write(".gitignore", "/target\n".into())?;
     write("src/main.rs", NEW_MAIN.into())?;
     let generated = generate(GenerateArgs {
+        overlay: Vec::new(),
         spec: Some(spec.clone()),
         out: dir.join("src/api"),
         name: None,
@@ -1400,6 +1473,7 @@ fn run(command: Command) -> Res<Outcome> {
             format,
         } => {
             let mut outcome = generate(GenerateArgs {
+                overlay: Vec::new(),
                 spec: None,
                 out: dir,
                 name: None,

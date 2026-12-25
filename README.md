@@ -221,6 +221,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Generated files carry an `@generated` marker. A file you've taken over by hand (marker removed) is never overwritten.
   - Files for tags or schemas removed from the spec are deleted on regeneration (only if they still carry the marker).
   - `crabspec check <dir>` fails CI when the generated code is stale (options come from the `crabspec.json` that `generate` writes).
+  - `--overlay fixes.yaml` patches a spec you can't edit (a vendor's, or Scramble's from a Laravel app) with an [OpenAPI Overlay](https://spec.openapis.org/overlay/v1.0.0.html), applied again on every regeneration.
   - `crabspec check <dir> --strict --baseline accepted.json` fails CI only on diagnostics you haven't accepted: record them once with `--report accepted.json`. The same problem on another endpoint is new.
 - **Small, readable output.** One file per tag and per schema, formatted with prettyplease, documented from your spec's descriptions, and depends only on `axum`, `serde`, `serde_json` and `serde_path_to_error`, plus `regex` when the spec has patterns, the crates you pick with `--format-types`, and `reqwest` with `--client` (with `--client-only`: `reqwest`, `http` and `bytes`, and no `axum`).
 

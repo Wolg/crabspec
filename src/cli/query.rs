@@ -208,7 +208,7 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
     let human = args.format == Format::Human;
     let mut outcome = Outcome::new("operations");
     // A generated directory: its spec, and its real file paths.
-    let (spec_path, file_prefix, kind, selection) = if args.source.is_dir() {
+    let (spec_path, file_prefix, kind, selection, overlays) = if args.source.is_dir() {
         let Some(recorded) = manifest::read(&args.source).or_invalid()? else {
             return Err(invalid(format!(
                 "{} has no {}: pass the spec, or a directory `crabspec generate` wrote",
@@ -228,6 +228,11 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
             base.to_string(),
             kind,
             recorded.selection(),
+            recorded
+                .overlays
+                .iter()
+                .map(|o| args.source.join(o))
+                .collect::<Vec<_>>(),
         )
     } else {
         (
@@ -235,9 +240,16 @@ pub fn operations(args: OperationsArgs) -> Res<Outcome> {
             String::new(),
             "server",
             crabspec::Selection::default(),
+            Vec::new(),
         )
     };
     let mut spec = crabspec::Spec::load(&spec_path).or_invalid()?;
+    for overlay in &overlays {
+        let text = std::fs::read_to_string(overlay)
+            .map_err(|e| invalid(format!("reading {}: {e}", overlay.display())))?;
+        spec.apply_overlay(&text, &super::paths::shown(overlay))
+            .or_invalid()?;
+    }
     // Only what the directory was generated with.
     spec.select(&selection).or_invalid()?;
     let all = crabspec::operations_spec(&spec);
