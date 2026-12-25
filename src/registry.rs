@@ -172,6 +172,18 @@ pub const CODES: &[CodeInfo] = &[
         example: "Pet:\n  oneOf:\n    - $ref: '#/components/schemas/Cat'\n    - $ref: '#/components/schemas/Dog'\n  discriminator: {propertyName: kind}",
     },
     CodeInfo {
+        code: "openapi-32-unsupported",
+        impacts: &[
+            Impact::SkippedOperation,
+            Impact::RejectsValidInput,
+            Impact::Other,
+        ],
+        title: "An OpenAPI 3.2 feature crabspec doesn't read yet",
+        cause: "OpenAPI 3.2 is read as 3.1 plus `itemSchema` and reusable media types. What else it adds is reported: the QUERY method and `additionalOperations` (not generated), `discriminator.defaultMapping` (an unmapped tag is rejected), `xml.nodeType` `text`/`cdata`/`none`, `prefixEncoding`/`itemEncoding`, `style: cookie` and `$self`.",
+        fix: "Where the 3.1 form says the same thing, use it (a `post` instead of `query`, a mapping entry for each tag); otherwise accept the diagnostic with `--baseline`.",
+        example: "paths:\n  /search:\n    query:\n      operationId: search",
+    },
+    CodeInfo {
         code: "overlay-target-unmatched",
         impacts: OTHER,
         title: "An overlay action whose target matches nothing",
@@ -266,6 +278,14 @@ pub const CODES: &[CodeInfo] = &[
         cause: "The media type isn't JSON, a form, multipart, XML or text (`text/*`, read as a checked `String`), so the body arrives unparsed and unvalidated.",
         fix: "Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`.",
         example: "requestBody:\n  content:\n    application/json:\n      schema: {$ref: '#/components/schemas/Pet'}",
+    },
+    CodeInfo {
+        code: "required-not-string",
+        impacts: &[Impact::IgnoredConstraint],
+        title: "A `required` entry that isn't a property name",
+        cause: "`required` lists something other than a string, so it requires nothing. In YAML, an unquoted `y`, `n`, `yes`, `no`, `on` or `off` is a boolean: `required: [n]` lists `false`.",
+        fix: "Quote the name: `required: ['n']`.",
+        example: "required: ['on', 'off']",
     },
     CodeInfo {
         code: "response-header-invalid",

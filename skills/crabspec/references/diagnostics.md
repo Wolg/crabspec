@@ -22,6 +22,7 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
 | `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `openapi-32-unsupported` | skipped-operation, rejects-valid-input, other | An OpenAPI 3.2 feature crabspec doesn't read yet | Where the 3.1 form says the same thing, use it (a `post` instead of `query`, a mapping entry for each tag); otherwise accept the diagnostic with `--baseline`. |
 | `overlay-target-unmatched` | other | An overlay action whose target matches nothing | Point `target` at a node the spec has (`$.paths['/articles'].get`), or remove the action. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
@@ -34,6 +35,7 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `path-segment-multiple-parameters` | skipped-operation | Several parameters in one path segment | Split the parameters into separate segments, or use one parameter and parse it in the handler. |
 | `pattern-unsupported` | ignored-constraint | A `pattern` Rust's regex engine can't check | Rewrite the pattern without look-around or backreferences, or check it in your handler. |
 | `raw-request-body` | lost-type | A request body passed through as raw bytes | Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`. |
+| `required-not-string` | ignored-constraint | A `required` entry that isn't a property name | Quote the name: `required: ['n']`. |
 | `response-header-invalid` | ignored-constraint | A response header whose name isn't a valid HTTP header name | Use a valid header name (letters, digits and `-`). |
 | `response-key-unrecognised` | ignored-constraint | A `responses` key that isn't a status code | Use a status code, a range or `default` as the key (quoted in YAML). |
 | `responses-missing` | lost-type | An operation without responses | Describe at least one response. |

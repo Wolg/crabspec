@@ -118,6 +118,23 @@ paths:
               schema: {type: string}
         "404":
           description: No such topic.
+  /ticks:
+    get:
+      operationId: ticks
+      responses:
+        "200":
+          description: Ticks as server-sent events whose data is JSON (OpenAPI 3.2 `itemSchema`).
+          content:
+            text/event-stream:
+              itemSchema:
+                type: object
+                required: [data]
+                properties:
+                  event: {type: string}
+                  data:
+                    type: string
+                    contentMediaType: application/json
+                    contentSchema: {$ref: "#/components/schemas/Tick"}
   /notes:
     post:
       operationId: note
@@ -190,6 +207,12 @@ paths:
                 $ref: "#/components/schemas/UploadSummary"
 components:
   schemas:
+    Tick:
+      type: object
+      required: [count]
+      properties:
+        count: {type: integer}
+        label: {type: string}
     NoteText: {type: string, minLength: 1, maxLength: 20, pattern: "^[^#]*$"}
     Pet:
       type: object

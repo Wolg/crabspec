@@ -61,7 +61,7 @@ impl Spec {
         spec::prepare(&mut self.doc)
     }
 
-    /// Parses one OpenAPI 3.0 or 3.1 document (YAML or JSON). `$ref`s to other files are
+    /// Parses one OpenAPI 3.0, 3.1 or 3.2 document (YAML or JSON). `$ref`s to other files are
     /// not followed (there is no file to resolve them against): they are reported as
     /// `external-ref`.
     pub fn parse(text: &str) -> Result<Spec> {
@@ -75,7 +75,7 @@ impl Spec {
         })
     }
 
-    /// Reads an OpenAPI 3.0 or 3.1 document from a file (YAML or JSON) and follows its
+    /// Reads an OpenAPI 3.0, 3.1 or 3.2 document from a file (YAML or JSON) and follows its
     /// `$ref`s to other local files, relative to the file that contains them. Remote `$ref`s
     /// are never fetched.
     pub fn load(path: &Path) -> Result<Spec> {
@@ -245,6 +245,7 @@ fn children(kind: Kind, key: &str) -> Option<Children> {
                 "requestBodies" => Kind::RequestBody,
                 "responses" => Kind::Response,
                 "pathItems" => Kind::PathItem,
+                "mediaTypes" => Kind::MediaType,
                 _ => return None,
             },
             extensions: false,
@@ -257,6 +258,7 @@ fn children(kind: Kind, key: &str) -> Option<Children> {
             extensions: true,
         },
         (Kind::Parameter | Kind::Header | Kind::MediaType, "schema") => One(Kind::Schema),
+        (Kind::MediaType, "itemSchema") => One(Kind::Schema),
         (Kind::Parameter | Kind::Header | Kind::RequestBody | Kind::Response, "content") => Map {
             kind: Kind::MediaType,
             extensions: false,

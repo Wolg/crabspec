@@ -494,6 +494,55 @@ impl EventStream {
 }
 
 #[doc(hidden)]
+/// An event whose data is the spec's type (OpenAPI 3.2 `itemSchema`).
+#[derive(Debug, Clone)]
+pub struct TypedEvent<T> {
+    /// The `event:` field; `message` when the server sent none.
+    pub event: String,
+    /// The `data:` lines, parsed as JSON.
+    pub data: T,
+    /// The last `id:` the server sent.
+    pub id: Option<String>,
+    /// The `retry:` the server asked for, in milliseconds.
+    pub retry: Option<u64>,
+}
+
+/// Server-sent events whose data the spec types: each event's `data` parsed as `T`.
+pub struct TypedEvents<T> {
+    inner: EventStream,
+    data: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: DeserializeOwned> TypedEvents<T> {
+    #[doc(hidden)]
+    pub fn new(inner: EventStream) -> Self {
+        TypedEvents { inner, data: std::marker::PhantomData }
+    }
+
+    pub fn status(&self) -> StatusCode {
+        self.inner.status()
+    }
+
+    pub fn headers(&self) -> &HeaderMap {
+        self.inner.headers()
+    }
+
+    /// The next event, its data parsed; `None` when the stream ends. Data that isn't a `T`
+    /// is a [`ClientError::Decode`] (the stream goes on with the next event).
+    pub async fn next_event(&mut self) -> Result<Option<TypedEvent<T>>, ClientError> {
+        let Some(event) = self.inner.next_event().await? else {
+            return Ok(None);
+        };
+        let data = serde_json::from_str(&event.data).map_err(|e| ClientError::Decode { status: self.inner.status(), message: format!("event data: {e}"), body: Bytes::from(event.data.clone()) })?;
+        Ok(Some(TypedEvent { data, event: event.event, id: event.id, retry: event.retry }))
+    }
+
+    /// The events as they arrive, data unparsed.
+    pub fn into_inner(self) -> EventStream {
+        self.inner
+    }
+}
+
 pub async fn open_events(response: http::Response<ByteStream>, limit: usize) -> Result<EventStream, ClientError> {
     let status = response.status();
     let is_events = response

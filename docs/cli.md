@@ -8,7 +8,7 @@ Every command prints a concise summary for people: logs and warnings on stderr, 
 crabspec generate [SPEC] -o <OUT> [--module] [--name <NAME>] [--format-types <LIST>] [--client | --client-only] [--tag <TAG>]... [--operation <ID>]... [--webhooks] [--check | --dry-run] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
 ```
 
-Generates the server (and, with `--client`, a client; with `--client-only`, only a client) from an OpenAPI 3.0/3.1 document (YAML or JSON).
+Generates the server (and, with `--client`, a client; with `--client-only`, only a client) from an OpenAPI 3.0/3.1/3.2 document (YAML or JSON).
 
 | `[SPEC]` | The OpenAPI file. Optional when `OUT` has a [`crabspec.json`](#crabspecjson): the spec and options recorded there are used, and options given on the command line must agree with them (exit code 2 otherwise). For TypeSpec, the file `tsp compile` emits. `$ref`s to other local files are followed, relative to the file that contains them; remote `$ref`s are never fetched. A `$ref` may point outside the spec's directory (`../..`, an absolute path, through a symlink): it is followed like any other, so every command that reads the spec (`generate`, `scaffold`, `handlers`) prints the other files it read, relative to the spec's directory. Absolute paths are never shown or written: they appear as `<absolute path>/name.yaml`. See [Specs split across files](recipes.md#specs-split-across-files). |
 | `-o, --out <OUT>` | Output directory. |
@@ -201,6 +201,7 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
 | `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `openapi-32-unsupported` | skipped-operation, rejects-valid-input, other | An OpenAPI 3.2 feature crabspec doesn't read yet | Where the 3.1 form says the same thing, use it (a `post` instead of `query`, a mapping entry for each tag); otherwise accept the diagnostic with `--baseline`. |
 | `overlay-target-unmatched` | other | An overlay action whose target matches nothing | Point `target` at a node the spec has (`$.paths['/articles'].get`), or remove the action. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
@@ -213,6 +214,7 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `path-segment-multiple-parameters` | skipped-operation | Several parameters in one path segment | Split the parameters into separate segments, or use one parameter and parse it in the handler. |
 | `pattern-unsupported` | ignored-constraint | A `pattern` Rust's regex engine can't check | Rewrite the pattern without look-around or backreferences, or check it in your handler. |
 | `raw-request-body` | lost-type | A request body passed through as raw bytes | Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`. |
+| `required-not-string` | ignored-constraint | A `required` entry that isn't a property name | Quote the name: `required: ['n']`. |
 | `response-header-invalid` | ignored-constraint | A response header whose name isn't a valid HTTP header name | Use a valid header name (letters, digits and `-`). |
 | `response-key-unrecognised` | ignored-constraint | A `responses` key that isn't a status code | Use a status code, a range or `default` as the key (quoted in YAML). |
 | `responses-missing` | lost-type | An operation without responses | Describe at least one response. |

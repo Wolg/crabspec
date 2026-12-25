@@ -786,8 +786,11 @@ impl<'a> Lowerer<'a> {
             name: str_field(&own, "name").map(str::to_string),
             prefix: str_field(&own, "prefix").map(str::to_string),
             namespace: str_field(&own, "namespace").map(str::to_string),
-            attribute: bool_field(&own, "attribute"),
-            wrapped: bool_field(&own, "wrapped"),
+            // OpenAPI 3.2's `nodeType`: `attribute` is `attribute: true`, and `element` on an
+            // array is `wrapped: true` (its items inside one element).
+            attribute: bool_field(&own, "attribute")
+                || str_field(&own, "nodeType") == Some("attribute"),
+            wrapped: bool_field(&own, "wrapped") || str_field(&own, "nodeType") == Some("element"),
             item_name: items
                 .as_ref()
                 .and_then(|i| i.get("xml"))

@@ -4,7 +4,7 @@
 
 **Generate an Axum server that checks requests against your OpenAPI contract.**
 
-Start with OpenAPI 3.0/3.1 or a [TypeSpec](https://typespec.io) design. crabspec generates an idiomatic [Axum](https://github.com/tokio-rs/axum) server with validated requests, typed responses and authentication hooks. You (or your coding agent) write the business logic, one plain `async fn` per operation. When the API changes, regenerate: the compiler points at every handler the change affects, and anything crabspec can't enforce is reported, not silently dropped.
+Start with OpenAPI 3.0/3.1/3.2 or a [TypeSpec](https://typespec.io) design. crabspec generates an idiomatic [Axum](https://github.com/tokio-rs/axum) server with validated requests, typed responses and authentication hooks. You (or your coding agent) write the business logic, one plain `async fn` per operation. When the API changes, regenerate: the compiler points at every handler the change affects, and anything crabspec can't enforce is reported, not silently dropped.
 
 > **Sam wants $7 trillion for compute. Start by not wasting yours.**
 >
@@ -209,7 +209,7 @@ async fn read(&self, ctx: Ctx<User>, request: PetsReadRequest) -> Result<PetsRea
   - Response headers are fields.
   - A range (`4XX`) or `default` response can't send a status another response declares: exact codes win over ranges and ranges over `default`, the order the client reads them in.
 - **A client from the same spec (opt-in):** `--client` adds a typed async client (`reqwest`) that sends the server's request structs and returns its response enums, so both sides share one set of types. Parameters, bodies and credentials are written the way the server reads them; responses decode by status (codes, ranges, `default`) with their headers. Tests can call the router in process, without a socket. `--client-only` generates just the client and its types, without axum ([docs](docs/client.md)).
-- **Any spec you have:** OpenAPI 3.0 and 3.1, TypeSpec (through its OpenAPI output), and Swagger 2.0, read directly. `--webhooks` generates receivers for an API's webhooks.
+- **Any spec you have:** OpenAPI 3.0, 3.1 and 3.2, TypeSpec (through its OpenAPI output), and Swagger 2.0, read directly. `--webhooks` generates receivers for an API's webhooks.
 - **Spec changes you can trust:** `crabspec diff old.yaml new.yaml` lists what changed and fails CI on changes that break existing clients or servers: a new required parameter or property, a narrower request type, a tighter constraint, a removed response property, a new enum value in a response ([docs](docs/cli.md#crabspec-diff)).
 - **Streaming events:** the client reads `text/event-stream` responses as they arrive with `<operation>_events` ([docs](docs/client.md#server-sent-events)); the server sends them with `rt::sse` ([docs](docs/implementing.md#responses)), with backpressure and a signal when the client goes.
 - **Responses checked too, when you want:** `rt::ValidateResponses` makes a handler's answer that breaks the spec a `500` listing what is wrong, in tests or staging.

@@ -913,6 +913,24 @@ fn lower_responses(
             }
         }
         let xml_media = xml_media.filter(|_| matches!(body, Some(BodyKind::Json(_))));
+        // OpenAPI 3.2: an event stream's `itemSchema` describes each event; its `data` typed
+        // as JSON gives the events a type.
+        let event_data = match &body {
+            Some(BodyKind::Raw(media)) if crate::is_event_stream(media) => {
+                let content = content_map
+                    .and_then(|c| c.get(media))
+                    .unwrap_or(&Value::Null);
+                let ptr = format!("{resp_ptr}/content/{}/itemSchema", escape(media));
+                event_data_type(
+                    l,
+                    doc,
+                    content,
+                    &ptr,
+                    &format!("{type_prefix}{variant}Event"),
+                )
+            }
+            _ => None,
+        };
         out.push(Response {
             variant,
             status,
@@ -923,6 +941,7 @@ fn lower_responses(
             xml,
             headers,
             doc: str_field(response, "description").map(str::to_string),
+            event_data,
         });
     }
     if out.is_empty() {
@@ -940,9 +959,39 @@ fn lower_responses(
             xml: XmlInfo::default(),
             headers: Vec::new(),
             doc: Some("The spec describes no responses: any status, any body.".into()),
+            event_data: None,
         });
     }
     out
+}
+
+/// The type of an event stream's data, from its `itemSchema` (OpenAPI 3.2): the `data`
+/// property's `contentSchema`, when `contentMediaType` says it's JSON.
+fn event_data_type(
+    l: &mut Lowerer,
+    doc: &Value,
+    content: &Value,
+    ptr: &str,
+    name: &str,
+) -> Option<Ty> {
+    let item = deref(doc, content.get("itemSchema")?);
+    let data = deref(doc, item.get("properties")?.get("data")?);
+    let media = data.get("contentMediaType")?.as_str()?;
+    if !is_json(media) || data.get("contentEncoding").is_some() {
+        return None;
+    }
+    let schema = data.get("contentSchema")?;
+    let (ty, nullable, _) = l.ty_of(
+        schema,
+        &format!("{ptr}/properties/data/contentSchema"),
+        name,
+        Dir::Read,
+    );
+    Some(if nullable {
+        Ty::Nullable(Box::new(ty))
+    } else {
+        ty
+    })
 }
 
 /// One segment of a path, as the router will see it.

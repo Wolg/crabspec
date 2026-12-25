@@ -164,7 +164,121 @@ pub fn scan(doc: &Value, failures: &BTreeMap<String, String>) -> Vec<Diagnostic>
             _ => {}
         }
     }
+    openapi_32(doc.doc, &mut out);
     out
+}
+
+/// What OpenAPI 3.2 adds that crabspec reads differently or not at all.
+fn openapi_32(doc: &Value, out: &mut Vec<Diagnostic>) {
+    let note = |out: &mut Vec<Diagnostic>, impact, ptr: String, message: String| {
+        out.push(Diagnostic::new("openapi-32-unsupported", impact, message).at(ptr));
+    };
+    if doc.get("$self").is_some() {
+        note(
+            out,
+            Impact::Other,
+            "/$self".into(),
+            "`$self` is not used: relative `$ref`s resolve against the spec file's own location"
+                .into(),
+        );
+    }
+    if let Some(Value::Object(paths)) = doc.get("paths") {
+        for (path, item) in paths {
+            let item_ptr = format!("/paths/{}", escape(path));
+            if item.get("query").is_some() {
+                note(
+                    out,
+                    Impact::SkippedOperation,
+                    format!("{item_ptr}/query"),
+                    format!(
+                        "`QUERY {path}` is not generated: the QUERY method isn't supported yet"
+                    ),
+                );
+            }
+            if let Some(Value::Object(extra)) = item.get("additionalOperations") {
+                for method in extra.keys() {
+                    note(
+                        out,
+                        Impact::SkippedOperation,
+                        format!("{item_ptr}/additionalOperations/{}", escape(method)),
+                        format!(
+                            "`{method} {path}` is not generated: `additionalOperations` aren't supported yet"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    /// `named`: the object's keys are names (properties, responses, media types...), so
+    /// they aren't read as fields, but their values are walked.
+    fn walk(value: &Value, ptr: &str, named: bool, out: &mut Vec<Diagnostic>) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    let child_ptr = format!("{ptr}/{}", escape(key));
+                    if named {
+                        walk(child, &child_ptr, false, out);
+                        continue;
+                    }
+                    match key.as_str() {
+                        // Values and extensions, not structure.
+                        "example" | "examples" | "const" | "enum" | "default" => continue,
+                        _ if key.starts_with("x-") => continue,
+                        "discriminator" if child.get("defaultMapping").is_some() => out.push(
+                            Diagnostic::new("openapi-32-unsupported", Impact::RejectsValidInput, format!("#{child_ptr}: `defaultMapping` is not supported: a value whose tag is missing or unmapped is rejected"))
+                                .at(format!("{child_ptr}/defaultMapping")),
+                        ),
+                        "xml" if matches!(child.get("nodeType").and_then(Value::as_str), Some("text" | "cdata" | "none")) => out.push(
+                            Diagnostic::new("openapi-32-unsupported", Impact::Other, format!("#{child_ptr}: `nodeType: {}` is not supported: the value is read and written as an element", child["nodeType"].as_str().unwrap_or_default()))
+                                .at(format!("{child_ptr}/nodeType")),
+                        ),
+                        "prefixEncoding" | "itemEncoding" if ptr.contains("/content/") => out.push(
+                            Diagnostic::new("openapi-32-unsupported", Impact::Other, format!("#{ptr}: `{key}` is not supported: parts are encoded as `encoding` says, or by default"))
+                                .at(child_ptr.clone()),
+                        ),
+                        "style" if child.as_str() == Some("cookie") => out.push(
+                            Diagnostic::new("openapi-32-unsupported", Impact::Other, format!("#{ptr}: `style: cookie` is not supported: the cookie is read and written as `style: form`"))
+                                .at(child_ptr.clone()),
+                        ),
+                        _ => {}
+                    }
+                    // Maps whose keys are names (`responses` holds `default` as a name).
+                    let names = matches!(
+                        key.as_str(),
+                        "paths"
+                            | "properties"
+                            | "patternProperties"
+                            | "$defs"
+                            | "definitions"
+                            | "dependentSchemas"
+                            | "schemas"
+                            | "responses"
+                            | "parameters"
+                            | "requestBodies"
+                            | "headers"
+                            | "content"
+                            | "encoding"
+                            | "mediaTypes"
+                            | "pathItems"
+                            | "securitySchemes"
+                            | "links"
+                            | "callbacks"
+                            | "webhooks"
+                            | "mapping"
+                            | "variables"
+                    ) && child.is_object();
+                    walk(child, &child_ptr, names, out);
+                }
+            }
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    walk(item, &format!("{ptr}/{i}"), false, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(doc, "", false, out);
 }
 
 /// What an object's keys are: spec-defined field names, or names the spec author chose
@@ -312,6 +426,22 @@ fn walk_member(doc: &Doc, schema: &Value, ptr: &str, hoisted: bool, out: &mut Ve
                 .at(child_ptr),
             );
             continue;
+        }
+        // YAML 1.1 reads unquoted `y`, `n`, `yes`, `no`, `on`, `off` as booleans: a property
+        // with such a name, listed unquoted, isn't required at all.
+        if key == "required"
+            && let Value::Array(items) = child
+        {
+            for (i, item) in items.iter().enumerate().filter(|(_, v)| !v.is_string()) {
+                out.push(
+                    Diagnostic::new(
+                        "required-not-string",
+                        Impact::IgnoredConstraint,
+                        format!("#{ptr}: `required` lists `{item}`, which isn't a property name, so nothing is required by it (YAML reads an unquoted `y`, `n`, `yes`, `no`, `on` or `off` as a boolean: quote it)"),
+                    )
+                    .at(format!("{child_ptr}/{i}")),
+                );
+            }
         }
         match key.as_str() {
             "$ref" => {

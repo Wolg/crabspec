@@ -382,6 +382,14 @@ fn response_variant(r: &Response, raw_body: &TokenStream) -> TokenStream {
     }
     if matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media)) {
         doc.push_str(" Server-sent events: build the body with `rt::sse`.");
+        if let Some(data) = &r.event_data {
+            let data = crate::emit_models::ty_tokens(data, &quote!(models::))
+                .to_string()
+                .replace(' ', "");
+            doc.push_str(&format!(
+                " Each event's data is a `{data}`: send `rt::SseEvent::json(&value)?`."
+            ));
+        }
     }
     let doc = doc_attr(&Some(doc));
     let fixed = matches!(r.status, Status::Code(_));

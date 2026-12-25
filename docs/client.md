@@ -153,6 +153,25 @@ while let Some(event) = events.next_event().await? {
 
 Each `client::Event` has its `event`, `data` (lines joined with `\n`), the last `id` the server sent, and `retry`. Parsing follows the WHATWG rules browsers use (any line end, `:` comments, a leading space after the colon dropped; an event the server didn't finish with a blank line is dropped). A status other than 2xx is a `ClientError::UnexpectedStatus` with its body, as with the other methods; a 2xx that isn't `text/event-stream` is a `ClientError::Decode`. One event may be at most the [response size limit](#response-size-limit); the stream as a whole has no limit. The method doesn't reconnect: on an error, call it again (with a `Last-Event-ID` header if your server supports it).
 
+When the spec types the events' data (OpenAPI 3.2's `itemSchema`, its `data` property with `contentMediaType: application/json` and a `contentSchema`), the method returns `client::TypedEvents<T>` instead: each `next_event()` gives a `TypedEvent<T>` whose `data` is already parsed, and data that isn't a `T` is a `ClientError::Decode` for that event while the stream reads on (`into_inner()` gives the raw events back):
+
+```yaml
+text/event-stream:
+  itemSchema:
+    type: object
+    properties:
+      data: {type: string, contentMediaType: application/json, contentSchema: {$ref: '#/components/schemas/Tick'}}
+```
+
+```rust
+let mut ticks = client.default().ticks_events(TicksRequest {}).await?;
+while let Some(tick) = ticks.next_event().await? {
+    println!("{} #{}", tick.event, tick.data.count);   // `tick.data` is a `models::Tick`
+}
+```
+
+The server's response variant says the same in its doc: build the body with `rt::sse` and send `rt::SseEvent::json(&tick)?`.
+
 `ReqwestTransport` streams the body. A transport of your own streams too if it implements `Transport::open` (return a `client::ByteStream::chunks(source)` over a `client::ChunkSource`); otherwise `open` reads the whole response with `send` and hands it over at once, which is fine for tests that call the router in process, as long as the stream ends.
 
 ## Response size limit

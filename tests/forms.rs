@@ -158,6 +158,19 @@ impl DefaultApi for App {
         Ok(EventsResponse::ok(body))
     }
 
+    async fn ticks(&self, _: Ctx, _: TicksRequest) -> Result<TicksResponse, rt::Error> {
+        let (events, body) = rt::sse(4);
+        tokio::spawn(async move {
+            for count in 1..=2 {
+                events.send(rt::SseEvent::json(&Tick { count, label: Some(format!("t{count}")) }).unwrap().event("tick").unwrap()).await.unwrap();
+            }
+            // Data that isn't a Tick: the client reports it, and reads on.
+            events.send(rt::SseEvent::new("not json")).await.unwrap();
+            events.send(rt::SseEvent::json(&Tick { count: 3, label: None }).unwrap()).await.unwrap();
+        });
+        Ok(TicksResponse::ok(body))
+    }
+
     async fn note(&self, _: Ctx, request: NoteRequest) -> Result<NoteResponse, rt::Error> {
         let text: String = request.body;
         Ok(NoteResponse::ok(text.to_uppercase()))
@@ -777,6 +790,17 @@ async fn the_client_streams_files_from_disk() {
     assert!(tcp.default().disk_upload(DiskUploadRequest { body: stale }).await.is_err());
     assert!(path.exists());
     std::fs::remove_file(&path).unwrap();
+}
+
+#[tokio::test]
+async fn typed_events_parse_their_data() {
+    let mut ticks = client().default().ticks_events(TicksRequest {}).await.unwrap();
+    let first = ticks.next_event().await.unwrap().unwrap();
+    assert_eq!((first.event.as_str(), first.data.count, first.data.label.as_deref()), ("tick", 1, Some("t1")));
+    assert_eq!(ticks.next_event().await.unwrap().unwrap().data.count, 2);
+    assert!(matches!(ticks.next_event().await, Err(ClientError::Decode { .. })));
+    assert_eq!(ticks.next_event().await.unwrap().unwrap().data.count, 3);
+    assert!(ticks.next_event().await.unwrap().is_none());
 }
 
 #[test]

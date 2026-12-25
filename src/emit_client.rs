@@ -479,6 +479,20 @@ fn operation(
                 && matches!(r.status, Status::Code(200..=299) | Status::Range(2))
         })
         .then(|| {
+            // The events' data type, when every successful event stream gives the same one
+            // (OpenAPI 3.2 `itemSchema`).
+            let typed: Vec<&Ty> = op
+                .responses
+                .iter()
+                .filter(|r| matches!(&r.body, Some(BodyKind::Raw(media)) if crate::is_event_stream(media)) && matches!(r.status, Status::Code(200..=299) | Status::Range(2)))
+                .map(|r| r.event_data.as_ref())
+                .collect::<Option<Vec<&Ty>>>()
+                .unwrap_or_default();
+            let data = typed.first().filter(|first| typed.iter().all(|t| t == *first)).map(|t| ty_tokens(t, &models_prefix()));
+            let (returns, wrap) = match &data {
+                Some(data) => (quote!(TypedEvents<#data>), quote!(.map(TypedEvents::new))),
+                None => (quote!(EventStream), quote!()),
+            };
             // `list_events` may be another operation's method: then `list_events2`.
             let events = format_ident!("{}", unique(&format!("{method}_events"), taken));
             let doc = doc_attr(&Some(format!(
@@ -488,14 +502,14 @@ fn operation(
             )));
             quote! {
                 #doc
-                pub async fn #events(&self, request: #request) -> Result<EventStream, ClientError> {
+                pub async fn #events(&self, request: #request) -> Result<#returns, ClientError> {
                     #unused
                     let mut call = Call::new(Method::#http_method, #path);
                     #(#params)*
                     #body
                     #auth
                     call.raw_header("accept", "text/event-stream")?;
-                    self.client.open(call).await
+                    self.client.open(call).await #wrap
                 }
             }
         });
