@@ -14,10 +14,11 @@ final class StoreArticleAction
     public function execute(StoreArticleRequest $request): ArticleResource
     {
         $article = new Article;
-        $article->title = $request->title;
-        $article->slug = str()->slug($request->title);
-        $article->description = $request->description;
-        $article->body = $request->body;
+        $article->title = $request->input('article.title');
+        $article->slug = self::uniqueSlug($article->title);
+        $article->description = $request->input('article.description');
+        $article->body = $request->input('article.body');
+        $article->user_id = auth()->id();
 
         $article->save();
 
@@ -30,6 +31,20 @@ final class StoreArticleAction
             Tag::query()->insert($tagRows);
         }
 
+        $article->load(['author', 'tags', 'favorites']);
+
         return new ArticleResource($article);
+    }
+
+    /** The title's slug, or with `-2`, `-3`... when another article has it. */
+    public static function uniqueSlug(string $title, ?int $except = null): string
+    {
+        $base = str()->slug($title);
+        $slug = $base;
+        for ($n = 2; Article::query()->where('slug', $slug)->when($except, fn ($q) => $q->where('id', '!=', $except))->exists(); $n++) {
+            $slug = "{$base}-{$n}";
+        }
+
+        return $slug;
     }
 }

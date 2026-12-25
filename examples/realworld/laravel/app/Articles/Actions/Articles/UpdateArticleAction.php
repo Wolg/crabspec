@@ -16,17 +16,17 @@ final class UpdateArticleAction
     {
         Gate::authorize('update', $article);
 
-        if ($request->filled('title')) {
-            $article->title = $request->input('title');
-            $article->slug = str()->slug($request->input('title'));
+        if ($request->filled('article.title') && $request->input('article.title') !== $article->title) {
+            $article->title = $request->input('article.title');
+            $article->slug = StoreArticleAction::uniqueSlug($article->title, $article->id);
         }
 
-        if ($request->filled('description')) {
-            $article->description = $request->input('description');
+        if ($request->filled('article.description')) {
+            $article->description = $request->input('article.description');
         }
 
-        if ($request->filled('body')) {
-            $article->body = $request->input('body');
+        if ($request->filled('article.body')) {
+            $article->body = $request->input('article.body');
         }
 
         $article->save();

@@ -60,6 +60,30 @@ jobs:
           for i in $(seq 1 30); do curl -s localhost:8000/up > /dev/null && break; sleep 1; done
           cd ../tests/hurl
           hurl --test --jobs 1 --error-format long --variable host=http://localhost:8000 --variable uid=$(date +%s) --report-junit /tmp/laravel-junit.xml *.hurl 2>&1 | tee /tmp/laravel-hurl.txt || true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/realworld/rust
+      - name: RealWorld suite against the Rust port
+        run: |
+          # Its own database, from the Laravel app's migrations, and the same JWT secret.
+          PGPASSWORD=secret psql -h 127.0.0.1 -U laravel -d realworld -c 'CREATE DATABASE realworld_rust'
+          DB_DATABASE=realworld_rust php artisan migrate --force
+          cd ../rust
+          cargo build --release --locked
+          DATABASE_URL=postgres://laravel:secret@127.0.0.1/realworld_rust \
+          JWT_SECRET=$(grep '^JWT_SECRET=' ../laravel/.env | cut -d= -f2-) \
+          ADDR=127.0.0.1:8001 ./target/release/realworld > /tmp/rust.log 2>&1 &
+          for i in $(seq 1 30); do curl -s localhost:8001/api/tags > /dev/null && break; sleep 1; done
+          cd ../tests/hurl
+          hurl --test --jobs 1 --error-format long --variable host=http://localhost:8001 --variable uid=$(date +%s) --report-junit /tmp/rust-junit.xml *.hurl 2>&1 | tee /tmp/rust-hurl.txt
+      - name: Summary
+        if: always()
+        run: |
+          for app in laravel rust; do
+            echo "### $app" >> $GITHUB_STEP_SUMMARY
+            grep -E "^(Executed|Succeeded|Failed) " /tmp/$app-hurl.txt >> $GITHUB_STEP_SUMMARY || echo "not run" >> $GITHUB_STEP_SUMMARY
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,3 +93,6 @@ jobs:
             /tmp/laravel-hurl.txt
             /tmp/laravel-junit.xml
             /tmp/laravel.log
+            /tmp/rust-hurl.txt
+            /tmp/rust-junit.xml
+            /tmp/rust.log
