@@ -15,6 +15,6 @@ final class ShowUserController
         /** @var User $user */
         $user = auth()->user();
 
-        return new UserResource($user, $request->bearerToken());
+        return new UserResource($user, str((string) $request->header('Authorization'))->after('Token ')->toString());
     }
 }

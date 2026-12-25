@@ -40,9 +40,21 @@ return Application::configure(basePath: dirname(__DIR__))
             return $errors($field, 'not found', 404);
         });
 
-        $exceptions->render(fn (NotFoundHttpException $e) => $e->getPrevious() instanceof ModelNotFoundException
-            ? null
-            : $errors('body', 'not found', 404));
+        // JSON for every error, whatever the request's `Accept`.
+        $exceptions->shouldRenderJsonWhen(fn () => true);
+
+        // Route-model binding's misses arrive here, as a 404 wrapping the model's.
+        $exceptions->render(function (NotFoundHttpException $e) use ($errors) {
+            $model = $e->getPrevious() instanceof ModelNotFoundException ? class_basename($e->getPrevious()->getModel()) : null;
+            $field = match ($model) {
+                'User' => 'profile',
+                'Comment' => 'comment',
+                'Article' => 'article',
+                default => 'body',
+            };
+
+            return $errors($field, 'not found', 404);
+        });
 
         $exceptions->render(fn (AuthenticationException $e) => $errors('token', 'is missing', 401));
 
@@ -54,7 +66,7 @@ return Application::configure(basePath: dirname(__DIR__))
             foreach ($e->errors() as $key => $messages) {
                 $errors[str($key)->afterLast('.')->toString()] = $messages;
             }
-            $taken = collect($e->validator->failed())->flatten(1)->keys()->contains('Unique');
+            $taken = collect($e->validator->failed())->contains(fn (array $rules) => array_key_exists('Unique', $rules));
 
             return response()->json(['errors' => $errors], $taken ? 409 : 422);
         });

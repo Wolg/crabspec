@@ -23,7 +23,8 @@ class ArticleResource extends JsonResource
             'title' => $this->title,
             'slug' => $this->slug,
             'description' => $this->description,
-            'body' => $this->body,
+            // Lists leave the body out.
+            'body' => $this->when(! $request->routeIs('list', 'articles.feed'), $this->body),
             'tagList' => $this->tags->pluck('title')->toArray(),
             'createdAt' => $this->created_at->toIso8601String(),
             'updatedAt' => $this->updated_at->toIso8601String(),

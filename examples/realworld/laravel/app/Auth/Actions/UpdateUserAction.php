@@ -26,6 +26,6 @@ class UpdateUserAction
         }
         $user->forceFill($data)->save();
 
-        return new UserResource($user, $request->bearerToken());
+        return new UserResource($user, str((string) $request->header('Authorization'))->after('Token ')->toString());
     }
 }
