@@ -47,6 +47,8 @@ jobs:
           sed -i 's/^DB_DATABASE=.*/DB_DATABASE=realworld/' .env
           php artisan key:generate
           php artisan jwt:secret --force
+          # APP_ENV=testing reads .env.testing: give it the keys just written.
+          cp .env .env.testing
           php artisan migrate --force
       - name: Export the spec (Scramble)
         run: php artisan scramble:export --path=../openapi.laravel.json
