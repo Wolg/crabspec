@@ -13,7 +13,7 @@ final class StoreCommentAction
     public function execute(Article $article, StoreCommentRequest $request): CommentResource
     {
         $comment = $article->comments()->create([
-            'body' => $request->input('body'),
+            'body' => $request->input('comment.body'),
             'user_id' => auth()->id(),
         ]);
 

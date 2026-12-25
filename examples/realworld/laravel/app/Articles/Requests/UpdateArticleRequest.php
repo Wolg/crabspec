@@ -30,9 +30,9 @@ class UpdateArticleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'article.title' => ['sometimes', 'string', 'min:3', 'max:255'],
-            'article.description' => ['sometimes', 'string', 'min:3', 'max:255'],
-            'article.body' => ['sometimes', 'string', 'min:3'],
+            'article.title' => ['sometimes', 'required', 'string', 'max:255'],
+            'article.description' => ['sometimes', 'required', 'string', 'max:255'],
+            'article.body' => ['sometimes', 'required', 'string'],
             'article.tagList' => ['sometimes', 'present', 'array'],
             'article.tagList.*' => ['string'],
         ];

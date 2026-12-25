@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Auth\Requests;
 
+use Illuminate\Validation\Rule;
+
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -25,11 +27,11 @@ class UpdateUserRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'username' => ['required'],
-            'email' => ['required', 'string', 'email', 'max:255'],
-            'password' => ['nullable', 'string', 'min:6'],
-            'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif,svg'],
-            'bio' => ['nullable', 'string'],
+            'user.username' => ['sometimes', 'required', 'string', 'max:255', Rule::unique('users', 'username')->ignore(auth()->id())],
+            'user.email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore(auth()->id())],
+            'user.password' => ['sometimes', 'required', 'string', 'min:8'],
+            'user.image' => ['sometimes', 'nullable', 'string'],
+            'user.bio' => ['sometimes', 'nullable', 'string'],
         ];
     }
 }

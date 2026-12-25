@@ -20,11 +20,11 @@ readonly class LoginAction
      */
     public function execute(LoginRequest $request): UserResource
     {
-        $user = User::query()->where('email', $request->get('email'))->first();
+        $user = User::query()->where('email', $request->input('user.email'))->first();
 
         throw_unless($user, InvalidCredentialsException::class);
 
-        throw_unless(Hash::check($request->password, $user->password), InvalidCredentialsException::class);
+        throw_unless(Hash::check($request->input('user.password'), $user->password), InvalidCredentialsException::class);
 
         $token = $this->service->generateToken($user);
 

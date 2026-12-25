@@ -20,7 +20,11 @@ class UpdateUserAction
 
         throw_unless($user, NotFoundException::class);
 
-        $user->update($request->validated());
+        $data = $request->validated()['user'] ?? [];
+        if (isset($data['password'])) {
+            $data['password'] = \Illuminate\Support\Facades\Hash::make($data['password']);
+        }
+        $user->forceFill($data)->save();
 
         return new UserResource($user, $request->bearerToken());
     }

@@ -17,7 +17,7 @@ class InvalidCredentialsException extends Exception
 
     public function render(): JsonResponse
     {
-        return ExceptionResource::make(['body' => [$this->getMessage()]])
+        return ExceptionResource::make(['credentials' => ['invalid']])
             ->response()
             ->setStatusCode($this->getCode());
     }

@@ -17,9 +17,9 @@ readonly class RegisterAction
     public function execute(RegisterRequest $request): UserResource
     {
         $user = User::query()->create([
-            'username' => $request->username,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
+            'username' => $request->input('user.username'),
+            'email' => $request->input('user.email'),
+            'password' => Hash::make($request->input('user.password')),
         ]);
 
         $token = $this->service->generateToken($user);

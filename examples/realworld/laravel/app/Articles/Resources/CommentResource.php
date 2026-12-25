@@ -22,8 +22,8 @@ final class CommentResource extends JsonResource
         return [
             'id' => $this->id,
             'body' => $this->body,
-            'createdAt' => $this->createdAt,
-            'updatedAt' => $this->updatedAt,
+            'createdAt' => $this->created_at->toIso8601String(),
+            'updatedAt' => $this->updated_at->toIso8601String(),
             'author' => ProfileResource::make($this->author),
         ];
     }
