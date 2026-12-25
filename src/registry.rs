@@ -142,10 +142,10 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo {
         code: "keyword-collision",
         impacts: &[Impact::IgnoredConstraint],
-        title: "`items` or `additionalProperties` defined twice",
-        cause: "An object's `allOf` members (or the object itself) define `additionalProperties` differently, or a single `anyOf`/`oneOf` member and the schema around it define `items` or `additionalProperties` differently. crabspec keeps one and doesn't merge them, so the other's rules are not enforced.",
-        fix: "Define it once, with every rule.",
-        example: "allOf:\n  - {type: object, additionalProperties: {type: string}}\n  - {additionalProperties: {type: integer}}",
+        title: "Item rules defined twice in an array's `allOf`",
+        cause: "`allOf` members give an array `items` that differ in more than bounds (a type, an `enum`, a format). crabspec keeps one and doesn't merge them, so the other's rules are not enforced; bounds, patterns and counts do merge.",
+        fix: "Define the items once, with every rule.",
+        example: "allOf:\n  - {type: array, items: {type: string}}\n  - {items: {type: string, enum: [a]}}",
     },
     CodeInfo {
         code: "media-type-ignored",

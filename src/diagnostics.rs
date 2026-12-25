@@ -573,7 +573,6 @@ fn collisions(
         }
         None
     };
-    let is_null = crate::spec::is_null_schema;
     let mut report = |keyword: &str, kept: String, dropped: String| {
         out.push(
             Diagnostic::new(
@@ -584,41 +583,8 @@ fn collisions(
             .at(dropped.trim_start_matches('#').to_string()),
         );
     };
-    for union in ["anyOf", "oneOf"] {
-        let Some(Value::Array(members)) = map.get(union) else {
-            continue;
-        };
-        let rest: Vec<(usize, &Value)> = members
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| !is_null(m))
-            .collect();
-        if rest.len() != 1 {
-            continue;
-        }
-        // With a `null` member it is hoisted, and inline it is read as `allOf`: both apply
-        // (`spec::strip_null`). Only a lone `$ref` member keeps its own.
-        if rest.len() != members.len() || rest[0].1.get("$ref").is_none() {
-            continue;
-        }
-        let (i, member) = rest[0];
-        // The lone `$ref` member's own keywords, against the schema around it.
-        let Some(member) = local(member) else {
-            continue;
-        };
-        let member = &member;
-        for keyword in ["items", "additionalProperties"] {
-            if let (Some(outer), Some(inner)) = (map.get(keyword), member.get(keyword))
-                && outer != inner
-            {
-                report(
-                    keyword,
-                    format!("#{ptr}/{keyword}"),
-                    format!("#{ptr}/{union}/{i}/{keyword}"),
-                );
-            }
-        }
-    }
+    // (A lone `anyOf`/`oneOf` member, `$ref` or inline, is read as `allOf` with the schema
+    // around it, and a member beside `null` is hoisted: both apply, see `spec::strip_null`.)
     if let Some(Value::Array(members)) = map.get("allOf") {
         // Arrays: item rules that aren't bounds (a type, `enum`, `const`, a format, a `$ref`)
         // aren't merged, so differing ones are reported.

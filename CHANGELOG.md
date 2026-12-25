@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 — 2026-12-26
+
+This is a minor release: servers enforce rules they dropped.
+
+### Fixed
+- A one-member `anyOf`/`oneOf` of a `$ref`, beside `items` or `additionalProperties` of its own, applies both too (as `allOf`), instead of the `$ref`'s only.
+
 ## 0.15.0 — 2026-12-26
 
 This is a minor release: servers enforce rules they dropped, so they reject input they accepted.

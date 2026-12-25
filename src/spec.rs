@@ -334,10 +334,9 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         nullable = outer_nullable || (null_matches > 0 && (key == "anyOf" || null_matches == 1));
         // A union of one inline member beside keywords of its own (`items`,
         // `additionalProperties`) is that member and those keywords: hoisted too, so both
-        // apply. (A lone `$ref` member, or one with nothing beside it, stays as it is.)
+        // apply. (One with nothing beside it stays as it is.)
         let lone = members.len() == 1
             && rest.len() == 1
-            && rest[0].get("$ref").is_none()
             && ["items", "additionalProperties"]
                 .iter()
                 .any(|k| obj.contains_key(*k));

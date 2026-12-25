@@ -1,6 +1,6 @@
 [package]
 name = "crabspec"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 description = "Generate Axum servers and reqwest clients from OpenAPI 3.0/3.1, Swagger 2.0 and TypeSpec: routing, typed requests and responses, validation"
 rust-version = "1.89"

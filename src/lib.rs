@@ -1486,18 +1486,25 @@ components:
             .expect("value rules");
         assert_eq!((values.min_length, values.max_length), (Some(1), Some(3)));
         assert!(codes(yaml).iter().all(|(c, _)| *c != "keyword-collision"));
-        // Bounds intersect and the member's `not` stays; a lone `$ref` member is reported.
-        let yaml = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Strs: {type: array, items: {type: integer}}\n    List:\n      type: array\n      items: {type: string}\n      maxItems: 10\n      anyOf:\n        - {type: array, maxItems: 1, not: {maxItems: 0}}\n    ByRef:\n      type: array\n      items: {type: string}\n      anyOf:\n        - $ref: '#/components/schemas/Strs'\n";
+        // Bounds intersect and the member's `not` stays.
+        let yaml = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    Strs: {type: array, items: {type: string, maxLength: 2}}\n    List:\n      type: array\n      items: {type: string}\n      maxItems: 10\n      anyOf:\n        - {type: array, maxItems: 1, not: {maxItems: 0}}\n    ByRef:\n      type: array\n      items: {type: string}\n      anyOf:\n        - $ref: '#/components/schemas/Strs'\n";
         let doc = super::spec::load(yaml).unwrap();
         let lowerer = super::lower::Lowerer::new(&doc);
         let (list, _) = super::spec::strip_null(&doc["components"]["schemas"]["List"]);
         let c = lowerer.full_constraints(&list, &mut Vec::new());
         assert_eq!((c.max_items, c.not.len()), (Some(1), 1), "{c:?}");
+        // A lone `$ref` member: both apply too.
+        let (by_ref, _) = super::spec::strip_null(&doc["components"]["schemas"]["ByRef"]);
+        let c = lowerer.full_constraints(&by_ref, &mut Vec::new());
+        assert_eq!(
+            c.items.and_then(|i| i.max_length),
+            Some(2),
+            "the `$ref`'s item rule applies"
+        );
         assert!(
             codes(yaml)
                 .iter()
-                .any(|(code, at)| *code == "keyword-collision"
-                    && at.as_deref().is_some_and(|p| p.contains("ByRef")))
+                .all(|(code, _)| *code != "keyword-collision")
         );
     }
 
