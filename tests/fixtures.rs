@@ -763,6 +763,10 @@ fn contains_counts_the_matching_items() {
     assert!(message.contains("at least 1"), "{message}");
     assert_eq!(rejected::<ContainsRules>(r#"{"scores": [10, 1]}"#).1, "body.scores");
     assert_eq!(rejected::<ContainsRules>(r#"{"scores": [10, 11, 12, 13]}"#).1, "body.scores");
+    // `minContains: 0`, nullable: at most one short item, `null` fine.
+    assert!(body::<ContainsRules>(r#"{"optional": null}"#).is_ok());
+    assert!(body::<ContainsRules>(r#"{"optional": ["long", "a"]}"#).is_ok());
+    assert_eq!(rejected::<ContainsRules>(r#"{"optional": ["a", "b"]}"#).1, "body.optional");
 }
 
 #[test]

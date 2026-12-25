@@ -333,8 +333,14 @@ components:
           type: array
           items: {type: integer}
           contains: {minimum: 10}
-          minContains: 2
+          minContains: 2.0
           maxContains: 3
+        optional:
+          type: [array, 'null']
+          items: {type: string}
+          contains: {maxLength: 1}
+          minContains: 0
+          maxContains: 1
     NotRules:
       type: object
       properties:

@@ -1060,6 +1060,8 @@ pub fn constraint_checks(
             None => quote!(None::<u64>),
         };
         let shown = &rule.shown;
+        // `minContains: 0`: no lower bound to compare.
+        let below = if min == 0 { quote!(false) } else { quote!(__count < #min) };
         let count = if checks.is_empty() {
             quote!(v.len() as u64)
         } else {
@@ -1077,7 +1079,7 @@ pub fn constraint_checks(
             {
                 let __count: u64 = #count;
                 let __max: Option<u64> = #max;
-                if __count < #min || __max.is_some_and(|m| __count > m) {
+                if #below || __max.is_some_and(|m| __count > m) {
                     #errors.push(rt::ValidationError::new(&p, rt::ErrorCode::Invalid, format!("must contain {} item(s) matching `{}`, found {__count}", match __max { Some(m) if m == #min => format!("exactly {m}"), Some(m) => format!("{}..={m}", #min), None => format!("at least {}", #min) }, #shown)));
                 }
             }

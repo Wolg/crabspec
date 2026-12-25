@@ -378,10 +378,14 @@ fn drop_unchecked_nots(api: &mut ir::Api) {
             out.push(format!("`propertyNames` in {place}"));
         }
         // `contains` counts a `Vec`'s items whose type `not` checks too.
-        let countable = match emit_models::resolve(ty, models) {
-            Ty::Vec(item) => checked(item, models),
-            _ => false,
-        };
+        fn countable(ty: &Ty, models: &ir::Models) -> bool {
+            match emit_models::resolve(ty, models) {
+                Ty::Vec(item) => checked(item, models),
+                Ty::Nullable(inner) => countable(inner, models),
+                _ => false,
+            }
+        }
+        let countable = countable(ty, models);
         if !c.contains.is_empty() && !countable {
             c.contains.clear();
             out.push(format!("`contains` in {place}"));

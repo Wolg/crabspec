@@ -1386,7 +1386,7 @@ impl<'a> Lowerer<'a> {
             self.warn_once(crate::diagnostics::Diagnostic::new(
                 "unsupported-keyword",
                 crate::diagnostics::Impact::IgnoredConstraint,
-                "schema keywords `not` and `propertyNames` in the `items` or `additionalProperties` beside a `$ref` are not enforced (the `$ref`'d schema decides the type)",
+                "schema keywords `not`, `propertyNames` and `contains` in the `items` or `additionalProperties` beside a `$ref` are not enforced (the `$ref`'d schema decides the type)",
             ));
         }
         self.fix_tag_fields();
@@ -1698,7 +1698,10 @@ fn strip_rules(c: &mut Constraints) -> bool {
 fn rules_in_elements(s: &Value) -> bool {
     ["items", "additionalProperties"].iter().any(|k| {
         s.get(*k).is_some_and(|e| {
-            e.get("not").is_some() || e.get("propertyNames").is_some() || rules_in_elements(e)
+            e.get("not").is_some()
+                || e.get("propertyNames").is_some()
+                || e.get("contains").is_some()
+                || rules_in_elements(e)
         })
     })
 }
@@ -1745,9 +1748,8 @@ const NOT_KEYWORDS: &[&str] = &[
 /// array's items are a plain string, integer or array (as for `not`), and `contains` uses
 /// only the keywords `not` may.
 pub fn checkable_contains(schema: &Value) -> Option<ContainsRule> {
-    if schema.get("type").and_then(Value::as_str) != Some("array")
-        || schema.get("nullable") == Some(&Value::Bool(true))
-    {
+    // (`null` isn't an array: a nullable one is checked when present.)
+    if schema.get("type").and_then(Value::as_str) != Some("array") {
         return None;
     }
     let contains = schema.get("contains")?;
@@ -1755,15 +1757,26 @@ pub fn checkable_contains(schema: &Value) -> Option<ContainsRule> {
     if !checkable_not_for(items, contains) {
         return None;
     }
-    let count = |key: &str| schema.get(key).and_then(Value::as_u64);
+    // `2.0` is an integer too; a count that isn't one leaves the rule unchecked.
+    let count = |key: &str| -> Result<Option<u64>, ()> {
+        match schema.get(key) {
+            None => Ok(None),
+            Some(v) => match (v.as_u64(), v.as_f64()) {
+                (Some(n), _) => Ok(Some(n)),
+                (None, Some(f)) if f >= 0.0 && f.fract() == 0.0 && f < 9.0e15 => Ok(Some(f as u64)),
+                _ => Err(()),
+            },
+        }
+    };
+    let (min, max) = (count("minContains").ok()?, count("maxContains").ok()?);
     let mut shown = contains.clone();
     if let Value::Object(map) = &mut shown {
         map.retain(|k, _| NOT_KEYWORDS.contains(&k.as_str()));
     }
     Some(ContainsRule {
         constraints: constraints(contains),
-        min: count("minContains").unwrap_or(1),
-        max: count("maxContains"),
+        min: min.unwrap_or(1),
+        max,
         shown: serde_json::to_string(&shown).unwrap_or_default(),
     })
 }
