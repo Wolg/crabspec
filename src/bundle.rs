@@ -45,9 +45,22 @@ pub struct Spec {
     /// pointer in the bundled document -> the name they would have had, which stays their
     /// implicit discriminator value.
     pub(crate) implicit_wires: BTreeMap<String, String>,
+    /// Warnings from the overlays applied (a target that matched nothing).
+    pub(crate) overlay_warnings: Vec<Diagnostic>,
 }
 
 impl Spec {
+    /// Applies an [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html)
+    /// document (YAML or JSON) to the spec: its actions' JSONPath targets select from the
+    /// OpenAPI 3 document (a Swagger 2.0 spec is converted first, and a multi-file one is
+    /// bundled, with other files' schemas under `components`). `name` is how messages name
+    /// the overlay file.
+    pub fn apply_overlay(&mut self, text: &str, name: &str) -> Result<()> {
+        let warnings = crate::overlay::apply(&mut self.doc, text, name)?;
+        self.overlay_warnings.extend(warnings);
+        spec::prepare(&mut self.doc)
+    }
+
     /// Parses one OpenAPI 3.0 or 3.1 document (YAML or JSON). `$ref`s to other files are
     /// not followed (there is no file to resolve them against): they are reported as
     /// `external-ref`.
@@ -58,6 +71,7 @@ impl Spec {
             failures: BTreeMap::new(),
             origins: Vec::new(),
             implicit_wires: BTreeMap::new(),
+            overlay_warnings: Vec::new(),
         })
     }
 
@@ -108,6 +122,7 @@ impl Spec {
             failures: bundler.failures,
             origins: bundler.origins,
             implicit_wires: bundler.implicit_wires,
+            overlay_warnings: Vec::new(),
         })
     }
 

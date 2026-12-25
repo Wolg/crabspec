@@ -17,6 +17,8 @@ crabspec explain <code>     # for each code in the report
 
 Fix what you can in the spec (or in the Laravel code that generates it); accept the rest with [`--baseline`](cli.md#accepting-known-diagnostics).
 
+Scramble documents what it can infer. A controller that reads `$request->tag` without validating it gets no query parameter in the spec, and a `201` or `204` that a resource or a `response()->noContent()` doesn't make visible may be documented as `200`. Patch those in an [overlay](cli.md#patching-a-spec-you-cant-edit) rather than editing the exported spec, so re-exporting it doesn't lose the fixes: `crabspec generate openapi.json -o src/api --overlay fixes.yaml`.
+
 ## 2. Validation rules
 
 Most FormRequest rules have an OpenAPI equivalent that crabspec checks before your handler runs:

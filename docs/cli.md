@@ -57,6 +57,31 @@ crabspec operations src/api                  # lists just these operations
 
 Method names come from the selected operations alone, so a name crabspec numbers to avoid a clash in the whole spec can differ. To change the selection, run `generate` with the spec and every option.
 
+### Patching a spec you can't edit
+
+A vendor's spec, or one generated from code (Scramble's from a Laravel app), may be wrong in ways you can't fix at the source: a query parameter the controller reads without validating it, `200` where the API answers `201`. Keep the fixes in an [OpenAPI Overlay](https://spec.openapis.org/overlay/v1.0.0.html) file, and apply it with `--overlay` (repeatable, applied in order):
+
+```yaml
+# fixes.yaml
+overlay: 1.0.0
+info: {title: Fixes to the Scramble spec, version: '1'}
+actions:
+  - target: "$.paths['/articles'].get"
+    update:
+      parameters:
+        - {name: tag, in: query, schema: {type: string}}
+  - target: "$.paths['/users'].post.responses"
+    update: {'201': {$ref: '#/components/responses/User'}}
+  - target: "$.paths['/users'].post.responses['200']"
+    remove: true
+```
+
+```sh
+crabspec generate openapi.json -o src/api --overlay fixes.yaml
+```
+
+Each action's `target` is a JSONPath (RFC 9535) into the spec. `remove: true` deletes the nodes it selects. Otherwise `update` is merged into them: into an object, key by key (an object under both merges, anything else replaces what was there); into an array, as one more item. A target that matches nothing is reported (`overlay-target-unmatched`), since the spec may have moved on. Targets select from the OpenAPI 3 document: a Swagger 2.0 spec is converted first, and a multi-file spec is bundled, with other files' schemas under `components`. The overlays are recorded in `crabspec.json`, so `crabspec generate -o src/api` and `--check` apply them again.
+
 ### Receiving webhooks
 
 An API's `webhooks` are requests it sends to its clients. A client that receives them can generate the receiving side from the same spec:
@@ -176,6 +201,7 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
 | `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `overlay-target-unmatched` | other | An overlay action whose target matches nothing | Point `target` at a node the spec has (`$.paths['/articles'].get`), or remove the action. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
 | `path-fragment` | other | A path containing a `#` fragment | Remove the fragment from the path. |

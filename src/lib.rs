@@ -14,6 +14,7 @@ mod lower;
 mod naming;
 mod ops;
 mod overlap;
+mod overlay;
 mod registry;
 // The string-format checks the generated `rt` runs, shared to check defaults when generating.
 mod diff;
@@ -141,6 +142,7 @@ fn lower_spec(spec: &Spec, format_types: FormatTypes) -> ir::Api {
         &spec.implicit_wires,
     );
     spec.relocate(&mut api.warnings);
+    api.warnings.extend(spec.overlay_warnings.iter().cloned());
     api
 }
 

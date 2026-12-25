@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 — 2026-12-25
+
+### Added
+- `crabspec generate --overlay fixes.yaml` (repeatable): an [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) document patches the spec before generating (JSONPath targets, `update` merged, `remove`), for a spec you can't edit, such as a vendor's or one Scramble exports from a Laravel app. Recorded in `crabspec.json`, so regeneration and `--check` apply it again. A target that matches nothing is reported (`overlay-target-unmatched`).
+- `Spec::apply_overlay` in the library.
+
 ## 0.9.0 — 2026-12-25
 
 This is a minor release: `rt::Upload` gains a field, so code that builds one with a struct literal needs `file: None` (or `Upload::new`).

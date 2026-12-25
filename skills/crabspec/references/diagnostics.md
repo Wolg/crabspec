@@ -22,6 +22,7 @@ Every warning crabspec prints has a code. Fix the spec, then regenerate and conf
 | `module-dependency` | other | A dependency missing from your Cargo.toml (`--module`) | Add the line from the message to your crate's `[dependencies]` (for serde, add the `derive` feature). Nothing to change in the spec. |
 | `multiple-of-invalid` | ignored-constraint | A `multipleOf` that isn't a positive number | Use a positive `multipleOf`, or remove it. |
 | `oneof-ambiguous` | other | A `oneOf` whose variants can match the same value | Add a `discriminator` with a required property, or make each variant require a property the others don't have. |
+| `overlay-target-unmatched` | other | An overlay action whose target matches nothing | Point `target` at a node the spec has (`$.paths['/articles'].get`), or remove the action. |
 | `parameter-default-unused` | other | A parameter's `default` is not used | Give a default that the parameter's schema accepts. |
 | `parameter-location-unsupported` | ignored-constraint | A parameter in a location crabspec doesn't support | Use one of those locations (`in: query`), or describe the data in the request body. |
 | `path-fragment` | other | A path containing a `#` fragment | Remove the fragment from the path. |
