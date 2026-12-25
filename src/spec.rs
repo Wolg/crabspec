@@ -346,6 +346,21 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
                     if k == "not" || k == "propertyNames" {
                         continue;
                     }
+                    // `items` or `additionalProperties` on both: both apply. `true` adds
+                    // nothing, `false` allows nothing.
+                    if matches!(k.as_str(), "items" | "additionalProperties")
+                        && let Some(outer) = out.get(&k).cloned()
+                    {
+                        let both = match (&outer, &v) {
+                            (Value::Bool(false), _) | (_, Value::Bool(false)) => Value::Bool(false),
+                            (Value::Bool(true), _) => v,
+                            (_, Value::Bool(true)) => outer,
+                            _ if outer == v => outer,
+                            _ => serde_json::json!({ "allOf": [outer, v] }),
+                        };
+                        out.insert(k, both);
+                        continue;
+                    }
                     out.entry(k).or_insert(v);
                 }
             }
