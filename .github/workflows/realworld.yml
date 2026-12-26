@@ -1,16 +1,20 @@
 name: RealWorld parity
 
+# The generated code under examples/realworld changes whenever crabspec's output does (it's
+# regenerated each release), so `src/**` isn't watched: changes that don't move it can't
+# change the result.
 on:
   push:
     branches: [main]
-    paths: ["examples/realworld/**", "src/**", ".github/workflows/realworld.yml"]
+    paths: ["examples/realworld/**", ".github/workflows/realworld.yml"]
   pull_request:
-    paths: ["examples/realworld/**", "src/**", ".github/workflows/realworld.yml"]
+    paths: ["examples/realworld/**", ".github/workflows/realworld.yml"]
   workflow_dispatch:
 
 jobs:
   laravel:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -71,6 +75,7 @@ jobs:
         if: success() || failure()
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: examples/realworld/rust
       - name: RealWorld suite against the Rust port
         if: success() || failure()
