@@ -387,8 +387,22 @@ impl<'a> Lowerer<'a> {
         if values.as_ref().is_some_and(Vec::is_empty) {
             return None;
         }
-        // The `$ref`'s named type, when it is the merged type (not `number` for `integer`).
+        // Every member's `items` apply: one `allOf` of the different ones (`true` and `{}`
+        // add nothing).
+        let mut items: Vec<Value> = Vec::new();
+        for item in schemas.iter().filter_map(|s| s.get("items")) {
+            let empty =
+                item == &Value::Bool(true) || item.as_object().is_some_and(|m| m.is_empty());
+            if !empty && !items.contains(item) {
+                items.push(item.clone());
+            }
+        }
+        // The `$ref`'s named type, when it is the merged type (not `number` for `integer`)
+        // and no other member's `items` refine its elements.
         if let (Some(target), None) = (&first_ref, &values)
+            && (items.is_empty()
+                || (items.len() == 1
+                    && self.doc.pointer(target).and_then(|t| t.get("items")) == Some(&items[0])))
             && followed_type(self, &serde_json::json!({ "$ref": format!("#{target}") }))
                 .as_ref()
                 .and_then(Value::as_str)
@@ -417,13 +431,6 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .any(|k| s.contains_key(*k))
         });
-        // Every member's `items` apply: one `allOf` of the different ones.
-        let mut items: Vec<Value> = Vec::new();
-        for item in schemas.iter().filter_map(|s| s.get("items")) {
-            if !items.contains(item) {
-                items.push(item.clone());
-            }
-        }
         match items.len() {
             0 => {}
             1 => {
@@ -2178,5 +2185,12 @@ fn followed_type(lowerer: &Lowerer<'_>, schema: &Value) -> Option<Value> {
             None => break,
         }
     }
-    schema.get("type").cloned()
+    // Without one of its own, the type its `allOf` members agree on.
+    schema.get("type").cloned().or_else(|| {
+        schema
+            .get("allOf")?
+            .as_array()?
+            .iter()
+            .find_map(|m| followed_type(lowerer, m))
+    })
 }

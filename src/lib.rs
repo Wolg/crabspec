@@ -1534,6 +1534,12 @@ components:
     EnumNoNull: {allOf: [{type: [string, 'null']}, {enum: [a, b]}]}
     Ordered:
       allOf: [{type: array, items: {minLength: 2}}, {type: array, items: {type: string}}]
+    ArrayNotNull: {type: [string], anyOf: [{type: string}, {type: 'null'}]}
+    TrueItems:
+      allOf: [{type: array, items: {type: string}}, {type: array, items: true}]
+    AnyList: {type: array, items: {}}
+    RefRefined:
+      allOf: [{$ref: '#/components/schemas/AnyList'}, {type: array, items: {type: string}}]
 "#;
         let doc = super::spec::load(yaml).unwrap();
         let mut lowerer = super::lower::Lowerer::new(&doc);
@@ -1571,6 +1577,58 @@ components:
             ty => ty.clone(),
         };
         assert_eq!(item, Ty::String, "every member's items: strings");
+        let (_, nullable, _) = lowerer.ty_of(
+            &schema("ArrayNotNull"),
+            "/components/schemas/ArrayNotNull",
+            "ArrayNotNull",
+            super::lower::Dir::Read,
+        );
+        assert!(!nullable, "`type: [string]` rejects null");
+        for name in ["TrueItems", "RefRefined"] {
+            let ModelKind::Alias(Ty::Vec(item)) = &api.models[name].kind else {
+                panic!("{name}: {:?}", api.models[name].kind)
+            };
+            let item = match &**item {
+                Ty::Named(n) => match &api.models[n].kind {
+                    ModelKind::Alias(ty) => ty.clone(),
+                    other => panic!("{other:?}"),
+                },
+                ty => ty.clone(),
+            };
+            assert_eq!(item, Ty::String, "{name}: strings");
+        }
+    }
+
+    /// A nullable union's member with a `contains` of its own beside the schema's: both
+    /// apply, each with its own `minContains`.
+    #[test]
+    fn hoisted_member_keeps_its_contains() {
+        let yaml = r#"
+openapi: 3.1.0
+info: {title: t, version: '1'}
+paths: {}
+components:
+  schemas:
+    Both:
+      type: [array, 'null']
+      items: {type: integer}
+      contains: {minimum: 10}
+      anyOf: [{type: array, items: {type: integer}, contains: {maximum: 0}, minContains: 2}, {type: 'null'}]
+"#;
+        let doc = super::spec::load(yaml).unwrap();
+        let mut lowerer = super::lower::Lowerer::new(&doc);
+        let (_, _, c) = lowerer.ty_of(
+            &doc["components"]["schemas"]["Both"],
+            "/components/schemas/Both",
+            "Both",
+            super::lower::Dir::Read,
+        );
+        assert_eq!(c.contains.len(), 2, "both contains rules: {:?}", c.contains);
+        assert!(
+            c.contains.iter().any(|r| r.min == 2),
+            "the member's minContains: {:?}",
+            c.contains
+        );
     }
 
     /// `x-crabspec-upload` is read from the request body or the operation, and reported where

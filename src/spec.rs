@@ -351,9 +351,11 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         nullable = outer_nullable || (null_matches > 0 && (key == "anyOf" || null_matches == 1));
         // An outer `type` that doesn't list `null` rejects it, whatever the union allows.
         if !outer_nullable
-            && obj
-                .get("type")
-                .is_some_and(|t| t.is_string() && t != "null")
+            && obj.get("type").is_some_and(|t| match t {
+                Value::String(t) => t != "null",
+                Value::Array(ts) => !ts.iter().any(|t| t == "null"),
+                _ => false,
+            })
         {
             nullable = false;
         }
@@ -400,7 +402,22 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
         if rest.len() == 1 {
             // Hoist the single remaining member, keeping the outer schema's annotations.
             if let Value::Object(inner) = rest.pop().unwrap() {
+                let mut collided = false;
+                let mut kept = serde_json::Map::new();
+                // Two different `contains`: the member's `minContains`/`maxContains` count
+                // its own, so they stay with it rather than meet the outer one.
+                let contains_apart = matches!(
+                    (inner.get("contains"), out.get("contains")),
+                    (Some(a), Some(b)) if a != b
+                );
                 for (k, v) in inner {
+                    if contains_apart
+                        && matches!(k.as_str(), "contains" | "minContains" | "maxContains")
+                    {
+                        collided = true;
+                        kept.insert(k, v);
+                        continue;
+                    }
                     // A member's `not` and `propertyNames` aren't hoisted: merged into the
                     // outer schema they could meet its own or its `format`, so they aren't
                     // checked, and `diagnostics::scan` reports them.
@@ -416,29 +433,39 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
                     {
                         let both = match (&outer, &v) {
                             (Value::Bool(false), _) | (_, Value::Bool(false)) => Value::Bool(false),
-                            (Value::Bool(true), _) => v,
+                            (Value::Bool(true), _) => v.clone(),
                             (_, Value::Bool(true)) => outer,
                             _ if outer == v => outer,
-                            _ => serde_json::json!({ "allOf": [outer, v] }),
+                            _ => serde_json::json!({ "allOf": [outer, v.clone()] }),
                         };
-                        out.insert(k, both);
+                        out.insert(k.clone(), both);
+                        // Kept with the member too: its `contains` is read against them.
+                        kept.insert(k, v);
                         continue;
                     }
                     // A keyword both define (`minLength` here and there): both apply, the
-                    // member's through `allOf`. Annotations keep the outer schema's.
+                    // member's through `allOf` (below). Annotations keep the outer schema's.
                     match out.get(&k) {
                         Some(existing) if *existing != v && !ANNOTATIONS.contains(&k.as_str()) => {
-                            let rule = serde_json::json!({ k.clone(): v });
-                            match out.get_mut("allOf") {
-                                Some(Value::Array(all)) => all.push(rule),
-                                _ => {
-                                    out.insert("allOf".into(), Value::Array(vec![rule]));
-                                }
-                            }
+                            collided = true;
                         }
                         Some(_) => {}
                         None => {
-                            out.insert(k, v);
+                            out.insert(k.clone(), v.clone());
+                        }
+                    }
+                    kept.insert(k, v);
+                }
+                // The whole member, so a rule that depends on others beside it (`contains`
+                // with its `minContains`, `items`) keeps them.
+                if collided {
+                    for key in ANNOTATIONS {
+                        kept.remove(*key);
+                    }
+                    match out.get_mut("allOf") {
+                        Some(Value::Array(all)) => all.push(Value::Object(kept)),
+                        _ => {
+                            out.insert("allOf".into(), Value::Array(vec![Value::Object(kept)]));
                         }
                     }
                 }
