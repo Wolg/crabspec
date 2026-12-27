@@ -286,6 +286,13 @@ impl<'a> Lowerer<'a> {
         let mut queue: Vec<&Value> = members.iter().rev().collect();
         let mut expanded = 0;
         while let Some(member) = queue.pop() {
+            // Keywords beside a member's `$ref` (`items`, `maxItems`) apply with its target's.
+            if let Some(object) = member.as_object()
+                && object.contains_key("$ref")
+                && object.len() > 1
+            {
+                schemas.push(object);
+            }
             let mut resolved = member;
             for _ in 0..8 {
                 match get_ref(resolved).and_then(ref_pointer) {
@@ -1203,7 +1210,17 @@ impl<'a> Lowerer<'a> {
                 Some(ScalarAllOf::Ref(_, null) | ScalarAllOf::Inline(_, null)) => null,
                 None => strip_null(&target_schema).1,
             };
-            nullable |= !null_rejected && target_null && !self.oneof_rejects_null(&target_schema);
+            // (Nor where the schema's own `type` leaves `null` out: both apply.)
+            let type_rejects_null = !crate::spec::bool_field(schema, "nullable")
+                && schema.get("type").is_some_and(|t| match t {
+                    Value::String(t) => t != "null",
+                    Value::Array(ts) => !ts.iter().any(|t| t == "null"),
+                    _ => false,
+                });
+            nullable |= !null_rejected
+                && !type_rejects_null
+                && target_null
+                && !self.oneof_rejects_null(&target_schema);
             return (
                 Ty::Named(self.model_for(&target, dir)),
                 nullable,
