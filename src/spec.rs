@@ -406,10 +406,17 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
                 let mut kept = serde_json::Map::new();
                 // Two different `contains`: the member's `minContains`/`maxContains` count
                 // its own, so they stay with it rather than meet the outer one.
-                let contains_apart = matches!(
-                    (inner.get("contains"), out.get("contains")),
-                    (Some(a), Some(b)) if a != b
-                );
+                // (The same `contains` counted differently is two rules too.)
+                let counts = |m: &serde_json::Map<String, Value>| {
+                    (
+                        m.get("contains").cloned(),
+                        m.get("minContains").cloned(),
+                        m.get("maxContains").cloned(),
+                    )
+                };
+                let contains_apart = inner.contains_key("contains")
+                    && out.contains_key("contains")
+                    && counts(&inner) != counts(&out);
                 for (k, v) in inner {
                     if contains_apart
                         && matches!(k.as_str(), "contains" | "minContains" | "maxContains")
@@ -487,6 +494,11 @@ pub fn strip_null(schema: &Value) -> (Value, bool) {
 pub fn single_ref_wrapper(schema: &Value) -> Option<&str> {
     let all_of = schema.get("allOf")?.as_array()?;
     if all_of.len() != 1 || schema.get("properties").is_some() {
+        return None;
+    }
+    // `items` beside it, or beside its `$ref`, may refine the elements: read as an `allOf`
+    // then (`Lowerer::scalar_all_of`), not as the `$ref` alone.
+    if schema.get("items").is_some() || all_of[0].get("items").is_some() {
         return None;
     }
     get_ref(&all_of[0])

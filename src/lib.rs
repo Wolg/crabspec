@@ -1540,6 +1540,11 @@ components:
     AnyList: {type: array, items: {}}
     RefRefined:
       allOf: [{$ref: '#/components/schemas/AnyList'}, {type: array, items: {type: string}}]
+    MaybeString: {type: [string, 'null']}
+    RefNotNull: {type: [string], anyOf: [{$ref: '#/components/schemas/MaybeString'}, {type: 'null'}]}
+    WrapperItems: {items: {type: string}, allOf: [{$ref: '#/components/schemas/AnyList'}]}
+    SiblingItems:
+      allOf: [{$ref: '#/components/schemas/AnyList', items: {type: string}}, {minItems: 1}]
 "#;
         let doc = super::spec::load(yaml).unwrap();
         let mut lowerer = super::lower::Lowerer::new(&doc);
@@ -1584,7 +1589,17 @@ components:
             super::lower::Dir::Read,
         );
         assert!(!nullable, "`type: [string]` rejects null");
-        for name in ["TrueItems", "RefRefined"] {
+        let (_, nullable, _) = lowerer.ty_of(
+            &schema("RefNotNull"),
+            "/components/schemas/RefNotNull",
+            "RefNotNull",
+            super::lower::Dir::Read,
+        );
+        assert!(
+            !nullable,
+            "`type: [string]` rejects null beside a nullable `$ref`"
+        );
+        for name in ["TrueItems", "RefRefined", "WrapperItems", "SiblingItems"] {
             let ModelKind::Alias(Ty::Vec(item)) = &api.models[name].kind else {
                 panic!("{name}: {:?}", api.models[name].kind)
             };
@@ -1614,6 +1629,12 @@ components:
       items: {type: integer}
       contains: {minimum: 10}
       anyOf: [{type: array, items: {type: integer}, contains: {maximum: 0}, minContains: 2}, {type: 'null'}]
+    SameCounted:
+      type: [array, 'null']
+      items: {type: integer}
+      contains: {minimum: 10}
+      minContains: 0
+      anyOf: [{type: array, items: {type: integer}, contains: {minimum: 10}}, {type: 'null'}]
 "#;
         let doc = super::spec::load(yaml).unwrap();
         let mut lowerer = super::lower::Lowerer::new(&doc);
@@ -1627,6 +1648,17 @@ components:
         assert!(
             c.contains.iter().any(|r| r.min == 2),
             "the member's minContains: {:?}",
+            c.contains
+        );
+        let (_, _, c) = lowerer.ty_of(
+            &doc["components"]["schemas"]["SameCounted"],
+            "/components/schemas/SameCounted",
+            "SameCounted",
+            super::lower::Dir::Read,
+        );
+        assert!(
+            c.contains.iter().any(|r| r.min == 1),
+            "the member's implicit minContains 1: {:?}",
             c.contains
         );
     }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.0 — 2026-12-27
+
+This is a minor release: servers enforce rules they dropped, so they reject input they accepted. It fixes what the review of 0.18.0 found (#56).
+
+### Fixed
+- A schema whose own `type` leaves out `null` rejects it beside a nullable `$ref` member (`type: [string], anyOf: [{$ref: MaybeString}, {type: 'null'}]`).
+- `allOf: [{$ref}]` with `items` beside it (or beside the `$ref`) applies those items instead of the `$ref`'s alone.
+- Keywords beside a `$ref` member of an `allOf` (`{$ref: List, items: {type: string}}`) apply with its target's.
+- The same `contains` counted differently (`minContains: 0` beside an implicit `1`) is two rules, both checked.
+
 ## 0.18.0 — 2026-12-27
 
 This is a minor release: servers enforce rules they dropped, so they reject input they accepted. It fixes what a review of 0.17.0 found.
