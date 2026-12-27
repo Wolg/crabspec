@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0 — 2026-12-27
+
+This is a minor release: servers enforce rules they dropped, so they reject input they accepted. It fixes what a review of 0.17.0 found.
+
+### Fixed
+- An outer `type` listed as an array without `null` (`type: [string]`) rejects `null` beside a union with a `null` member, as a plain `type: string` does.
+- A nullable union's member whose `contains` differs from the schema's keeps its own, with its `minContains`/`maxContains` and `items`: both rules apply.
+- `items: true` (or `{}`) in an array `allOf` member adds nothing, so the elements keep the other members' type.
+- An array `allOf` of a `$ref` and a member that refines its items reads the refined items instead of the `$ref`'s.
+- A schema's own item rules apply when its type comes from a nested `allOf`.
+
 ## 0.17.0 — 2026-12-26
 
 This is a minor release: servers enforce rules they dropped, so they reject input they accepted.
