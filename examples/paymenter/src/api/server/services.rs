@@ -379,7 +379,7 @@ pub(super) async fn handle_services_index<S: ServicesApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_services_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_services_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -516,7 +516,7 @@ pub(super) async fn handle_services_store<S: ServicesApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_services_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_services_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -618,7 +618,7 @@ pub(super) async fn handle_services_show<S: ServicesApi, P: rt::ProblemRenderer>
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_services_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_services_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -724,7 +724,7 @@ pub(super) async fn handle_services_update<S: ServicesApi, P: rt::ProblemRendere
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_services_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_services_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -824,7 +824,7 @@ pub(super) async fn handle_services_destroy<S: ServicesApi, P: rt::ProblemRender
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_services_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_services_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

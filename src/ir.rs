@@ -765,6 +765,28 @@ impl RequestBody {
         self.disk_uploads && self.media.multipart && matches!(self.kind, BodyKind::Json(_))
     }
 
+    /// Whether the server hands the handler this raw body as a stream
+    /// (`x-crabspec-upload: stream`).
+    pub fn raw_streams(&self) -> bool {
+        self.stream_uploads && matches!(self.kind, BodyKind::Raw(_))
+    }
+
+    /// Whether the server saves this raw body to a temporary file (`x-crabspec-upload: disk`).
+    pub fn raw_to_disk(&self) -> bool {
+        self.disk_uploads && matches!(self.kind, BodyKind::Raw(_))
+    }
+
+    /// Whether a raw body is streamed or saved to disk.
+    pub fn raw_upload(&self) -> bool {
+        self.raw_streams() || self.raw_to_disk()
+    }
+
+    /// Whether the server hands the handler its own `<Op>Parts` request: a streamed body, or
+    /// a raw body saved to disk.
+    pub fn own_request(&self) -> bool {
+        self.streams() || self.raw_upload()
+    }
+
     /// Whether the server hands this body to the handler as a stream of parts.
     /// Only a required body that is multipart alone: a client sending JSON or a form, or no
     /// body, couldn't be handed a stream of parts.

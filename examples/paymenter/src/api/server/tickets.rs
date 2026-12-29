@@ -380,7 +380,7 @@ pub(super) async fn handle_tickets_index<S: TicketsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tickets_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tickets_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -522,7 +522,7 @@ pub(super) async fn handle_tickets_store<S: TicketsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tickets_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tickets_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -624,7 +624,7 @@ pub(super) async fn handle_tickets_show<S: TicketsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tickets_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tickets_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -730,7 +730,7 @@ pub(super) async fn handle_tickets_update<S: TicketsApi, P: rt::ProblemRenderer>
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tickets_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tickets_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -830,7 +830,7 @@ pub(super) async fn handle_tickets_destroy<S: TicketsApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tickets_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tickets_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

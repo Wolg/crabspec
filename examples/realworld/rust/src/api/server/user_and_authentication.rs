@@ -381,7 +381,7 @@ pub(super) async fn handle_get_current_user<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_get_current_user<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_get_current_user<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -471,7 +471,10 @@ pub(super) async fn handle_update_current_user<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_update_current_user<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_update_current_user<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

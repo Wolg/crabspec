@@ -696,6 +696,13 @@ fn check_reports_owned_files_and_reads_the_manifest() {
         "// mine now\n"
     );
     assert!(crabspec(&dir, &["check", "api"]).status.success());
+    // `-o`, as `generate` takes it, works too; not beside the positional directory.
+    assert!(crabspec(&dir, &["check", "-o", "api"]).status.success());
+    assert!(
+        !crabspec(&dir, &["check", "api", "-o", "api"])
+            .status
+            .success()
+    );
 }
 
 #[test]

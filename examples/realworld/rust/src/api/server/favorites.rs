@@ -204,7 +204,10 @@ pub(super) async fn handle_create_article_favorite<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_create_article_favorite<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_create_article_favorite<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -311,7 +314,10 @@ pub(super) async fn handle_delete_article_favorite<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_delete_article_favorite<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_delete_article_favorite<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

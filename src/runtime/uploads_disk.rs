@@ -673,6 +673,85 @@ impl StreamPart<'_> {
     }
 }
 
+// ------------------------------------------------------------------------------ raw bodies
+
+/// The raw body (`application/octet-stream`, `image/png`, ...) of an operation marked
+/// `x-crabspec-upload: stream`, read as it arrives (after authentication, within axum's
+/// `DefaultBodyLimit`): pass a large upload on without holding it in memory.
+///
+/// ```ignore
+/// while let Some(chunk) = request.body.chunk().await? {
+///     file.write_all(&chunk).await?;
+/// }
+/// ```
+pub struct RawStream {
+    reader: BodyReader,
+    /// The request's `Content-Type`, if it sent one.
+    pub content_type: Option<String>,
+}
+
+impl RawStream {
+    #[doc(hidden)]
+    pub fn new(parts: &axum::http::request::Parts, body: Body) -> Self {
+        use axum::RequestExt;
+        let content_type = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let body = axum::http::Request::from_parts(parts.clone(), body).into_limited_body();
+        RawStream { reader: BodyReader { body, buf: Vec::new(), at: 0, pending: Bytes::new(), eof: false }, content_type }
+    }
+
+    /// The next piece of the body, as it arrives; `None` at its end. A body over axum's
+    /// `DefaultBodyLimit` is a `413`.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, Problem> {
+        let r = &mut self.reader;
+        if !r.pending.is_empty() {
+            return Ok(Some(std::mem::take(&mut r.pending)));
+        }
+        while !r.eof {
+            let frame = std::future::poll_fn(|cx| http_body::Body::poll_frame(std::pin::Pin::new(&mut r.body), cx)).await;
+            match frame {
+                None => r.eof = true,
+                Some(Err(error)) => return Err(body_read_error(error)),
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data()
+                        && !data.is_empty()
+                    {
+                        return Ok(Some(data));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The whole body, at most `limit` bytes (`413` beyond).
+    pub async fn bytes(&mut self, limit: usize) -> Result<Bytes, Problem> {
+        let mut out = Vec::new();
+        while let Some(chunk) = self.chunk().await? {
+            if out.len() + chunk.len() > limit {
+                return Err(Problem::new(ProblemKind::BodyTooLarge, StatusCode::PAYLOAD_TOO_LARGE, format!("the request body is larger than {limit} bytes")));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(Bytes::from(out))
+    }
+}
+
+/// Reads the raw body of an operation marked `x-crabspec-upload: disk` into a temporary
+/// file as it arrives (within axum's `DefaultBodyLimit`): an [`Upload`] with the request's
+/// `Content-Type`, whose `file` is the temporary file (`None`, with empty `bytes`, for an
+/// empty body).
+#[doc(hidden)]
+pub async fn read_raw_to_disk(parts: &axum::http::request::Parts, body: Body) -> Result<Upload, Problem> {
+    let mut stream = RawStream::new(parts, body);
+    let mut sink = Sink::File(None, 0, upload_hasher());
+    let mut text = 0;
+    while let Some(chunk) = stream.chunk().await? {
+        sink.write(&chunk, &mut text).await?;
+    }
+    let (_, file) = sink.finish().await?;
+    Ok(Upload { filename: None, content_type: stream.content_type, bytes: Bytes::new(), file })
+}
+
 /// A stream's rejection (`?` on [`MultipartStream`]) keeps its status (`400`, `413`).
 impl From<Problem> for Error {
     fn from(problem: Problem) -> Self {

@@ -192,7 +192,7 @@ pub(super) async fn handle_products_index<S: ProductsApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_products_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_products_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -355,7 +355,7 @@ pub(super) async fn handle_products_show<S: ProductsApi, P: rt::ProblemRenderer>
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_products_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_products_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

@@ -222,6 +222,71 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UploadSummary"
+  /raw-disk:
+    post:
+      operationId: rawDisk
+      requestBody:
+        required: true
+        x-crabspec-upload: disk
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: What arrived, saved to disk.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
+  /raw-stream:
+    post:
+      operationId: rawStream
+      x-crabspec-upload: stream
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: What arrived, read as it came.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSummary"
+  /raw-marked:
+    put:
+      operationId: rawMarked
+      requestBody:
+        x-crabspec-raw: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "204":
+          description: Taken in memory.
+  /pictures:
+    get:
+      operationId: picture
+      parameters:
+        - {name: kind, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: A picture of whatever type the server has.
+          content:
+            image/*:
+              schema: {type: string, format: binary}
+  /documents:
+    get:
+      operationId: document
+      responses:
+        "200":
+          description: A PDF or a PNG.
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
 components:
   schemas:
     Tick:

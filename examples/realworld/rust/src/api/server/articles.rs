@@ -466,7 +466,7 @@ pub(super) async fn handle_get_articles_feed<S: ArticlesApi, P: rt::ProblemRende
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_get_articles_feed<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_get_articles_feed<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -656,7 +656,7 @@ pub(super) async fn handle_create_article<S: ArticlesApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_create_article<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_create_article<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -808,7 +808,7 @@ pub(super) async fn handle_update_article<S: ArticlesApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_update_article<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_update_article<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -910,7 +910,7 @@ pub(super) async fn handle_delete_article<S: ArticlesApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_delete_article<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_delete_article<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

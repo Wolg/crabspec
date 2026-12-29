@@ -64,6 +64,7 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
     let router = router(api, &groups, &modules);
     let operations = operation_items(api);
     let security = security_items(api);
+    let authenticate = authenticate_items(api, &modules);
     let module_items = groups.keys().map(|group| {
         let module = format_ident!("{}", modules[group]);
         quote! {
@@ -92,6 +93,7 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
             #(#module_items)*
             #operations
             #security
+            #authenticate
             #router
         },
     )];
@@ -127,18 +129,20 @@ pub fn server_files(api: &Api) -> Vec<(String, TokenStream)> {
 }
 
 /// The request type the server's handler takes: the shared request, or for an operation
-/// marked `x-crabspec-upload: stream`, `<Op>Parts` with the body as a stream.
+/// marked `x-crabspec-upload: stream` (or `disk`, for a raw body), `<Op>Parts` with the body
+/// as a stream (or a file).
 pub(crate) fn server_request_name(op: &Operation) -> proc_macro2::Ident {
-    if op.body.as_ref().is_some_and(|b| b.streams()) {
+    if op.body.as_ref().is_some_and(|b| b.own_request()) {
         format_ident!("{}Parts", op.type_prefix)
     } else {
         request_name(op)
     }
 }
 
-/// `<Op>Parts`: the parameters, and the multipart body as `rt::MultipartStream`.
+/// `<Op>Parts`: the parameters, and the body as `rt::MultipartStream` (a raw body as
+/// `rt::RawStream`, or saved to disk as `rt::Upload`).
 pub(crate) fn stream_request(op: &Operation) -> Option<TokenStream> {
-    op.body.as_ref().filter(|b| b.streams())?;
+    let b = op.body.as_ref().filter(|b| b.own_request())?;
     let name = server_request_name(op);
     let fields = op.params.iter().map(|p| {
         let field = ident(&p.ident);
@@ -146,8 +150,27 @@ pub(crate) fn stream_request(op: &Operation) -> Option<TokenStream> {
         let doc = doc_attr(&p.doc);
         quote!(#doc pub #field: #ty,)
     });
+    let (how, body_doc, body_ty) = if b.raw_streams() {
+        (
+            "its body read as it arrives (`x-crabspec-upload: stream`)",
+            " The body, read as it arrives.",
+            quote!(rt::RawStream),
+        )
+    } else if b.raw_to_disk() {
+        (
+            "its body saved to a temporary file (`x-crabspec-upload: disk`)",
+            " The body in a temporary file (deleted when dropped, unless persisted).",
+            quote!(rt::Upload),
+        )
+    } else {
+        (
+            "its multipart body read as it arrives (`x-crabspec-upload: stream`)",
+            " The parts, in the order the client sent them.",
+            quote!(rt::MultipartStream),
+        )
+    };
     let doc = format!(
-        " Input of `{} {}`, its multipart body read as it arrives (`x-crabspec-upload: stream`).",
+        " Input of `{} {}`, {how}.",
         op.http_method.to_uppercase(),
         op.path
     );
@@ -155,8 +178,8 @@ pub(crate) fn stream_request(op: &Operation) -> Option<TokenStream> {
         #[doc = #doc]
         pub struct #name {
             #(#fields)*
-            /// The parts, in the order the client sent them.
-            pub body: rt::MultipartStream,
+            #[doc = #body_doc]
+            pub body: #body_ty,
         }
     })
 }
@@ -446,7 +469,11 @@ fn response_variant(r: &Response, raw_body: &TokenStream) -> TokenStream {
     let headers = r.headers.iter().map(|h| {
         let name = ident(&h.ident);
         let ty = header_ty(h);
-        let doc = format!(" `{}` response header.", h.wire);
+        let doc = if h.wire == "content-type" {
+            " The body's media type (`image/png`), sent as `Content-Type`: the spec leaves it to the handler.".to_string()
+        } else {
+            format!(" `{}` response header.", h.wire)
+        };
         quote!(#[doc = #doc] #name: #ty,)
     });
     quote!(#doc #name { #status #body #(#headers)* },)
@@ -886,7 +913,19 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
     // temporary files.
     let disk = op.body.as_ref().filter(|b| b.saves_to_disk());
     let stream = op.body.as_ref().is_some_and(|b| b.streams());
+    let raw_stream = op.body.as_ref().is_some_and(|b| b.raw_streams());
+    let raw_disk = op.body.as_ref().is_some_and(|b| b.raw_to_disk());
     let read_body = uses_body.then(|| match disk.map(|b| &b.kind) {
+        // A raw body: as it arrives, or into a temporary file.
+        _ if raw_stream => quote! {
+            let body = rt::RawStream::new(&parts, body);
+        },
+        _ if raw_disk => quote! {
+            let body = match rt::read_raw_to_disk(&parts, body).await {
+                Ok(body) => body,
+                Err(problem) => return rt::reject(problems, problem),
+            };
+        },
         // `x-crabspec-upload: stream`: the handler reads the parts.
         _ if stream => quote! {
             let body = match rt::MultipartStream::new(&parts, body) {
@@ -917,6 +956,10 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         build_args.push(quote!(body));
         if stream {
             build_params.push(quote!(__body: rt::MultipartStream));
+        } else if raw_stream {
+            build_params.push(quote!(__body: rt::RawStream));
+        } else if raw_disk {
+            build_params.push(quote!(__body: rt::Upload));
         } else if disk.is_some() {
             build_params.push(quote!(__body: rt::SpooledBody));
         } else {
@@ -975,7 +1018,7 @@ fn handler(op: &Operation, models: &Models, schemes: &[SecurityScheme]) -> Token
         }
     });
     let body_parse = op.body.as_ref().map(|b| match &b.kind {
-        _ if b.streams() => quote!(let body = __body;),
+        _ if b.own_request() => quote!(let body = __body;),
         // Accepted as a form or multipart too: decoded per `Content-Type`, then checked as one.
         BodyKind::Json(ty) if !b.media.json_only() => {
             let (checks, plan) = root_checks(ty, &b.constraints, models).unwrap_or((quote!(), None));
@@ -1643,7 +1686,7 @@ fn authenticate_fn(
         }
     });
     quote! {
-        async fn #name<S: Security, P: rt::ProblemRenderer>(
+        pub(super) async fn #name<S: Security, P: rt::ProblemRenderer>(
             service: &S,
             problems: &P,
             __headers: &HeaderMap,
@@ -1763,6 +1806,69 @@ fn operation_items(api: &Api) -> TokenStream {
 }
 
 /// The `Security` trait, when the spec declares security schemes.
+/// `authenticate`: a route written by hand checks its caller the way an operation does.
+fn authenticate_items(api: &Api, modules: &IndexMap<&str, String>) -> TokenStream {
+    if api.operations.iter().all(|op| op.security.is_none()) {
+        return quote!();
+    }
+    let arms = api.operations.iter().map(|op| {
+        let variant = ident(&variant_name(&op.type_prefix));
+        match &op.security {
+            None => quote!(Operation::#variant => Ok(None),),
+            Some(security) => {
+                let module = format_ident!("{}", modules[op.group.as_str()]);
+                let function = format_ident!("authenticate_{}", snake(&op.type_prefix));
+                let wrap = (!security.anonymous).then(|| quote!(.map(Some)));
+                quote!(Operation::#variant => #module::#function(service, problems, headers, &query).await #wrap,)
+            }
+        }
+    });
+    quote! {
+        /// Checks the caller of a route you wrote yourself (one outside the spec) the way
+        /// `operation` checks its own: the same security schemes and scopes, the same
+        /// [`Security`] methods (called with `operation`), and the same `401` and `403`
+        /// responses. `Ok(None)` when `operation` isn't secured, or lets an anonymous caller in
+        /// and the request has no credential.
+        ///
+        /// ```ignore
+        /// async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+        ///     let user = match server::authenticate(&*app, server::Operation::GetMe, &headers, &uri).await {
+        ///         Ok(Some(user)) => user,
+        ///         Ok(None) => unreachable!("`GetMe` requires a caller"),
+        ///         Err(response) => return response,
+        ///     };
+        ///     // ...
+        /// }
+        /// ```
+        pub async fn authenticate<S: Security>(
+            service: &S,
+            operation: Operation,
+            headers: &HeaderMap,
+            uri: &axum::http::Uri,
+        ) -> Result<Option<S::Principal>, Response> {
+            authenticate_with_problems(service, &rt::DefaultRenderer, operation, headers, uri).await
+        }
+
+        /// [`authenticate`], its `401` and `403` rendered by `problems` (as the router's are by
+        /// [`router_with_problems`]).
+        pub async fn authenticate_with_problems<S: Security, P: rt::ProblemRenderer>(
+            service: &S,
+            problems: &P,
+            operation: Operation,
+            headers: &HeaderMap,
+            uri: &axum::http::Uri,
+        ) -> Result<Option<S::Principal>, Response> {
+            // A query parameter credential (an API key) is read from the URI.
+            let query = Query::<Vec<(String, String)>>::try_from_uri(uri)
+                .map(|q| q.0)
+                .unwrap_or_default();
+            match operation {
+                #(#arms)*
+            }
+        }
+    }
+}
+
 fn security_items(api: &Api) -> TokenStream {
     if api.security_schemes.is_empty() && api.operations.iter().all(|op| op.security.is_none()) {
         return quote!();

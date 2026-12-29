@@ -107,7 +107,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
         if secured {
             let _ = writeln!(
                 w,
-                "- Secured operations need the `Security` trait: crabspec extracts each credential, your methods decide who it belongs to (`rt::AuthError::Invalid` is 401, `Forbidden` 403), and the caller arrives as `ctx.auth`."
+                "- Secured operations need the `Security` trait: crabspec extracts each credential, your methods decide who it belongs to (`rt::AuthError::Invalid` is 401, `Forbidden` 403), and the caller arrives as `ctx.auth`. A route added by hand outside the spec reuses an operation's checks with `server::authenticate(&app, Operation::X, &headers, &uri)`."
             );
         }
         let _ = writeln!(

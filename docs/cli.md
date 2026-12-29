@@ -105,10 +105,10 @@ crabspec check src/api --strict --baseline crabspec-baseline.json          # in 
 ## `crabspec check`
 
 ```
-crabspec check [DIR] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
+crabspec check [DIR | -o <DIR>] [--strict] [--report <PATH>] [--baseline <PATH>] [--format <FORMAT>]
 ```
 
-`crabspec generate --check -o DIR` with the spec and options from `DIR/crabspec.json` (`DIR` defaults to `.`). Exit code 0 when up to date, 1 when stale, 3 when `--strict` fails, 4 when there is no `crabspec.json`, the spec can't be read or the baseline isn't a `--report` file. This is the command for CI and for agents to confirm their work.
+`crabspec generate --check -o DIR` with the spec and options from `DIR/crabspec.json` (`DIR` defaults to `.`; `-o DIR` works too, as with `generate`). Exit code 0 when up to date, 1 when stale, 3 when `--strict` fails, 4 when there is no `crabspec.json`, the spec can't be read or the baseline isn't a `--report` file. This is the command for CI and for agents to confirm their work.
 
 ## JSON output
 
@@ -214,8 +214,9 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `path-segment-malformed` | skipped-operation | A malformed path segment | Write each variable as `{name}` with balanced braces. |
 | `path-segment-multiple-parameters` | skipped-operation | Several parameters in one path segment | Split the parameters into separate segments, or use one parameter and parse it in the handler. |
 | `pattern-unsupported` | ignored-constraint | A `pattern` Rust's regex engine can't check | Rewrite the pattern without look-around or backreferences, or check it in your handler. |
-| `raw-request-body` | lost-type | A request body passed through as raw bytes | Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`. |
+| `raw-request-body` | lost-type | A request body passed through as raw bytes | If raw bytes are what you want (uploads), mark the body `x-crabspec-raw: true`, or `x-crabspec-upload: disk` or `stream` to keep a large body out of memory: then there's no diagnostic. Or accept the existing ones with `--baseline`. For structured data, use `application/json`. |
 | `required-not-string` | ignored-constraint | A `required` entry that isn't a property name | Quote the name: `required: ['n']`. |
+| `response-content-type` | other | A response whose media type the handler chooses | Nothing: set it in the response's `content_type` (`Response::ok(bytes.into(), "image/png".into())`); it's sent as the `Content-Type` header. List one concrete type instead to fix it in the spec. |
 | `response-header-invalid` | ignored-constraint | A response header whose name isn't a valid HTTP header name | Use a valid header name (letters, digits and `-`). |
 | `response-key-unrecognised` | ignored-constraint | A `responses` key that isn't a status code | Use a status code, a range or `default` as the key (quoted in YAML). |
 | `responses-missing` | lost-type | An operation without responses | Describe at least one response. |
@@ -228,7 +229,7 @@ Every code, with its impact and the fix. `crabspec explain <code>` adds the caus
 | `union-nullable-member` | rejects-valid-input | A nullable member inside a union | Make the union itself nullable (`oneOf: [..., {type: 'null'}]` at the property) instead of a member. |
 | `union-tag-mismatch` | other | A variant whose tag disagrees with the mapping | Make the variant's tag value and the mapping agree. |
 | `unsupported-keyword` | ignored-constraint, lost-type | A schema keyword crabspec doesn't implement | Express the rule with supported keywords (`required`, `enum`, `oneOf` with a discriminator, `additionalProperties`), or check it in your handler. |
-| `upload-mode` | other | An `x-crabspec-upload` that doesn't apply | Put `x-crabspec-upload: disk` on an operation (or request body) that accepts `multipart/form-data`, or remove it. |
+| `upload-mode` | other | An `x-crabspec-upload` that doesn't apply | Put `x-crabspec-upload: disk` on an operation (or request body) that accepts a raw body or `multipart/form-data`, or remove it. |
 | `webhooks-ignored` | skipped-operation | The document's `webhooks` are not generated | To receive them, generate with `--webhooks` (each webhook becomes an operation at `/<name>`, tagged `webhooks`; add `--tag webhooks` for only them). Remove `webhooks` from the spec to silence it. |
 <!-- diagnostic-codes:end -->
 

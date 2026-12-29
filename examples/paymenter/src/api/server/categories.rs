@@ -189,7 +189,7 @@ pub(super) async fn handle_categories_index<S: CategoriesApi, P: rt::ProblemRend
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_categories_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_categories_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -327,7 +327,7 @@ pub(super) async fn handle_categories_show<S: CategoriesApi, P: rt::ProblemRende
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_categories_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_categories_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
