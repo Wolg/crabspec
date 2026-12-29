@@ -579,7 +579,7 @@ fn uses_disk_uploads(api: &ir::Api) -> bool {
     api.operations.iter().any(|op| {
         op.body
             .as_ref()
-            .is_some_and(|b| b.saves_to_disk() || b.streams())
+            .is_some_and(|b| b.saves_to_disk() || b.own_request())
     })
 }
 
@@ -670,8 +670,10 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let client = options.client || options.client_only;
     let forms = uses_forms(&api);
     let xml = uses_xml(&api);
+    // A raw body saved to disk or streamed uses the server's forms and disk runtimes.
+    let server_disk = uses_disk_uploads(&api) && !options.client_only;
     // The server's forms runtime (for XML too) reads files.
-    let upload = if forms || uses_files(&api) || (xml && !options.client_only) {
+    let upload = if forms || uses_files(&api) || ((xml || server_disk) && !options.client_only) {
         // `Bytes` is axum's re-export with the server, the `bytes` crate without.
         let bytes = if options.client_only {
             "bytes"
@@ -683,7 +685,7 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     } else {
         String::new()
     };
-    let forms_server = if (forms || xml) && !options.client_only {
+    let forms_server = if (forms || xml || server_disk) && !options.client_only {
         RUNTIME_FORMS_SERVER
     } else {
         ""
@@ -698,7 +700,7 @@ pub fn generate_spec(spec: &Spec, options: &Options) -> Result<Output> {
     let client_files = client && uses_files(&api);
     let sse = uses_sse(&api) && !options.client_only;
     let sse_server = if sse { RUNTIME_SSE_SERVER } else { "" };
-    let disk = uses_disk_uploads(&api) && !options.client_only;
+    let disk = server_disk;
     let disk_server = if disk { RUNTIME_UPLOADS_DISK } else { "" };
     let runtime = if options.client_only {
         format!("{RUNTIME_DOC_CLIENT_ONLY}\n{RUNTIME}\n{RUNTIME_FORMATS}{upload}{xml_runtime}")
@@ -1185,6 +1187,66 @@ mod tests {
             .into_iter()
             .map(|d| (d.code, d.pointer))
             .collect()
+    }
+
+    /// Raw request bodies marked as intended aren't reported; runtime response media types
+    /// are noted, and a JSON or concrete one isn't.
+    #[test]
+    fn raw_bodies_marked_intended_and_runtime_media_types() {
+        let yaml = r#"
+openapi: 3.1.0
+info: {title: t, version: '1'}
+paths:
+  /a:
+    post:
+      requestBody: {content: {application/octet-stream: {}}}
+      responses: {'200': {description: ok, content: {image/*: {}}}}
+  /b:
+    post:
+      requestBody: {x-crabspec-raw: true, content: {application/octet-stream: {}}}
+      responses: {'200': {description: ok, content: {application/pdf: {}, image/png: {}}}}
+  /c:
+    post:
+      x-crabspec-upload: stream
+      requestBody: {content: {application/zip: {}}}
+      responses: {'200': {description: ok, content: {image/png: {}, application/json: {}}}}
+  /d:
+    post:
+      requestBody: {x-crabspec-upload: disk, content: {application/zip: {}}}
+      responses: {'200': {description: ok, content: {text/event-stream: {}}}}
+    head:
+      responses: {'200': {description: ok, content: {image/*: {}}}}
+  /e:
+    post:
+      x-crabspec-upload: disk
+      requestBody: {x-crabspec-upload: memory, content: {application/zip: {}}}
+      responses: {'204': {description: ok}}
+"#;
+        let found = codes(yaml);
+        let at = |code: &str| -> Vec<String> {
+            found
+                .iter()
+                .filter(|(c, _)| *c == code)
+                .filter_map(|(_, p)| p.clone())
+                .collect()
+        };
+        assert_eq!(
+            at("raw-request-body"),
+            ["/paths/~1a/post/requestBody", "/paths/~1e/post/requestBody"]
+        );
+        assert_eq!(
+            at("response-content-type"),
+            [
+                "/paths/~1a/post/responses/200/content",
+                "/paths/~1b/post/responses/200/content"
+            ]
+        );
+        assert!(at("upload-mode").is_empty(), "{found:?}");
+        let api = super::lower(&super::spec::load(yaml).unwrap());
+        let body = |i: usize| api.operations[i].body.as_ref().unwrap();
+        assert!(!body(1).own_request());
+        assert!(body(2).raw_streams() && body(2).own_request());
+        assert!(body(3).raw_to_disk() && body(3).own_request());
     }
 
     /// OpenAPI 3.2 is read: reusable media types resolve, `xml.nodeType` maps onto the 3.1

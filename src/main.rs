@@ -34,8 +34,11 @@ enum Command {
     /// its `crabspec.json` (`crabspec generate --check -o <DIR>`).
     Check {
         /// The generated directory (the one holding `crabspec.json`).
-        #[arg(default_value = ".")]
+        #[arg(default_value = ".", conflicts_with = "out")]
         dir: PathBuf,
+        /// The generated directory, as `generate -o` takes it (instead of `DIR`).
+        #[arg(short, long, value_name = "DIR")]
+        out: Option<PathBuf>,
         /// Also fail if any diagnostic weakens the contract.
         #[arg(long)]
         strict: bool,
@@ -886,7 +889,7 @@ fn generate(args: GenerateArgs) -> Res<Outcome> {
         let codes: BTreeSet<&str> = losses.iter().map(|d| d.code).collect();
         let new = if baseline.is_some() { " new" } else { "" };
         outcome.next.push(format!(
-            "{}{new} diagnostic(s) weaken the contract ({}): see `crabspec explain <code>`, then fix the spec, not the generated code",
+            "{}{new} diagnostic(s) weaken the contract ({}): see `crabspec explain <code>`, then fix the spec, not the generated code (or, if one is intended, accept it with `--report accepted.json` and then `--baseline accepted.json`)",
             losses.len(),
             codes.into_iter().collect::<Vec<_>>().join(", ")
         ));
@@ -1467,6 +1470,7 @@ fn run(command: Command) -> Res<Outcome> {
         Command::Generate(args) => generate(args),
         Command::Check {
             dir,
+            out,
             strict,
             report,
             baseline,
@@ -1475,7 +1479,7 @@ fn run(command: Command) -> Res<Outcome> {
             let mut outcome = generate(GenerateArgs {
                 overlay: Vec::new(),
                 spec: None,
-                out: dir,
+                out: out.unwrap_or(dir),
                 name: None,
                 module: false,
                 check: true,

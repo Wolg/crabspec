@@ -677,7 +677,7 @@ pub(super) async fn handle_me<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_me<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_me<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -746,7 +746,7 @@ pub(super) async fn handle_admin_stats<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_admin_stats<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_admin_stats<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -815,7 +815,7 @@ pub(super) async fn handle_feed<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_feed<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_feed<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -901,7 +901,7 @@ pub(super) async fn handle_upload<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_upload<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_upload<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1047,7 +1047,7 @@ pub(super) async fn handle_partner<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_partner<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_partner<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1141,7 +1141,7 @@ pub(super) async fn handle_tls_only<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_tls_only<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_tls_only<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1186,7 +1186,7 @@ pub(super) async fn handle_combo<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_combo<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_combo<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1278,7 +1278,7 @@ pub(super) async fn handle_self_<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_self_<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_self_<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1355,7 +1355,7 @@ pub(super) async fn handle_authenticate_feed<S: DefaultApi, P: rt::ProblemRender
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_authenticate_feed<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_authenticate_feed<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1425,7 +1425,7 @@ pub(super) async fn handle_build_me<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_build_me<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_build_me<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1502,7 +1502,7 @@ pub(super) async fn handle_partial_undeclared<S: DefaultApi, P: rt::ProblemRende
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_partial_undeclared<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_partial_undeclared<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1558,7 +1558,7 @@ pub(super) async fn handle_cookie_optional<S: DefaultApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_cookie_optional<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_cookie_optional<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1633,7 +1633,7 @@ pub(super) async fn handle_reports<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_reports<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_reports<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1725,7 +1725,7 @@ pub(super) async fn handle_get_profile<S: DefaultApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_get_profile<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_get_profile<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -1806,7 +1806,7 @@ pub(super) async fn handle_update_profile<S: DefaultApi, P: rt::ProblemRenderer>
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_update_profile<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_update_profile<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

@@ -280,3 +280,53 @@ async fn a_json_body_needs_a_json_content_type() {
     let response = app.clone().oneshot(upper).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "media types are case-insensitive");
 }
+
+/// A route outside the spec checks its caller the way `GET /me` does, with the same
+/// `Security` methods and the same `401`.
+#[tokio::test]
+async fn a_handwritten_route_reuses_an_operations_authentication() {
+    use axum::extract::State;
+    use axum::http::{HeaderMap, Uri};
+    use axum::response::{IntoResponse, Response};
+    use secured::api::server::{self, Operation};
+    use std::sync::Arc;
+
+    async fn avatar(State(service): State<Arc<secured::Service>>, headers: HeaderMap, uri: Uri) -> Response {
+        match server::authenticate(&*service, Operation::Me, &headers, &uri).await {
+            Ok(Some(user)) => format!("avatar of {}", user.name).into_response(),
+            Ok(None) => unreachable!("`GET /me` requires a caller"),
+            Err(response) => response,
+        }
+    }
+    async fn maybe(State(service): State<Arc<secured::Service>>, headers: HeaderMap, uri: Uri) -> Response {
+        match server::authenticate(&*service, Operation::Feed, &headers, &uri).await {
+            Ok(user) => format!("{:?}", user.map(|u| u.name)).into_response(),
+            Err(response) => response,
+        }
+    }
+    let app = axum::Router::new()
+        .route("/avatar", axum::routing::get(avatar))
+        .route("/maybe", axum::routing::get(maybe))
+        .with_state(Arc::new(secured::Service::default()));
+    let text = |app: &axum::Router, uri: &'static str, auth: Option<String>| {
+        let app = app.clone();
+        async move {
+            let mut request = Request::get(uri);
+            if let Some(auth) = auth {
+                request = request.header("authorization", auth);
+            }
+            let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            let status = response.status();
+            let challenge = response.headers().get("www-authenticate").map(|v| v.to_str().unwrap().to_string());
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, challenge, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    let (status, _, body) = text(&app, "/avatar", Some(bearer("alice-token"))).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "avatar of alice"));
+    let (status, challenge, _) = text(&app, "/avatar", None).await;
+    assert_eq!((status, challenge.as_deref()), (StatusCode::UNAUTHORIZED, Some("Bearer")));
+    assert_eq!(text(&app, "/avatar", Some(bearer("nope"))).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(text(&app, "/maybe", None).await.2, "None");
+    assert_eq!(text(&app, "/maybe", Some(bearer("alice-token"))).await.2, "Some(\"alice\")");
+}

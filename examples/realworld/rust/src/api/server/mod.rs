@@ -376,6 +376,153 @@ pub trait Security: Send + Sync + 'static {
         required_scopes: &[&str],
     ) -> impl Future<Output = Result<Self::Principal, rt::AuthError>> + Send;
 }
+/// Checks the caller of a route you wrote yourself (one outside the spec) the way
+/// `operation` checks its own: the same security schemes and scopes, the same
+/// [`Security`] methods (called with `operation`), and the same `401` and `403`
+/// responses. `Ok(None)` when `operation` isn't secured, or lets an anonymous caller in
+/// and the request has no credential.
+///
+/// ```ignore
+/// async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+///     let user = match server::authenticate(&*app, server::Operation::GetMe, &headers, &uri).await {
+///         Ok(Some(user)) => user,
+///         Ok(None) => unreachable!("`GetMe` requires a caller"),
+///         Err(response) => return response,
+///     };
+///     // ...
+/// }
+/// ```
+pub async fn authenticate<S: Security>(
+    service: &S,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    authenticate_with_problems(service, &rt::DefaultRenderer, operation, headers, uri)
+        .await
+}
+/// [`authenticate`], its `401` and `403` rendered by `problems` (as the router's are by
+/// [`router_with_problems`]).
+pub async fn authenticate_with_problems<S: Security, P: rt::ProblemRenderer>(
+    service: &S,
+    problems: &P,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    let query = Query::<Vec<(String, String)>>::try_from_uri(uri)
+        .map(|q| q.0)
+        .unwrap_or_default();
+    match operation {
+        Operation::Login => Ok(None),
+        Operation::CreateUser => Ok(None),
+        Operation::GetCurrentUser => {
+            user_and_authentication::authenticate_get_current_user(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::UpdateCurrentUser => {
+            user_and_authentication::authenticate_update_current_user(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::GetProfileByUsername => Ok(None),
+        Operation::FollowUserByUsername => {
+            profile::authenticate_follow_user_by_username(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::UnfollowUserByUsername => {
+            profile::authenticate_unfollow_user_by_username(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::GetArticlesFeed => {
+            articles::authenticate_get_articles_feed(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::GetArticles => Ok(None),
+        Operation::CreateArticle => {
+            articles::authenticate_create_article(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::GetArticle => Ok(None),
+        Operation::UpdateArticle => {
+            articles::authenticate_update_article(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::DeleteArticle => {
+            articles::authenticate_delete_article(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::GetArticleComments => Ok(None),
+        Operation::CreateArticleComment => {
+            comments::authenticate_create_article_comment(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::DeleteArticleComment => {
+            comments::authenticate_delete_article_comment(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::CreateArticleFavorite => {
+            favorites::authenticate_create_article_favorite(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::DeleteArticleFavorite => {
+            favorites::authenticate_delete_article_favorite(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::GetTags => Ok(None),
+    }
+}
 /// Routes for every operation in RealWorld Conduit API.
 ///
 /// ```ignore

@@ -372,7 +372,7 @@ pub(super) async fn handle_users_index<S: UsersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_users_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -492,7 +492,7 @@ pub(super) async fn handle_users_store<S: UsersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_users_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -589,7 +589,7 @@ pub(super) async fn handle_users_show<S: UsersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_users_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -690,7 +690,7 @@ pub(super) async fn handle_users_update<S: UsersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_users_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -787,7 +787,7 @@ pub(super) async fn handle_users_destroy<S: UsersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_users_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_users_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

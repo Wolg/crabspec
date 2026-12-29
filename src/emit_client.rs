@@ -690,7 +690,10 @@ fn variant_value(response: &proc_macro2::Ident, r: &Response, models: &Models) -
         let name = ident(&h.ident);
         let wire = &h.wire;
         let value = header_value(&h.ty, wire, models);
-        if h.required {
+        if h.wire == "content-type" {
+            // The handler's runtime media type; a server may leave it out.
+            quote!(#name: #value.unwrap_or_default(),)
+        } else if h.required {
             quote!(#name: required(&response, #value, #wire)?,)
         } else {
             quote!(#name: #value,)

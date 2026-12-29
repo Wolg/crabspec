@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.20.0 — 2026-12-29
+
+This is a minor release: a raw response whose media type is a range (`image/*`) or one of several now takes a `content_type`, so its constructor and variant change. It answers the first production feedback.
+
+### Added
+- `x-crabspec-upload: disk` and `stream` apply to raw request bodies (`application/octet-stream`, `image/png`): the handler takes `<Op>Parts` with the body in a temporary file (`rt::Upload`) or as it arrives (`rt::RawStream`), instead of `Bytes` in memory.
+- `x-crabspec-raw: true` on a request body marks raw bytes as intended: no `raw-request-body`, so `--strict` passes. An upload mode does the same.
+- `server::authenticate` (and `authenticate_with_problems`): a route written by hand checks its caller the way a named operation does, with the app's `Security` implementation and the same `401`/`403`.
+- `crabspec check -o <DIR>`, as `generate` takes it, beside the positional `DIR`.
+
+### Changed
+- A raw response whose media type is a range (`image/*`, `*/*`) or one of several has a required `content_type: String`, sent as `Content-Type` (it was sent without one, or always as the first type). The client reads it back. A new note, `response-content-type`, lists these.
+- The `raw-request-body` fix, and the hint printed when diagnostics weaken the contract, mention the markers and `--baseline`.
+
 ## 0.19.0 — 2026-12-27
 
 This is a minor release: servers enforce rules they dropped, so they reject input they accepted. It fixes what the review of 0.18.0 found (#56).

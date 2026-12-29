@@ -379,7 +379,7 @@ pub(super) async fn handle_affiliates_index<S: AffiliatesApi, P: rt::ProblemRend
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_affiliates_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_affiliates_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -511,7 +511,7 @@ pub(super) async fn handle_affiliates_store<S: AffiliatesApi, P: rt::ProblemRend
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_affiliates_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_affiliates_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -613,7 +613,7 @@ pub(super) async fn handle_affiliates_show<S: AffiliatesApi, P: rt::ProblemRende
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_affiliates_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_affiliates_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -719,7 +719,7 @@ pub(super) async fn handle_affiliates_update<S: AffiliatesApi, P: rt::ProblemRen
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_affiliates_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_affiliates_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -821,7 +821,7 @@ pub(super) async fn handle_affiliates_destroy<S: AffiliatesApi, P: rt::ProblemRe
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_affiliates_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_affiliates_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

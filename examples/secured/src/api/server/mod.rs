@@ -370,6 +370,114 @@ pub trait Security: Send + Sync + 'static {
         required_scopes: &[&str],
     ) -> impl Future<Output = Result<Self::Principal, rt::AuthError>> + Send;
 }
+/// Checks the caller of a route you wrote yourself (one outside the spec) the way
+/// `operation` checks its own: the same security schemes and scopes, the same
+/// [`Security`] methods (called with `operation`), and the same `401` and `403`
+/// responses. `Ok(None)` when `operation` isn't secured, or lets an anonymous caller in
+/// and the request has no credential.
+///
+/// ```ignore
+/// async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+///     let user = match server::authenticate(&*app, server::Operation::GetMe, &headers, &uri).await {
+///         Ok(Some(user)) => user,
+///         Ok(None) => unreachable!("`GetMe` requires a caller"),
+///         Err(response) => return response,
+///     };
+///     // ...
+/// }
+/// ```
+pub async fn authenticate<S: Security>(
+    service: &S,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    authenticate_with_problems(service, &rt::DefaultRenderer, operation, headers, uri)
+        .await
+}
+/// [`authenticate`], its `401` and `403` rendered by `problems` (as the router's are by
+/// [`router_with_problems`]).
+pub async fn authenticate_with_problems<S: Security, P: rt::ProblemRenderer>(
+    service: &S,
+    problems: &P,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    let query = Query::<Vec<(String, String)>>::try_from_uri(uri)
+        .map(|q| q.0)
+        .unwrap_or_default();
+    match operation {
+        Operation::Health => Ok(None),
+        Operation::Me => {
+            default::authenticate_me(service, problems, headers, &query).await.map(Some)
+        }
+        Operation::AdminStats => {
+            default::authenticate_admin_stats(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::Feed => {
+            default::authenticate_feed(service, problems, headers, &query).await
+        }
+        Operation::Upload => {
+            default::authenticate_upload(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::Partner => {
+            default::authenticate_partner(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TlsOnly => {
+            default::authenticate_tls_only(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::Combo => {
+            default::authenticate_combo(service, problems, headers, &query).await
+        }
+        Operation::Self_ => {
+            default::authenticate_self_(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::AuthenticateFeed => {
+            default::authenticate_authenticate_feed(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::BuildMe => {
+            default::authenticate_build_me(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::PartialUndeclared => {
+            default::authenticate_partial_undeclared(service, problems, headers, &query)
+                .await
+        }
+        Operation::CookieOptional => {
+            default::authenticate_cookie_optional(service, problems, headers, &query)
+                .await
+        }
+        Operation::Reports => {
+            default::authenticate_reports(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::GetProfile => {
+            default::authenticate_get_profile(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UpdateProfile => {
+            default::authenticate_update_profile(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+    }
+}
 /// Routes for every operation in Secured API.
 ///
 /// ```ignore

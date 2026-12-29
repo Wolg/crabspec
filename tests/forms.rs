@@ -244,6 +244,43 @@ impl DefaultApi for App {
         Ok(DiskUploadResponse::ok(UploadSummary { title: Some(form.title), count: form.count, filename, content_type, text: Some(text), attachments, meta_name: form.meta.and_then(|m| m.name) }))
     }
 
+    async fn raw_disk(&self, _: Ctx, request: RawDiskParts) -> Result<RawDiskResponse, rt::Error> {
+        let file = request.body;
+        let len = file.len();
+        if let Some(path) = file.path() {
+            assert_eq!(std::fs::metadata(path).unwrap().len(), len);
+        }
+        let content_type = file.content_type.clone();
+        let bytes = file.into_bytes().await.unwrap();
+        let text = if len > 1000 { format!("{len} bytes") } else { String::from_utf8(bytes.to_vec()).unwrap() };
+        Ok(RawDiskResponse::ok(UploadSummary { title: None, count: None, filename: None, content_type, text: Some(text), attachments: None, meta_name: None }))
+    }
+
+    async fn raw_stream(&self, _: Ctx, mut request: RawStreamParts) -> Result<RawStreamResponse, rt::Error> {
+        let mut chunks = 0;
+        let mut len = 0;
+        while let Some(chunk) = request.body.chunk().await? {
+            chunks += 1;
+            len += chunk.len();
+        }
+        let summary = UploadSummary { title: Some(format!("{chunks} chunks")), count: None, filename: None, content_type: request.body.content_type.clone(), text: Some(format!("{len} bytes")), attachments: None, meta_name: None };
+        Ok(RawStreamResponse::ok(summary))
+    }
+
+    async fn raw_marked(&self, _: Ctx, request: RawMarkedRequest) -> Result<RawMarkedResponse, rt::Error> {
+        let _: Bytes = request.body;
+        Ok(RawMarkedResponse::no_content())
+    }
+
+    async fn picture(&self, _: Ctx, request: PictureRequest) -> Result<PictureResponse, rt::Error> {
+        let kind = request.kind.unwrap_or_else(|| "png".into());
+        Ok(PictureResponse::ok(Body::from("picture"), format!("image/{kind}")))
+    }
+
+    async fn document(&self, _: Ctx, _: DocumentRequest) -> Result<DocumentResponse, rt::Error> {
+        Ok(DocumentResponse::ok(Body::from("%PDF"), "application/pdf".into()))
+    }
+
     async fn upload(&self, _: Ctx, request: UploadRequest) -> Result<UploadResponse, rt::Error> {
         let form = request.body;
         Ok(UploadResponse::ok(UploadSummary {
@@ -655,6 +692,50 @@ async fn stream_uploads_hand_the_parts_to_the_handler() {
     let form = UploadForm { title: "t".into(), count: None, file: Upload::new(b"via client".to_vec()).with_filename("c"), attachments: None, meta: None, pairs: None };
     let StreamUploadResponse::Ok(summary) = client().default().stream_upload(StreamUploadRequest { body: form }).await.unwrap();
     assert_eq!((summary.title.as_deref(), summary.text.as_deref()), (Some("t"), Some("via client")));
+}
+
+#[tokio::test]
+async fn raw_bodies_go_to_disk_or_arrive_as_a_stream() {
+    let chunks: Vec<Result<Bytes, std::io::Error>> = (0..3).map(|i| Ok(Bytes::from(format!("part{i}")))).collect();
+    let (status, summary) = send("application/octet-stream", Body::from_stream(futures_util::stream::iter(chunks)), "/raw-disk").await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary, serde_json::json!({"content_type": "application/octet-stream", "text": "part0part1part2"}));
+    let (status, summary) = send("application/octet-stream", "", "/raw-disk").await;
+    assert_eq!((status, &summary["text"]), (StatusCode::OK, &serde_json::json!("")));
+    let chunks: Vec<Result<Bytes, std::io::Error>> = (0..3).map(|_| Ok(Bytes::from_static(b"abcd"))).collect();
+    let (status, summary) = send("application/x-anki", Body::from_stream(futures_util::stream::iter(chunks)), "/raw-stream").await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary, serde_json::json!({"title": "3 chunks", "content_type": "application/x-anki", "text": "12 bytes"}));
+    // axum's default limit applies to both; `DefaultBodyLimit` raises it.
+    let big = "x".repeat(3 << 20);
+    assert_eq!(send("application/octet-stream", big.clone(), "/raw-disk").await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(send("application/octet-stream", big.clone(), "/raw-stream").await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let app = router(Arc::new(App)).layer(axum::extract::DefaultBodyLimit::max(16 << 20));
+    let request = Request::post("/raw-disk").header("content-type", "application/octet-stream").body(Body::from(big)).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let summary: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(summary["text"], serde_json::json!(format!("{} bytes", 3 << 20)));
+    // The client sends them as raw bytes.
+    let RawDiskResponse::Ok(summary) = client().default().raw_disk(RawDiskRequest { body: Bytes::from_static(b"via client") }).await.unwrap();
+    assert_eq!(summary.text.as_deref(), Some("via client"));
+}
+
+#[tokio::test]
+async fn a_runtime_media_type_is_sent_as_the_handler_names_it() {
+    let get = |path: &'static str| async move {
+        let response = router(Arc::new(App)).oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+        (response.status(), response.headers().get("content-type").map(|v| v.to_str().unwrap().to_string()))
+    };
+    assert_eq!(get("/pictures?kind=webp").await, (StatusCode::OK, Some("image/webp".into())));
+    assert_eq!(get("/documents").await, (StatusCode::OK, Some("application/pdf".into())));
+    // A value that isn't a header value is a 500, not a panic.
+    assert_eq!(get("/pictures?kind=a%0Ab").await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    // The client reads it back.
+    let PictureResponse::Ok { body, content_type } = client().default().picture(PictureRequest { kind: Some("gif".into()) }).await.unwrap();
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    assert_eq!((&body[..], content_type.as_str()), (&b"picture"[..], "image/gif"));
 }
 
 #[tokio::test]

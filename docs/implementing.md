@@ -55,7 +55,7 @@ pub struct CreateRequest {
 - Path, query, header and cookie parameters are parsed into their types. Required parameters and parameters with a `default` are plain values; other optional parameters are `Option`.
 - Query arrays follow the parameter's `explode`: repeated keys (`?ids=1&ids=2`) with `explode: true`, the default when `style` is omitted or is `form`, or comma-separated values (`?ids=1,2`) with `explode: false`.
 - Query objects (a parameter whose schema is an object or a map) are read from several keys, as the parameter's `style` says, into the schema's struct or a `HashMap<String, T>` for `additionalProperties`. See [Object query parameters](#object-query-parameters).
-- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). A `text/*` body (`text/plain`, `text/csv`; not XML or an event stream) is a `String` (`Option<String>` when optional): another `Content-Type` is a `415`, bytes that aren't UTF-8 a `400`, and a string schema's `minLength`, `maxLength`, `pattern`, format and `enum` are checked (`422`). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`.
+- A JSON body is parsed into the schema's type, and an optional JSON body is `Option`. Bodies the spec also (or only) lists as `application/x-www-form-urlencoded` or `multipart/form-data`, with the same schema, are parsed into that type too, whichever `Content-Type` the client sends, and checked the same way. See [Forms and file uploads](#forms-and-file-uploads). A `text/*` body (`text/plain`, `text/csv`; not XML or an event stream) is a `String` (`Option<String>` when optional): another `Content-Type` is a `415`, bytes that aren't UTF-8 a `400`, and a string schema's `minLength`, `maxLength`, `pattern`, format and `enum` are checked (`422`). Other bodies arrive as `Bytes`, without checks on presence or `Content-Type`; see [Raw bodies](#raw-bodies-uploads-without-a-form) to keep a large one out of memory.
 
 By the time your method runs, everything in the request has passed the spec's checks. See [Validation](validation.md) for what is checked.
 
@@ -113,6 +113,36 @@ async fn import(&self, _: Ctx, mut request: ImportParts) -> Result<ImportRespons
 ```
 
 Each part has its `name`, `filename` and `content_type`; `chunk()` gives its data as it arrives, `bytes(limit)` and `text(limit)` all of it. crabspec checks the `Content-Type` (`415` otherwise) and the framing; a framing error is a `400` (`?` keeps the status), and the parts' contents aren't checked against the schema: they're the handler's. The generated client sends such an operation's body as any multipart body, typed.
+
+#### Raw bodies: uploads without a form
+
+A body of another media type (`application/octet-stream`, `image/png`, `application/zip`) arrives as `Bytes`, read whole into memory, and `crabspec generate` reports it (`raw-request-body`), since nothing about it is checked. When raw bytes are what you mean, say so on the request body (or the operation), and the diagnostic goes away, `--strict` included:
+
+- `x-crabspec-raw: true`: still `Bytes`, in memory.
+- `x-crabspec-upload: disk`: the handler takes `<Op>Parts` with `body: rt::Upload`, the body written to a temporary file as it arrives (`file` set, `bytes` empty; for an empty body, neither), and `content_type` the request's. `len()`, `into_bytes()` and `persist(path)` work as for a multipart file above.
+- `x-crabspec-upload: stream`: the handler takes `<Op>Parts` with `body: rt::RawStream`: `chunk()` gives the body as it arrives, `bytes(limit)` all of it, and `content_type` is the request's.
+
+```yaml
+/decks/import:
+  post:
+    requestBody:
+      required: true
+      x-crabspec-upload: disk
+      content:
+        application/octet-stream:
+          schema: {type: string, format: binary}
+```
+
+```rust
+async fn import_deck(&self, _: Ctx, request: ImportDeckParts) -> Result<ImportDeckResponse, Self::Error> {
+    let file: rt::Upload = request.body;   // on disk, not in memory
+    let size = file.len();
+    file.persist(format!("/var/data/{}.apkg", uuid())).await?;
+    // ...
+}
+```
+
+Both are read after authentication and within axum's `DefaultBodyLimit` (2 MB unless you raise it: `router(service).layer(DefaultBodyLimit::max(256 << 20))`). The generated client still sends the body as `Bytes`. In TypeSpec, `@extension("x-crabspec-upload", "disk")` on the operation.
 
 **XML** bodies (`application/xml`, `text/xml`, `+xml`) are read into the same types too: child elements and attributes are properties, named as the spec's `xml` objects say (`xml: {name: petName}`, `xml: {attribute: true}`; the root element's name and namespaces don't matter when reading, and `prefix`/`namespace` are written), arrays are repeated elements or, with `xml: {wrapped: true}`, the children of one wrapping element (both are accepted), text is read as the schema's types, and `xsi:nil="true"` is `null`.
 
@@ -264,6 +294,24 @@ pub enum DeleteResponse {
   `SseEvent::new(text)` sends text (line breaks become several `data:` lines, as the format requires), `SseEvent::json(&value)` a value as JSON; `.event(..)` and `.id(..)` refuse line breaks, and `.retry(..)` sets the client's reconnect delay. `send` waits while `capacity` events are unread, so a slow client slows the sender down instead of filling memory, and fails once the client has gone. `events.comment("")` is a keep-alive for proxies that close quiet connections. The stream ends when every sender (they clone) is dropped. axum's own `Sse` works too: `Sse::new(stream).into_response().into_body()`.
 
   The generated client reads them as they arrive with `<operation>_events` (see [Server-sent events](client.md#server-sent-events)).
+- A raw response whose media type the spec leaves open, a range (`image/*`, `*/*`) or one of several (`application/pdf` and `image/png`), has a required `content_type: String` beside its `body`, sent as `Content-Type` (a value that isn't a valid header value is an empty `500`). `crabspec generate` notes each one (`response-content-type`):
+
+  ```yaml
+  /decks/{id}/media/{name}:
+    get:
+      responses:
+        "200":
+          content:
+            image/*:
+              schema: {type: string, format: binary}
+  ```
+
+  ```rust
+  let bytes = tokio::fs::read(&path).await?;
+  Ok(MediaResponse::ok(bytes.into(), "image/webp".into()))
+  ```
+
+  The generated client gives it back in `content_type` too (empty when a server sent none).
 
 Because the enum only has the statuses the spec defines, a successful return can't use an undocumented status: it doesn't compile. (The error path below can return any status.)
 
@@ -291,6 +339,23 @@ let app = handlers::router(app).layer(axum::middleware::map_response(|response: 
 You can use your own type instead. It needs `IntoResponse + Send`.
 
 Errors the spec does describe (a `404` with a body, a `409`) are response variants, not errors: return `Ok(ReadResponse::not_found(...))`.
+
+## Routes outside the spec
+
+A route you add by hand (`router(service).route("/legacy", get(legacy))`) can check its caller the way an operation does, with your `Security` implementation: `server::authenticate(&service, Operation::GetMe, &headers, &uri)` runs `GetMe`'s security (its schemes and scopes, and the `Security` methods called with `Operation::GetMe`) and answers `401` or `403` as `GetMe` would. It gives `Ok(Some(principal))`, `Ok(None)` when that operation isn't secured or lets an anonymous caller in, or `Err(response)` to return. `authenticate_with_problems` renders the rejection with your `ProblemRenderer`.
+
+```rust
+async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+    let user = match server::authenticate(&*app, Operation::GetMe, &headers, &uri).await {
+        Ok(Some(user)) => user,
+        Ok(None) => unreachable!("`GetMe` requires a caller"),
+        Err(response) => return response,
+    };
+    // ...
+}
+```
+
+Better still, describe the route in the spec, so it gets typed requests, validation and a client too.
 
 ## State and the router
 

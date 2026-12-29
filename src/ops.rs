@@ -124,7 +124,7 @@ pub fn lower_operations(
                     .at(format!("{op_ptr}/{UPLOAD_EXTENSION}").as_str()),
                 );
             }
-            let responses = lower_responses(l, doc, op, &op_ptr, &type_prefix);
+            let responses = lower_responses(l, doc, op, &op_ptr, &type_prefix, *method == "head");
             // A response to `HEAD` has no body (RFC 9110 9.3.2; hyper drops one), so a declared
             // body is left out of the types rather than promised and never delivered.
             let mut responses = responses;
@@ -716,14 +716,25 @@ fn lower_body(
                     BodyKind::Text(medias)
                 }
                 Some((media, _)) => {
-                    l.warnings.push(
-                    crate::diagnostics::Diagnostic::new(
-                        "raw-request-body",
-                        crate::diagnostics::Impact::LostType,
-                        format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
-                    )
-                    .at(body_ptr.as_str()),
-                );
+                    // Raw bytes on purpose: `x-crabspec-raw: true`, or an upload mode.
+                    // The request body's own marker wins over the operation's, as for uploads.
+                    let body_value = deref(doc, raw_body);
+                    let effective = |key: &str| body_value.get(key).or_else(|| op.get(key));
+                    let marked = effective(RAW_EXTENSION) == Some(&Value::Bool(true))
+                        || matches!(
+                            effective(UPLOAD_EXTENSION).and_then(Value::as_str),
+                            Some("disk" | "stream")
+                        );
+                    if !marked {
+                        l.warnings.push(
+                            crate::diagnostics::Diagnostic::new(
+                                "raw-request-body",
+                                crate::diagnostics::Impact::LostType,
+                                format!("{type_prefix}: `{media}` request body is passed through as raw bytes"),
+                            )
+                            .at(body_ptr.as_str()),
+                        );
+                    }
                     BodyKind::Raw(media.clone())
                 }
                 None => BodyKind::Raw("application/octet-stream".into()),
@@ -755,12 +766,12 @@ fn lower_body(
         Some(Some(mode @ ("disk" | "stream"))) => {
             body.disk_uploads = mode == "disk";
             body.stream_uploads = mode == "stream";
-            if !body.saves_to_disk() && !body.streams() {
+            if !body.saves_to_disk() && !body.streams() && !body.raw_upload() {
                 l.warnings.push(
                     crate::diagnostics::Diagnostic::new(
                         "upload-mode",
                         crate::diagnostics::Impact::Other,
-                        format!("{type_prefix}: `{UPLOAD_EXTENSION}: {mode}` applies to a `multipart/form-data` body of properties ({}), which this operation doesn't have; it is ignored", if mode == "stream" { "required, and the only media type" } else { "beside other media types or not" }),
+                        format!("{type_prefix}: `{UPLOAD_EXTENSION}: {mode}` applies to a raw body (such as `application/octet-stream`) or a `multipart/form-data` body of properties ({}), which this operation doesn't have; it is ignored", if mode == "stream" { "required, and the only media type" } else { "beside other media types or not" }),
                     )
                     .at(upload_ptr.as_str()),
                 );
@@ -778,8 +789,12 @@ fn lower_body(
     body
 }
 
-/// Where a multipart body's files go: `disk` or `memory` (the default).
+/// Where a multipart body's files, or a raw body, go: `memory` (the default), `disk` or
+/// `stream`.
 const UPLOAD_EXTENSION: &str = "x-crabspec-upload";
+/// `true` on a request body (or its operation): a raw body is meant as bytes, not a
+/// lost type.
+const RAW_EXTENSION: &str = "x-crabspec-raw";
 
 fn lower_responses(
     l: &mut Lowerer,
@@ -787,6 +802,7 @@ fn lower_responses(
     op: &Value,
     op_ptr: &str,
     type_prefix: &str,
+    head: bool,
 ) -> Vec<Response> {
     let mut variants = HashSet::new();
     let mut out = Vec::new();
@@ -912,6 +928,40 @@ fn lower_responses(
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
                 });
+            }
+        }
+        // A raw body whose media type is a range (`image/*`) or one of several: the handler
+        // names the type it sends, in a required `content_type` (a `Content-Type` header).
+        // (Not for `HEAD`, whose responses have no body.)
+        if let Some(BodyKind::Raw(media)) = &body
+            && !crate::is_event_stream(media)
+            && !head
+        {
+            let raw_types = content_map
+                .into_iter()
+                .flatten()
+                .filter(|(m, _)| {
+                    !is_json(m)
+                        && !is_text(m)
+                        && !is_xml(m.split(';').next().unwrap_or_default().trim())
+                })
+                .count();
+            let essence = media.split(';').next().unwrap_or_default();
+            if essence.contains('*') || raw_types > 1 {
+                headers.push(ResponseHeader {
+                    ident: unique("content_type", &mut idents),
+                    wire: "content-type".into(),
+                    ty: Ty::String,
+                    required: true,
+                });
+                l.warnings.push(
+                    crate::diagnostics::Diagnostic::new(
+                        "response-content-type",
+                        crate::diagnostics::Impact::Other,
+                        format!("{type_prefix}: the `{key}` response's media type is chosen at run time (`{media}`{}); the handler sets it in the response's `content_type`", if raw_types > 1 { " or another" } else { "" }),
+                    )
+                    .at(format!("{resp_ptr}/content")),
+                );
             }
         }
         let xml_media = xml_media.filter(|_| matches!(body, Some(BodyKind::Json(_))));

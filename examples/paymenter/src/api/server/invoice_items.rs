@@ -382,7 +382,10 @@ pub(super) async fn handle_invoice_items_index<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_invoice_items_index<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -522,7 +525,10 @@ pub(super) async fn handle_invoice_items_store<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_invoice_items_store<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -629,7 +635,7 @@ pub(super) async fn handle_invoice_items_show<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_invoice_items_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -739,7 +745,10 @@ pub(super) async fn handle_invoice_items_update<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_invoice_items_update<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -845,7 +854,10 @@ pub(super) async fn handle_invoice_items_destroy<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_invoice_items_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_invoice_items_destroy<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

@@ -821,6 +821,341 @@ pub trait Security: Send + Sync + 'static {
         required_scopes: &[&str],
     ) -> impl Future<Output = Result<Self::Principal, rt::AuthError>> + Send;
 }
+/// Checks the caller of a route you wrote yourself (one outside the spec) the way
+/// `operation` checks its own: the same security schemes and scopes, the same
+/// [`Security`] methods (called with `operation`), and the same `401` and `403`
+/// responses. `Ok(None)` when `operation` isn't secured, or lets an anonymous caller in
+/// and the request has no credential.
+///
+/// ```ignore
+/// async fn avatar(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
+///     let user = match server::authenticate(&*app, server::Operation::GetMe, &headers, &uri).await {
+///         Ok(Some(user)) => user,
+///         Ok(None) => unreachable!("`GetMe` requires a caller"),
+///         Err(response) => return response,
+///     };
+///     // ...
+/// }
+/// ```
+pub async fn authenticate<S: Security>(
+    service: &S,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    authenticate_with_problems(service, &rt::DefaultRenderer, operation, headers, uri)
+        .await
+}
+/// [`authenticate`], its `401` and `403` rendered by `problems` (as the router's are by
+/// [`router_with_problems`]).
+pub async fn authenticate_with_problems<S: Security, P: rt::ProblemRenderer>(
+    service: &S,
+    problems: &P,
+    operation: Operation,
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<Option<S::Principal>, Response> {
+    let query = Query::<Vec<(String, String)>>::try_from_uri(uri)
+        .map(|q| q.0)
+        .unwrap_or_default();
+    match operation {
+        Operation::AffiliatesIndex => {
+            affiliates::authenticate_affiliates_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::AffiliatesStore => {
+            affiliates::authenticate_affiliates_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::AffiliatesShow => {
+            affiliates::authenticate_affiliates_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::AffiliatesUpdate => {
+            affiliates::authenticate_affiliates_update(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::AffiliatesDestroy => {
+            affiliates::authenticate_affiliates_destroy(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::CategoriesIndex => {
+            categories::authenticate_categories_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CategoriesShow => {
+            categories::authenticate_categories_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UsersIndex => {
+            users::authenticate_users_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UsersStore => {
+            users::authenticate_users_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UsersShow => {
+            users::authenticate_users_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UsersUpdate => {
+            users::authenticate_users_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::UsersDestroy => {
+            users::authenticate_users_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::OrdersIndex => {
+            orders::authenticate_orders_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::OrdersStore => {
+            orders::authenticate_orders_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::OrdersShow => {
+            orders::authenticate_orders_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::OrdersUpdate => {
+            orders::authenticate_orders_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::OrdersDestroy => {
+            orders::authenticate_orders_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ProductsIndex => {
+            products::authenticate_products_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ProductsShow => {
+            products::authenticate_products_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ServicesIndex => {
+            services::authenticate_services_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ServicesStore => {
+            services::authenticate_services_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ServicesShow => {
+            services::authenticate_services_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ServicesUpdate => {
+            services::authenticate_services_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::ServicesDestroy => {
+            services::authenticate_services_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CreditsIndex => {
+            credits::authenticate_credits_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CreditsStore => {
+            credits::authenticate_credits_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CreditsShow => {
+            credits::authenticate_credits_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CreditsUpdate => {
+            credits::authenticate_credits_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::CreditsDestroy => {
+            credits::authenticate_credits_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoicesIndex => {
+            invoices::authenticate_invoices_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoicesStore => {
+            invoices::authenticate_invoices_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoicesShow => {
+            invoices::authenticate_invoices_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoicesUpdate => {
+            invoices::authenticate_invoices_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoicesDestroy => {
+            invoices::authenticate_invoices_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::InvoiceItemsIndex => {
+            invoice_items::authenticate_invoice_items_index(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::InvoiceItemsStore => {
+            invoice_items::authenticate_invoice_items_store(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::InvoiceItemsShow => {
+            invoice_items::authenticate_invoice_items_show(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::InvoiceItemsUpdate => {
+            invoice_items::authenticate_invoice_items_update(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::InvoiceItemsDestroy => {
+            invoice_items::authenticate_invoice_items_destroy(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::TicketsIndex => {
+            tickets::authenticate_tickets_index(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TicketsStore => {
+            tickets::authenticate_tickets_store(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TicketsShow => {
+            tickets::authenticate_tickets_show(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TicketsUpdate => {
+            tickets::authenticate_tickets_update(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TicketsDestroy => {
+            tickets::authenticate_tickets_destroy(service, problems, headers, &query)
+                .await
+                .map(Some)
+        }
+        Operation::TicketMessagesIndex => {
+            ticket_messages::authenticate_ticket_messages_index(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::TicketMessagesStore => {
+            ticket_messages::authenticate_ticket_messages_store(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::TicketMessagesShow => {
+            ticket_messages::authenticate_ticket_messages_show(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+        Operation::TicketMessagesDestroy => {
+            ticket_messages::authenticate_ticket_messages_destroy(
+                    service,
+                    problems,
+                    headers,
+                    &query,
+                )
+                .await
+                .map(Some)
+        }
+    }
+}
 /// Routes for every operation in Paymenter.
 ///
 /// ```ignore

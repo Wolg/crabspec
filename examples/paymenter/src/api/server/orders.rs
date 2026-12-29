@@ -376,7 +376,7 @@ pub(super) async fn handle_orders_index<S: OrdersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_orders_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_orders_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -493,7 +493,7 @@ pub(super) async fn handle_orders_store<S: OrdersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_orders_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_orders_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -590,7 +590,7 @@ pub(super) async fn handle_orders_show<S: OrdersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_orders_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_orders_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -696,7 +696,7 @@ pub(super) async fn handle_orders_update<S: OrdersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_orders_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_orders_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -793,7 +793,7 @@ pub(super) async fn handle_orders_destroy<S: OrdersApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_orders_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_orders_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

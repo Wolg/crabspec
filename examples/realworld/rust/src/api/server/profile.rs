@@ -334,7 +334,10 @@ pub(super) async fn handle_follow_user_by_username<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_follow_user_by_username<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_follow_user_by_username<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -441,7 +444,10 @@ pub(super) async fn handle_unfollow_user_by_username<
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_unfollow_user_by_username<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_unfollow_user_by_username<
+    S: Security,
+    P: rt::ProblemRenderer,
+>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

@@ -377,7 +377,7 @@ pub(super) async fn handle_credits_index<S: CreditsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_index<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_credits_index<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -499,7 +499,7 @@ pub(super) async fn handle_credits_store<S: CreditsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_store<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_credits_store<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -601,7 +601,7 @@ pub(super) async fn handle_credits_show<S: CreditsApi, P: rt::ProblemRenderer>(
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_show<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_credits_show<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -707,7 +707,7 @@ pub(super) async fn handle_credits_update<S: CreditsApi, P: rt::ProblemRenderer>
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_update<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_credits_update<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,
@@ -807,7 +807,7 @@ pub(super) async fn handle_credits_destroy<S: CreditsApi, P: rt::ProblemRenderer
     response.extensions_mut().insert(OPERATION.info());
     response
 }
-async fn authenticate_credits_destroy<S: Security, P: rt::ProblemRenderer>(
+pub(super) async fn authenticate_credits_destroy<S: Security, P: rt::ProblemRenderer>(
     service: &S,
     problems: &P,
     __headers: &HeaderMap,

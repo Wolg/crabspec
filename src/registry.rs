@@ -284,8 +284,8 @@ pub const CODES: &[CodeInfo] = &[
         impacts: LOST,
         title: "A request body passed through as raw bytes",
         cause: "The media type isn't JSON, a form, multipart, XML or text (`text/*`, read as a checked `String`), so the body arrives unparsed and unvalidated.",
-        fix: "Nothing, if raw bytes are what you want (uploads); parse and validate it in the handler. For structured data, use `application/json`.",
-        example: "requestBody:\n  content:\n    application/json:\n      schema: {$ref: '#/components/schemas/Pet'}",
+        fix: "If raw bytes are what you want (uploads), mark the body `x-crabspec-raw: true`, or `x-crabspec-upload: disk` or `stream` to keep a large body out of memory: then there's no diagnostic. Or accept the existing ones with `--baseline`. For structured data, use `application/json`.",
+        example: "requestBody:\n  x-crabspec-upload: disk\n  content:\n    application/octet-stream:\n      schema: {type: string, format: binary}",
     },
     CodeInfo {
         code: "required-not-string",
@@ -294,6 +294,14 @@ pub const CODES: &[CodeInfo] = &[
         cause: "`required` lists something other than a string, so it requires nothing. In YAML, an unquoted `y`, `n`, `yes`, `no`, `on` or `off` is a boolean: `required: [n]` lists `false`.",
         fix: "Quote the name: `required: ['n']`.",
         example: "required: ['on', 'off']",
+    },
+    CodeInfo {
+        code: "response-content-type",
+        impacts: OTHER,
+        title: "A response whose media type the handler chooses",
+        cause: "A raw response lists a media range (`image/*`, `*/*`) or several media types, so the type to send is known only at run time.",
+        fix: "Nothing: set it in the response's `content_type` (`Response::ok(bytes.into(), \"image/png\".into())`); it's sent as the `Content-Type` header. List one concrete type instead to fix it in the spec.",
+        example: "responses:\n  '200':\n    content:\n      image/*:\n        schema: {type: string, format: binary}",
     },
     CodeInfo {
         code: "response-header-invalid",
@@ -395,8 +403,8 @@ pub const CODES: &[CodeInfo] = &[
         code: "upload-mode",
         impacts: OTHER,
         title: "An `x-crabspec-upload` that doesn't apply",
-        cause: "`x-crabspec-upload` is `memory`, `disk` or `stream`, and `disk` and `stream` apply only to an operation whose request body is `multipart/form-data` with properties; otherwise it is ignored.",
-        fix: "Put `x-crabspec-upload: disk` on an operation (or request body) that accepts `multipart/form-data`, or remove it.",
+        cause: "`x-crabspec-upload` is `memory`, `disk` or `stream`, and `disk` and `stream` apply only to an operation whose request body is raw (such as `application/octet-stream`) or `multipart/form-data` with properties; otherwise it is ignored.",
+        fix: "Put `x-crabspec-upload: disk` on an operation (or request body) that accepts a raw body or `multipart/form-data`, or remove it.",
         example: "post:\n  x-crabspec-upload: disk\n  requestBody:\n    content:\n      multipart/form-data:\n        schema:\n          type: object\n          properties:\n            file: {type: string, format: binary}",
     },
     CodeInfo {
