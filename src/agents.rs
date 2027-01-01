@@ -89,7 +89,7 @@ pub fn files(api: &Api, options: &Options) -> (String, String) {
         }
         let _ = writeln!(
             w,
-            "- `{src}rt.rs`: runtime support (validation, errors, auth helpers).\n"
+            "- `{src}rt/`: runtime support (validation, errors, auth helpers), one module split by topic.\n"
         );
         let _ = writeln!(w, "## Implementing the API\n");
         let _ = writeln!(
@@ -245,7 +245,7 @@ fn client_only_usage(w: &mut String, src: &str) {
     );
     let _ = writeln!(
         w,
-        "- `{src}rt.rs`: runtime support (validation and serde helpers).\n"
+        "- `{src}rt/`: runtime support (validation and serde helpers).\n"
     );
     let _ = writeln!(w, "## How to use the client\n");
     let _ = writeln!(

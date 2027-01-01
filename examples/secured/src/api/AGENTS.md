@@ -24,7 +24,7 @@ Exit codes: 0 ok, 1 stale, 3 rejected by `--strict`, 4 invalid spec. Add `--form
 - `server/<tag>.rs`: one per tag: the `*Api` trait to implement, a `*Request` struct and a `*Response` enum per operation.
 - `models/`: one file per schema, all re-exported from `models`.
 - `client/`: a typed client. `Client::new(base_url)`, then `client.<tag>().<operation>(request)`, with the server's `*Request` and `*Response` types.
-- `rt.rs`: runtime support (validation, errors, auth helpers).
+- `rt/`: runtime support (validation, errors, auth helpers), one module split by topic.
 
 ## Implementing the API
 

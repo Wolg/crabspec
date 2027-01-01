@@ -20,7 +20,7 @@ crabspec generate openapi.yaml -o my-api-client --client-only     # a whole crat
 crabspec generate openapi.yaml -o src/api --module --client-only  # a module: add the dependencies crabspec prints
 ```
 
-The output is `client/`, `models/` and `rt.rs`, with no `server/` and no `axum` dependency: the crate depends on `reqwest`, `http` and `bytes` (plus `serde`, `serde_json`, `serde_path_to_error`, and `regex` or the `--format-types` crates when the spec needs them). In module mode, add `reqwest = "0.13"`, `http = "1"` and `bytes = "1"`.
+The output is `client/`, `models/` and `rt/`, with no `server/` and no `axum` dependency: the crate depends on `reqwest`, `http` and `bytes` (plus `serde`, `serde_json`, `serde_path_to_error`, and `regex` or the `--format-types` crates when the spec needs them). In module mode, add `reqwest = "0.13"`, `http = "1"` and `bytes = "1"`.
 
 The differences from `--client`:
 

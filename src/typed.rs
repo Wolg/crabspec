@@ -159,7 +159,7 @@ pub fn formats_file(used: &BTreeSet<TypedFormat>, arg: &str) -> Option<String> {
         .collect::<String>();
     Some(format!(
         "//! `rt::FormatType` for the types chosen with `--format-types {arg}`. Values are read and\n\
-         //! written by crabspec's own format checks (see `rt.rs`), not by the crates' serde\n\
+         //! written by crabspec's own format checks (see `rt/formats.rs`), not by the crates' serde\n\
          //! impls, so no serde feature is needed. The dependencies, in your Cargo.toml:\n\
          //!\n\
          {deps}\n\
