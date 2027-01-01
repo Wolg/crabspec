@@ -23,7 +23,7 @@ Exit codes: 0 ok, 1 stale, 3 rejected by `--strict`, 4 invalid spec. Add `--form
 - `server/mod.rs`: `router()`, which builds the `axum::Router`, and the `Operation` enum, plus the `Security` trait.
 - `server/<tag>.rs`: one per tag: the `*Api` trait to implement, a `*Request` struct and a `*Response` enum per operation.
 - `models/`: one file per schema, all re-exported from `models`.
-- `rt.rs`: runtime support (validation, errors, auth helpers).
+- `rt/`: runtime support (validation, errors, auth helpers), one module split by topic.
 
 ## Implementing the API
 

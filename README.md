@@ -100,7 +100,7 @@ src/api/                 generated: don't edit, regenerate from the spec
   server/mod.rs          router(), the Security trait
   server/pets.rs         PetsApi trait, request and response types, handlers
   models/pet.rs          one file per schema
-  rt.rs                  runtime: validation, errors, auth helpers
+  rt/                    runtime: validation, errors, auth helpers (one module, by topic)
 src/handlers/            yours: crabspec scaffold writes these once, never again
   mod.rs                 App (your state), router(app), impl Security
   pets.rs                impl PetsApi for App
